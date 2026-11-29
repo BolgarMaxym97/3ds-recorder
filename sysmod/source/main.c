@@ -1022,6 +1022,7 @@ typedef struct {
     u8 screen, isStatic, wide;   /* wide: the top screen's 800 px mode, 800 columns DMA'd */
     u32 fmt, stride, size, timeUs;
     u64 startTick;
+    u32 pa;               /* the framebuffer it was read from (a game's new frame is usually in the other one) */
 } Slot;
 
 /* Each frame's slot starts on a page (EnsureSlots: page-aligned DMA destinations), so the caps are
@@ -1107,6 +1108,12 @@ static u32    g_c420ArmFrames, g_colArmFrames;   /* this recording's frames thro
 static bool   g_isNew3ds;
 /* encode time by codec: [0] XR32 (and Q565), [1] C420; per screen */
 static u64    g_codecUs[2][2];
+/* A measurement (log only): frames that came out the same as the one before (an XR32 delta of a few
+   bytes) and what encoding them cost, and how often the framebuffer address had not changed since
+   the screen's last frame: what skipping a frame whose buffer did not flip would save. */
+static u32    g_lastLen;
+static u32    g_prevPa[2], g_samePa[2], g_samePaSame[2], g_sameFrames[2], g_seenFrames[2];
+static u64    g_sameUs[2];
 static u32    g_codecN[2][2];
 static u32    g_lastCodec;               /* the codec of the frame EncodeFrame just made */
 static u64    g_waitUs[2];               /* capture start to encode start, summed: the converter's lag */
@@ -1288,6 +1295,21 @@ static void LogGrow(const char *what, u64 size, u32 stepMb, const GrowStat *st, 
         st->busySteps, st->busyMs, st->busyMaxMs, st->waits);
 }
 
+/* Card work that can wait (the next recording's file) waits until this tick: a program being
+   loaded from the card (a heavy game, or one the launcher reboots into) is not slowed down by it.
+   Growing the 1 GB file at such a start took 12-17 s of the card, steps of up to 4 s (O3DS,
+   2026-11-28). Set at the module's start and when a program starts. */
+#define CARD_QUIET_US (45ull * 1000 * 1000)
+static volatile u64 g_quietUntil;
+static bool g_prepWanted;              /* PrepareNext asked; begun once the card is quiet */
+
+static void CardQuietFor(u64 us)
+{
+    const u64 until = Ticks() + us * (SYSCLOCK_ARM11 / 1000000u);
+    if (until > g_quietUntil)
+        g_quietUntil = until;
+}
+
 static void PrepMain(void *arg)
 {
     (void)arg;
@@ -1302,6 +1324,10 @@ static void PrepMain(void *arg)
         /* in 64 MB steps: a recording that starts meanwhile waits for one step only */
         while (g_prepReached < g_prepSize && !g_prepStop)
         {
+            while (Ticks() < g_quietUntil && !g_prepStop)   /* a program began loading: later */
+                svcSleepThread(250ll * 1000 * 1000);
+            if (g_prepStop)
+                break;
             const u64 next = g_prepReached + 64ull * MB < g_prepSize ? g_prepReached + 64ull * MB : g_prepSize;
             if (R_FAILED(GrowStep(h, next, GROW_NEXT, &st)))
                 break;
@@ -1463,7 +1489,13 @@ static void ReplayRemoveFiles(void)
     g_rpNoSpace = false;
 }
 
+/* Asks for the next recording's file; it is begun when the card is quiet (PrepareNextTick). */
 static void PrepareNext(void)
+{
+    g_prepWanted = true;
+}
+
+static void PrepareNextNow(void)
 {
     if (g_prepThread || g_prepFile || !g_sd || g_shutdownSeen || g_lidShut)
         return;
@@ -1479,6 +1511,20 @@ static void PrepareNext(void)
 }
 
 static Handle TakePrepared(void);
+
+/* From the main loop: the file asked for, once no program has started for a while. */
+static void PrepareNextTick(void)
+{
+    if (!g_prepWanted || Ticks() < g_quietUntil)
+        return;
+    /* the light profile's ring (768 KB) cannot wait out the card: 1 GB grown under the replay
+       buffer dropped 201 frames of 868 (Ultra Moon, O3DS, 2026-11-29). Its recordings do not use
+       the file anyway; it is made once the game's capture stops. */
+    if (g_recording && g_lite)
+        return;
+    g_prepWanted = false;
+    PrepareNextNow();
+}
 
 /* The lid closes: a file being made stops growing at once (its step ends, ~50-100 ms); what it
    reached is kept for the next recording. The replay files' maker stops the same way. */
@@ -2036,6 +2082,7 @@ static void EncodeSlot(Slot *s, bool busy)
     {
         Stage *st = &g_stage[g_stHead % g_stageN];
         hd.len = EncodeFrame(sc, src, fmt, cols, stride, st->buf, maxLen, &magic, &key, busy);
+        g_lastLen = hd.len;
         hd.magic = magic;
         hd.screen = (u8)(sc | (key ? R3D_SCREEN_KEY : 0));
         st->h = hd;
@@ -2053,6 +2100,7 @@ static void EncodeSlot(Slot *s, bool busy)
     }
     u8 *payload = g_ring + pos + sizeof(R3dRecHeader);
     hd.len = EncodeFrame(sc, src, fmt, cols, stride, payload, maxLen, &magic, &key, busy);
+    g_lastLen = hd.len;
     hd.magic = magic;
     hd.screen = (u8)(sc | (key ? R3D_SCREEN_KEY : 0));
     const u32 stored = (hd.len + 15u) & ~15u;
@@ -2967,6 +3015,17 @@ static void ConverterStep(void)
     {
         g_codecUs[g_lastCodec][next->screen] += us;
         g_codecN[g_lastCodec][next->screen]++;
+        const u32 sc = next->screen & 1u;
+        const bool samePa = next->pa == g_prevPa[sc], same = g_lastCodec == 0 && g_lastLen <= 16u;   /* (a key frame is never this small) */
+        g_seenFrames[sc]++;
+        g_samePa[sc] += samePa;
+        g_samePaSame[sc] += samePa && same;
+        if (same)
+        {
+            g_sameFrames[sc]++;
+            g_sameUs[sc] += us;
+        }
+        g_prevPa[sc] = next->pa;
     }
     if (us > g_encodeMaxUs[next->screen])
         g_encodeMaxUs[next->screen] = us;
@@ -3364,6 +3423,7 @@ static CapResult Capture(int sc, u32 pa, u32 fmt, u32 stride, u32 timeUs, bool i
     slot->wide = wide;
     slot->size = size;
     slot->timeUs = timeUs;
+    slot->pa = pa;
     slot->startTick = Ticks();
     __atomic_store_n(&slot->state, 1, __ATOMIC_RELEASE);
     if (running + 1 > g_dmaMaxRunning)
@@ -5978,6 +6038,8 @@ static bool StartRecordingAs(bool replay)
         g_waitN[sc] = 0;
         g_waitMaxUs[sc] = 0;
         g_codecUs[0][sc] = g_codecUs[1][sc] = 0;
+        g_prevPa[sc] = g_samePa[sc] = g_samePaSame[sc] = g_sameFrames[sc] = g_seenFrames[sc] = 0;
+        g_sameUs[sc] = 0;
         g_codecN[0][sc] = g_codecN[1][sc] = 0;
     }
     g_c420Switches = 0;
@@ -6074,7 +6136,8 @@ static bool StartRecordingAs(bool replay)
         else
             g_shared.lastError = (s32)0xE0000002;   /* not enough SYSTEM memory */
         if (!replay)   /* the buffer tries again every few seconds: no line each time */
-            Log("start refused: SYSTEM free %lu KB", osGetMemRegionFree(MEMREGION_SYSTEM) / KB);
+            Log("start refused: SYSTEM free %lu KB%s", osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
+                sysExt && plgNow == 1 ? "; another plugin (not ours) is in the game and took that memory" : "");
         return false;
     }
     memset(g_slots, 0, sizeof(g_slots));
@@ -6749,6 +6812,11 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_huffIn ? (u32)(g_huffOut * 100u / g_huffIn) : 0u, packed ? packUs / packed : 0u, g_ringSize / KB,
             g_ringOver / KB, g_block / KB, g_writeFlags ? "" : " (no flush)", g_torn[0], g_torn[1]);
 #define AVG(sum, n) ((n) ? (u32)((sum) / (n)) : 0u)
+        Log("repeated frames (a measurement): top %lu of %lu the same as the frame before (%llu ms encoding them), %lu "
+            "read from the same framebuffer address as the last (%lu of those the same); bottom %lu of %lu (%llu ms), "
+            "%lu same address (%lu the same)",
+            g_sameFrames[0], g_seenFrames[0], g_sameUs[0] / 1000u, g_samePa[0], g_samePaSame[0], g_sameFrames[1],
+            g_seenFrames[1], g_sameUs[1] / 1000u, g_samePa[1], g_samePaSame[1]);
         Log("codecs: C420 %s, %lu + %lu frames (top / bottom), %lu from BGR8 in ARM assembly, %lu switches; XR32 from BGR8 through ARM columns %lu; encode XR32 %lu / %lu us (%lu + %lu frames), "
             "C420 %lu / %lu us; capture to encode %lu / %lu ms on average, longest %lu / %lu ms",
             g_c420On ? "on" : "off", g_c420Frames[0], g_c420Frames[1], g_c420ArmFrames, g_c420Switches, g_colArmFrames,
@@ -6842,6 +6910,7 @@ static u32 LogStarted(void)
         Log("program started: gone again 3 s later (%s)", CpuState());
         return 0;
     }
+    CardQuietFor(CARD_QUIET_US);   /* (it started 3 s ago and is still loading) */
     Log("program started: pid %lu title %016llX (%s; application memory %lu KB, free %ld KB; SYSTEM free %lu KB; %s)",
         pid, (u64)tid, CpuState(), OS_KernelConfig->memregion_sz[0] / KB,
         (s32)osGetMemRegionFree(MEMREGION_APPLICATION) / (s32)KB, osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
@@ -7015,6 +7084,8 @@ int main(void)
     s64 appTidAtStart = 0;
     const u32 appPidAtStart = SeeApplication(&appTidAtStart);
     BootWait();
+    if (g_bootStart)   /* the console is starting (HOME Menu, or the game the launcher rebooted into) */
+        CardQuietFor(30ull * 1000 * 1000);
     InitFs();
     BootGuard();
     BootWaitServices();
@@ -7373,6 +7444,12 @@ int main(void)
                     Log("launcher plugin status %lu (%s): SYSTEM free %lu KB", plg,
                         plg == 1 ? "game" : plg == 2 ? "HOME, plugin swapped out" : plg == 3 ? "game closing" : "none",
                         osGetMemRegionFree(MEMREGION_SYSTEM) / KB);
+                /* no order of ours for this game (no-plugin list, New 3DS, its own plugin): the plugin
+                   is someone else's, and in an extended-memory game it eats the SYSTEM memory a light
+                   recording needs (MH4G with a cheat plugin: 7268 -> 2148 KB, issue #46) */
+                if (plg == 1 && !g_plgTid && OS_KernelConfig->app_memtype != 0 && OS_KernelConfig->app_memtype < 6)
+                    Log("launcher plugin: not ours (no launcher order for this game): another plugin from "
+                        "/luma/plugins is in the game; Rosalina's Plugin Loader off frees its memory");
                 lastPlg = plg;
                 g_plgNoGood = false;
                 if (plg == 1)
@@ -7562,6 +7639,7 @@ int main(void)
             continue;
         }
         LedTick();
+        PrepareNextTick();
         if (g_inOn)
             InputPoll();
         bool toggle = false;
