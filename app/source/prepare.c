@@ -663,6 +663,18 @@ void prepare_set_inputs(bool on)
 {
     g_inputs = on;
 }
+
+static volatile bool g_profile;   /* prep_profile */
+
+void prepare_set_profile(bool on)
+{
+    g_profile = on;
+}
+
+static uint64_t ticks(void)
+{
+    return svcGetSystemTick();
+}
 static LightEvent g_sgo, g_sdone;
 static void (*volatile g_sliceJob)(void *);
 static void *volatile g_sliceData;
@@ -788,7 +800,7 @@ static void tune(PrepJob *job, Tune *t, const char *name)
 static void thread_main(void *arg)
 {
     (void)arg;
-    PrepOptions opt = {0, 0, now_us, sleep_us, g_slicer ? 2 : 1, run_jobs, NULL, 0};
+    PrepOptions opt = {0, 0, now_us, sleep_us, g_slicer ? 2 : 1, run_jobs, NULL, 0, 0, NULL, 0};
     PrepJob *job = NULL;
     char name[20] = "";
     u64 scanned = 0, clipLook = 0, joinLook = 0;
@@ -836,6 +848,9 @@ static void thread_main(void *arg)
             prepare_path(src, sizeof(src), name, "r3d");
             base_of(base, sizeof(base), name);
             opt.inputs = g_inputs;   /* Buttons In Video, as it is when the job opens */
+            opt.profile = g_profile;
+            opt.ticks = ticks;
+            opt.ticksPerMs = SYSCLOCK_ARM11 / 1000;
             job = prep_open(src, base, &opt, err, sizeof(err));
             if (!job) {
                 app_log("prepare %s: %s", name, err);
@@ -891,6 +906,10 @@ static void thread_main(void *arg)
                     "finish (%lu resume points), rest %.0f (no core for it, or untimed); MP4 writes %lu, slowest %.0f ms",
                     name, s->producerMs, work, s->produceWaitMs, s->drainMs, (unsigned long)s->checkpoints,
                     s->producerMs - work - s->produceWaitMs - s->drainMs, (unsigned long)s->diskWrites, s->diskMaxMs);
+            char prof[400];
+            prep_profile_line(job, prof, sizeof(prof));
+            if (prof[0])
+                app_log("prepare %s: %s (prep_profile)", name, prof);
             set_state(name, PS_READY, 1000);
         } else {
             app_log("prepare %s: %s", name, prep_error(job));

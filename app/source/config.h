@@ -33,6 +33,7 @@ typedef struct {
     bool mainBottom;  /* main_screen=bottom: with both screens, the bottom one keeps its frames first */
     bool inputs;      /* inputs=on (the default): the recorder keeps the buttons pressed (R3DI) */
     bool mp4Inputs;   /* mp4_inputs=on: the console's MP4s show them (prepare.c) */
+    bool prepProfile; /* prep_profile=on (by hand): the H.264 encoder's stages in app.log (prepare.c) */
     char replayHotkey[48]; /* replay_hotkey: saves them as a clip, e.g. X+SELECT */
     bool autostart;   /* autostart=on: the recorder starts with the console (the module sets it up: sysmod AutoApply) */
     bool convertAuto; /* convert=auto (the default): every recording becomes an MP4 in the background; manual: only the one opened in Download (prepare.c) */

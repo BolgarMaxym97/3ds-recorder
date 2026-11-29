@@ -414,6 +414,7 @@ void app_init(App *a, const char *selfPath)
         C3D_TexSetFilter(&g_lastTex, GPU_LINEAR, GPU_LINEAR);
     g_info = threadCreate(info_main, NULL, 16 * 1024, prio + 2, -2, false);
     prepare_set_inputs(a->cfg.mp4Inputs);   /* Buttons In Video (the console's MP4s, and the phone page's) */
+    prepare_set_profile(a->cfg.prepProfile);
     server_set_inputs(a->cfg.mp4Inputs);
     prepare_start(n3ds, n3ds && a->cfg.mp4Slices, a->cfg.convertAuto); /* recordings become MP4s for the phone in the background */
 #ifndef UI_TOUR /* the screen tour runs in Azahar: its logs are no console's */

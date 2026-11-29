@@ -31,6 +31,21 @@
 #undef __aarch64__
 #undef __SSE2__
 #endif
+/* prep_profile (PrepOptions.profile): the encoder's time per stage of a macroblock (minih264e.h
+   H264E_PROF), in opt.ticks. One job encodes at a time; with slices on two cores the sums are rough. */
+static int g_prof;
+static uint64_t (*g_profTicks)(void);
+static uint64_t g_profT[PREP_PROF_STAGES];
+#define H264E_PROF(stage, statement)                          \
+    do {                                                      \
+        if (g_prof) {                                         \
+            const uint64_t t0_ = g_profTicks();               \
+            statement;                                        \
+            g_profT[stage] += g_profTicks() - t0_;            \
+        } else {                                              \
+            statement;                                        \
+        }                                                     \
+    } while (0)
 #define MINIH264_IMPLEMENTATION
 #include "minih264e.h"
 
@@ -77,6 +92,8 @@
 #define PIC_SLOTS 3                 /* pictures in flight */
 #define SRC_BUF (256u << 10)        /* stdio buffers: the SD card wants few, large requests */
 #define OUT_BUF (256u << 10)        /* the MP4's bytes go out in pieces this large */
+#define OUT_BUFS 4                  /* of them: the card stops for seconds at times (O3DS, up to 4.9 s for
+                                       one piece, 2026-11-28/29) and two made the encoder wait 21 of 193 s */
 #define TBL_BUF (32u << 10)
 
 /* Everything a resume point holds besides the two screens' pixels. Plain data only.
@@ -166,11 +183,11 @@ struct PrepJob {
     H264E_scratch_t *scratch;
     H264E_run_param_t run;
     uint64_t waitSince;
-    /* The MP4's bytes: the consumer fills one buffer while the producer writes the other to the
-       SD card (writing waits on the card, not on a core: the encoder goes on meanwhile). */
-    uint8_t *obuf[2];
-    uint32_t olen[2];
-    volatile uint8_t ofull[2];
+    /* The MP4's bytes: the consumer fills one buffer while the writer puts the full ones on the
+       SD card, in order (writing waits on the card, not on a core: the encoder goes on meanwhile). */
+    uint8_t *obuf[OUT_BUFS];
+    uint32_t olen[OUT_BUFS];
+    volatile uint8_t ofull[OUT_BUFS];
     int ocur;                           /* [C] being filled */
     int onext;                          /* [W] the next to write */
     volatile int producerExited;
@@ -288,23 +305,35 @@ static int free_slot(PrepJob *j)
 
 /* ------------------------------------------------------------------ picture -> YUV 4:2:0 */
 
-/* BT.601 limited range, as tests/encbench; RGB565 -> 8 bit as r3dconv (x * 255 / 31). */
-static int32_t g_yr[32], g_yg[64], g_yb[32], g_ur[32], g_ug[64], g_ub[32], g_vr[32], g_vg[64], g_vb[32];
+/* BT.601 limited range, as tests/encbench; RGB565 -> 8 bit as r3dconv (x * 255 / 31).
+   A pixel's 8-bit R, G, B are kept in one word, 10 bits apart (R << 20 | G << 10 | B): its Y comes
+   from it, and the sum of a 2 x 2 block's words is the block's R, G and B sums at once (4 x 255 fits
+   in 10 bits) for U and V. The same bytes as tables per colour and channel, a third of the loads. */
+static uint32_t g_er[32], g_eg[64], g_eb[32];      /* RGB565 fields -> their share of the word */
+static uint32_t g_cr[96], g_cg[128], g_cb[96];     /* the same from C420's table indices (codec.h) */
+
+#define RGB_R(p) ((int32_t)((p) >> 20))
+#define RGB_G(p) ((int32_t)(((p) >> 10) & 1023u))
+#define RGB_B(p) ((int32_t)((p) & 1023u))
+#define Y_OF(p) ((uint8_t)((66 * RGB_R(p) + 129 * RGB_G(p) + 25 * RGB_B(p) + 128 + 4096) >> 8))
+#define U_OF(s) ((uint8_t)((((-38 * RGB_R(s) - 74 * RGB_G(s) + 112 * RGB_B(s)) >> 2) + 128 + 32768) >> 8))
+#define V_OF(s) ((uint8_t)((((112 * RGB_R(s) - 94 * RGB_G(s) - 18 * RGB_B(s)) >> 2) + 128 + 32768) >> 8))
+#define RGB565(p) (g_er[(p) >> 11] + g_eg[((p) >> 5) & 63u] + g_eb[(p) & 31u])
 
 static void yuv_tables(void)
 {
-    for (int i = 0; i < 64; i++) {
-        const int g = i * 255 / 63;
-        g_yg[i] = 129 * g, g_ug[i] = -74 * g, g_vg[i] = -94 * g;
-        if (i < 32) {
-            const int c = i * 255 / 31;
-            g_yr[i] = 66 * c, g_ur[i] = -38 * c, g_vr[i] = 112 * c;
-            g_yb[i] = 25 * c, g_ub[i] = 112 * c, g_vb[i] = -18 * c;
-        }
+    for (uint32_t i = 0; i < 64; i++) {
+        g_eg[i] = (i * 255 / 63) << 10;
+        if (i < 32)
+            g_er[i] = (i * 255 / 31) << 20, g_eb[i] = i * 255 / 31;
+    }
+    codec_c420_init();
+    for (uint32_t i = 0; i < 128; i++) {
+        g_cg[i] = g_eg[(codec_c420_g[i] >> 5) & 63u];
+        if (i < 96)
+            g_cr[i] = g_er[codec_c420_r[i] >> 11], g_cb[i] = g_eb[codec_c420_b[i] & 31u];
     }
 }
-
-#define Y_OF(p) ((uint8_t)((g_yr[(p) >> 11] + g_yg[((p) >> 5) & 63] + g_yb[(p) & 31] + 128 + 4096) >> 8))
 
 /* the screens in the video: both (400 x 480), the top or the bottom one (400 x 240) */
 #define SCREEN_SHOWN(j, sc) ((sc) == 0 ? !(j)->bottomOnly : ((j)->both || (j)->bottomOnly))
@@ -320,29 +349,23 @@ static void yuv_screen(const PrepJob *j, int sc)
         uint8_t *u = U + ((oy + y) / 2) * (W / 2) + ox / 2, *v = V + ((oy + y) / 2) * (W / 2) + ox / 2;
         const uint16_t *c = px + (239 - y);   /* column x: c[0] = row y, c[-1] = row y + 1 */
         for (int x = 0; x < cols; x += 2, c += 480) {
-            const uint32_t a = c[0], b = c[-1], d = c[240], e = c[239];
+            const uint32_t a = RGB565(c[0]), b = RGB565(c[-1]), d = RGB565(c[240]), e = RGB565(c[239]);
             y0[x] = Y_OF(a), y0[x + 1] = Y_OF(d), y1[x] = Y_OF(b), y1[x + 1] = Y_OF(e);
-            const uint32_t r0 = a >> 11, r1 = b >> 11, r2 = d >> 11, r3 = e >> 11;
-            const uint32_t g0 = (a >> 5) & 63, g1 = (b >> 5) & 63, g2 = (d >> 5) & 63, g3 = (e >> 5) & 63;
-            const uint32_t b0 = a & 31, b1 = b & 31, b2 = d & 31, b3 = e & 31;
-            const int32_t su = g_ur[r0] + g_ur[r1] + g_ur[r2] + g_ur[r3] + g_ug[g0] + g_ug[g1] + g_ug[g2] +
-                               g_ug[g3] + g_ub[b0] + g_ub[b1] + g_ub[b2] + g_ub[b3];
-            const int32_t sv = g_vr[r0] + g_vr[r1] + g_vr[r2] + g_vr[r3] + g_vg[g0] + g_vg[g1] + g_vg[g2] +
-                               g_vg[g3] + g_vb[b0] + g_vb[b1] + g_vb[b2] + g_vb[b3];
-            u[x / 2] = (uint8_t)(((su >> 2) + 128 + 32768) >> 8);
-            v[x / 2] = (uint8_t)(((sv >> 2) + 128 + 32768) >> 8);
+            const uint32_t s = a + b + d + e;
+            u[x / 2] = U_OF(s);
+            v[x / 2] = V_OF(s);
         }
     }
 }
 
 /* One screen's C420 words (codec.h) into the picture at (ox, oy), the same bytes as decoding them
-   into px and yuv_screen: a C420 block is a YUV 4:2:0 block (2 x 2, rows paired the same way). */
+   into px and yuv_screen: a C420 block is a YUV 4:2:0 block (2 x 2, rows paired the same way).
+   CODEC_C420_BLOCK's arithmetic, with the words above in place of its RGB565 tables. */
 static void yuv_c420(const PrepJob *j, int sc)
 {
     const int W = 400, cols = sc ? 320 : 400, ox = sc ? 40 : 0, oy = sc && !j->bottomOnly ? 240 : 0;
     uint8_t *Y = j->yuv, *U = Y + W * j->H, *V = U + W * j->H / 4;
     const uint32_t *words = (const uint32_t *)j->c420[sc];   /* column pair x / 2: 120 words, row pair r / 2 */
-    codec_c420_init();
     /* rows outside, as yuv_screen: the picture is written in order, a word read per block (a cache
        line holds 8 row pairs of a column pair, used by the next 7 rounds) */
     for (int r = 0; r < 240; r += 2) {
@@ -352,19 +375,20 @@ static void yuv_c420(const PrepJob *j, int sc)
         const uint32_t *wp = words + r / 2;
         for (int x = 0; x < cols; x += 2, wp += 120) {
             const uint32_t w = *wp;
-            uint16_t p[4];   /* (x, r) (x, r + 1) (x + 1, r) (x + 1, r + 1) */
-            CODEC_C420_BLOCK(w, p);
-            const uint32_t a = p[1], b = p[0], d = p[3], e = p[2];
-            y0[x] = Y_OF(a), y0[x + 1] = Y_OF(d), y1[x] = Y_OF(b), y1[x + 1] = Y_OF(e);
-            const uint32_t r0 = a >> 11, r1 = b >> 11, r2 = d >> 11, r3 = e >> 11;
-            const uint32_t g0 = (a >> 5) & 63, g1 = (b >> 5) & 63, g2 = (d >> 5) & 63, g3 = (e >> 5) & 63;
-            const uint32_t b0 = a & 31, b1 = b & 31, b2 = d & 31, b3 = e & 31;
-            const int32_t su = g_ur[r0] + g_ur[r1] + g_ur[r2] + g_ur[r3] + g_ug[g0] + g_ug[g1] + g_ug[g2] +
-                               g_ug[g3] + g_ub[b0] + g_ub[b1] + g_ub[b2] + g_ub[b3];
-            const int32_t sv = g_vr[r0] + g_vr[r1] + g_vr[r2] + g_vr[r3] + g_vg[g0] + g_vg[g1] + g_vg[g2] +
-                               g_vg[g3] + g_vb[b0] + g_vb[b1] + g_vb[b2] + g_vb[b3];
-            u[x / 2] = (uint8_t)(((su >> 2) + 128 + 32768) >> 8);
-            v[x / 2] = (uint8_t)(((sv >> 2) + 128 + 32768) >> 8);
+            const int32_t co = (int32_t)((w >> 20) & 63u) - 32, cg = (int32_t)(w >> 26) - 32;
+            const uint32_t A = (uint32_t)(2 * co - 2 * cg + 2 + 128), B = (uint32_t)(-2 * co - 2 * cg + 2 + 128),
+                           C = (uint32_t)(2 * cg + 1 + 64);
+            uint32_t s0 = 4u * (w & 31u) + 2u, s1 = 4u * ((w >> 5) & 31u), s2 = 4u * ((w >> 10) & 31u),
+                     s3 = 4u * ((w >> 15) & 31u) + 1u;
+            /* (x, r) (x, r + 1) (x + 1, r) (x + 1, r + 1) */
+            const uint32_t p0 = g_cr[(s0 + A) >> 2] + g_cg[(s0 + C) >> 1] + g_cb[(s0 + B) >> 2];
+            const uint32_t p1 = g_cr[(s1 + A) >> 2] + g_cg[(s1 + C) >> 1] + g_cb[(s1 + B) >> 2];
+            const uint32_t p2 = g_cr[(s2 + A) >> 2] + g_cg[(s2 + C) >> 1] + g_cb[(s2 + B) >> 2];
+            const uint32_t p3 = g_cr[(s3 + A) >> 2] + g_cg[(s3 + C) >> 1] + g_cb[(s3 + B) >> 2];
+            y0[x] = Y_OF(p1), y0[x + 1] = Y_OF(p3), y1[x] = Y_OF(p0), y1[x + 1] = Y_OF(p2);
+            const uint32_t s = p0 + p1 + p2 + p3;
+            u[x / 2] = U_OF(s);
+            v[x / 2] = V_OF(s);
         }
     }
 }
@@ -402,7 +426,7 @@ static int flush_full(PrepJob *j)
             return PREP_ERROR;
         j->olen[i] = 0;
         STORE(j->ofull[i], 0);
-        j->onext ^= 1;
+        j->onext = (j->onext + 1) % OUT_BUFS;
         const double ms = ms_since(j, t0);
         j->st.diskMs += ms;
         j->st.diskWrites++;
@@ -431,7 +455,7 @@ static int sample_write(PrepJob *j, const void *data, size_t n, uint32_t *offset
     j->s.partSize += (uint32_t)n;
     const uint8_t *p = data;
     while (n) {
-        while (LOAD(j->ofull[j->ocur])) { /* both full: the card is behind */
+        while (LOAD(j->ofull[j->ocur])) { /* all full: the card is behind */
             if (stopped(j) || LOAD(j->writerExited))
                 return fail(j, "stopped");
             j->opt.sleepUs(1000);
@@ -444,7 +468,7 @@ static int sample_write(PrepJob *j, const void *data, size_t n, uint32_t *offset
         n -= k;
         if (j->olen[c] == OUT_BUF) {
             STORE(j->ofull[c], 1);
-            j->ocur ^= 1;
+            j->ocur = (j->ocur + 1) % OUT_BUFS;
         }
     }
     return 0;
@@ -1605,12 +1629,15 @@ PrepJob *prep_open(const char *src, const char *base, const PrepOptions *opt, ch
         return NULL;
     }
     j->opt = *opt;
+    g_prof = opt->profile && opt->ticks && opt->ticksPerMs;
+    g_profTicks = opt->ticks;
+    memset(g_profT, 0, sizeof(g_profT));
     j->lastPic = -1;
     snprintf(j->base, sizeof(j->base), "%s", base);
     yuv_tables();
     j->srcBuf = malloc(SRC_BUF);
-    j->obuf[0] = malloc(OUT_BUF);
-    j->obuf[1] = malloc(OUT_BUF);
+    for (int i = 0; i < OUT_BUFS; i++)
+        j->obuf[i] = malloc(OUT_BUF);
     j->tblBuf = malloc(TBL_BUF);
     j->src = fopen(src, "rb");
     if (j->src && j->srcBuf)
@@ -1657,7 +1684,10 @@ PrepJob *prep_open(const char *src, const char *base, const PrepOptions *opt, ch
             goto error;
         }
     }
-    if (!j->obuf[0] || !j->obuf[1] || !j->px[0] || !j->px[1] || !j->c420[0] || !j->c420[1] || !j->payload || !j->yuv || !j->lastYuv || !j->pic[PIC_SLOTS - 1] || !j->pic[0] || !j->pic[1]) {
+    int obufOk = 1;
+    for (int i = 0; i < OUT_BUFS; i++)
+        obufOk &= j->obuf[i] != NULL;
+    if (!obufOk || !j->px[0] || !j->px[1] || !j->c420[0] || !j->c420[1] || !j->payload || !j->yuv || !j->lastYuv || !j->pic[PIC_SLOTS - 1] || !j->pic[0] || !j->pic[1]) {
         fail(j, "out of memory");
         goto error;
     }
@@ -1746,8 +1776,8 @@ void prep_close(PrepJob *j)
         free(j->pic[i]);
     free(j->nal);
     free(j->srcBuf);
-    free(j->obuf[0]);
-    free(j->obuf[1]);
+    for (int i = 0; i < OUT_BUFS; i++)
+        free(j->obuf[i]);
     free(j->tblBuf);
     free(j);
 }
@@ -1762,7 +1792,28 @@ uint32_t prep_permille(const PrepJob *j)
 
 const PrepStats *prep_stats(const PrepJob *j)
 {
-    return &j->st;
+    PrepStats *st = (PrepStats *)&j->st;   /* the stage times live in g_profT while it encodes */
+    for (int i = 0; i < PREP_PROF_STAGES; i++)
+        st->h264Ms[i] = g_prof ? (double)g_profT[i] / j->opt.ticksPerMs : 0.0;
+    return st;
+}
+
+/* prep_profile's line: the encoder's stages in ms and % of its time (empty when not timed) */
+void prep_profile_line(const PrepJob *j, char *out, size_t cap)
+{
+    out[0] = 0;
+    if (!g_prof || cap == 0)
+        return;
+    const PrepStats *st = prep_stats(j);
+    const double *t = st->h264Ms, all = st->videoMs > 0 ? st->videoMs : 1;
+    const double mb = t[0] + t[1] + t[2] + t[3] + t[4] + t[5];
+    snprintf(out, cap,
+             "H.264 %.0f ms: input %.0f (%.0f%%), inter %.0f (%.0f%%), intra %.0f (%.0f%%), chroma %.0f (%.0f%%), "
+             "write %.0f (%.0f%%: transform+quant %.0f, CAVLC %.0f, rest %.0f), deblock %.0f (%.0f%%), "
+             "outside macroblocks %.0f (%.0f%%)",
+             st->videoMs, t[0], 100 * t[0] / all, t[1], 100 * t[1] / all, t[2], 100 * t[2] / all, t[3],
+             100 * t[3] / all, t[4], 100 * t[4] / all, t[6], t[7], t[4] - t[6] - t[7], t[5], 100 * t[5] / all,
+             st->videoMs - mb, 100 * (st->videoMs - mb) / all);
 }
 
 const char *prep_error(const PrepJob *j)

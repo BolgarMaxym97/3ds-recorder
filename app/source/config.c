@@ -57,6 +57,7 @@ void config_load(Config *c)
     c->mainBottom = false;
     c->inputs = true;
     c->mp4Inputs = false;
+    c->prepProfile = false;
     snprintf(c->replayHotkey, sizeof(c->replayHotkey), "X+SELECT");   /* the module's default too */
     static char buf[MAX_FILE];
     bool ledSet[LED_EV_COUNT] = {false};
@@ -123,6 +124,8 @@ void config_load(Config *c)
             c->inputs = strcasecmp(v, "off") != 0;
         else if (strcasecmp(line, "mp4_inputs") == 0)
             c->mp4Inputs = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(line, "prep_profile") == 0)
+            c->prepProfile = strcasecmp(v, "on") == 0;
         else if (strcasecmp(line, "guide") == 0)
             c->guideSeen = strcasecmp(v, "done") == 0;
         else if (ledcfg_event(line) >= 0) {
