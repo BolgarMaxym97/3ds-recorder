@@ -76,7 +76,7 @@
           c = e;
         }
     };
-    const shoulder = (cx, cy, hx, hy, held, sw, s, g) => { button(cx, cy, hx, hy, hy, held, sw); letter(g, cx, cy, s, held); };
+    const shoulder = (cx, cy, hx, hy, held, sw, s, g) => { button(cx + 0.5, cy + 0.5, hx, hy, hy, held, sw); letter(g, cx, cy, s, held); };
     const dpad = (cx, cy, u, sw) => {
       const h = u * 0.5;
       if (k & KEY.UP) put(false, cx, cy - u, h, h, 1, PRESS, NONE, 0);
@@ -93,7 +93,7 @@
     const abxy = (cx, cy, d, r, sw, s) => {
       for (const [key, dx, dy, g] of [[KEY.X, 0, -1, G_X], [KEY.Y, -1, 0, G_Y], [KEY.A, 1, 0, G_A], [KEY.B, 0, 1, G_B]]) {
         const held = (k & key) !== 0;
-        button(cx + dx * d, cy + dy * d, r, r, r, held, sw);
+        button(cx + 0.5 + dx * d, cy + 0.5 + dy * d, r, r, r, held, sw); // centred where the letter is
         letter(g, cx + dx * d, cy + dy * d, s, held);
       }
     };
@@ -101,18 +101,18 @@
       const sw = 1.3, y0 = l.oy, lx = l.ox - 20, rx = l.ox + 340;
       put(false, lx, y0 + 120, 17, 116, 9, PANEL, NONE, 0); // the controller's two halves
       put(false, rx, y0 + 120, 17, 116, 9, PANEL, NONE, 0);
-      shoulder(lx, y0 + 14, 14, 5, (k & KEY.L) !== 0, sw, 1, G_L);
+      shoulder(lx, y0 + 14, 14, 6.5, (k & KEY.L) !== 0, sw, 1, G_L);
       stick(lx, y0 + 62, 13, 5, 8, sw); // as on the console: the stick above the D-pad
       dpad(lx, y0 + 118, 9, sw);
       button(lx, y0 + 170, 10, 3.5, 3.5, k & KEY.SELECT, sw);
-      shoulder(rx, y0 + 14, 14, 5, (k & KEY.R) !== 0, sw, 1, G_R);
+      shoulder(rx, y0 + 14, 14, 6.5, (k & KEY.R) !== 0, sw, 1, G_R);
       abxy(rx, y0 + 70, 11, 6, sw, 1);
       button(rx, y0 + 170, 10, 3.5, 3.5, k & KEY.START, sw);
     } else {
       const sw = 1.1, x0 = l.ox, y0 = l.oy;
       put(false, x0 + PANEL_W / 2, y0 + PANEL_H / 2, PANEL_W / 2, PANEL_H / 2, 8, DARK, NONE, 0);
-      shoulder(x0 + 19, y0 + 7, 13, 4, (k & KEY.L) !== 0, sw, f(0.8), G_L);
-      shoulder(x0 + 97, y0 + 7, 13, 4, (k & KEY.R) !== 0, sw, f(0.8), G_R);
+      shoulder(x0 + 19, y0 + 7, 13, 5, (k & KEY.L) !== 0, sw, f(0.7), G_L);
+      shoulder(x0 + 97, y0 + 7, 13, 5, (k & KEY.R) !== 0, sw, f(0.7), G_R);
       stick(x0 + 19, y0 + 25, 8, 3.2, 5, sw);
       dpad(x0 + 19, y0 + 47, 6, sw);
       if (!l.botShown) {
@@ -121,7 +121,7 @@
       }
       button(x0 + 51, y0 + 48, 6, 2.2, 2.2, k & KEY.SELECT, sw);
       button(x0 + 65, y0 + 48, 6, 2.2, 2.2, k & KEY.START, sw);
-      abxy(x0 + 97, y0 + 31, 9, 4.5, sw, f(0.75));
+      abxy(x0 + 97, y0 + 31, 9.5, 5, sw, f(0.75));
     }
     if (l.botShown && touched) {
       const x = l.botX + st.tx * 2 + 1, y = l.botY + st.ty + 0.5;

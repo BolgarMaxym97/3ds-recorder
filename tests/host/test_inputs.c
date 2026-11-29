@@ -1,6 +1,7 @@
 /* inputs.c: the R3DI samples in time, the overlay's layout and its pixels. */
 #include <assert.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -154,11 +155,50 @@ static void test_pixels(void)
     free(Y), free(U), free(V), free(mem);
 }
 
+/* The cache draws again only the tiles whose shapes changed: after any run of states it must give the
+   same picture as drawing that state from nothing (both layouts, the touch ring moving). */
+static void test_cache(void)
+{
+    static uint8_t memA[INPUT_CACHE_BYTES], memB[INPUT_CACHE_BYTES];
+    static uint8_t y1[400 * 480], u1[200 * 240], v1[200 * 240], y2[400 * 480], u2[200 * 240], v2[200 * 240];
+    const InputScreens lay[2] = {{400, 480, 0, 0, 40, 240}, {400, 240, 0, 0, -1, -1}};
+    unsigned seed = 1;
+    clock_t inc = 0, full = 0;
+    for (int li = 0; li < 2; li++) {
+        InputLayout l;
+        input_layout(&l, &lay[li]);
+        InputCache a;
+        input_cache_init(&a, memA);
+        InputState st = {0, 0, 0, 0, R3D_TOUCH_NONE, R3D_TOUCH_NONE, {0, 0}};
+        for (int i = 0; i < 2000; i++) {
+            seed = seed * 1103515245u + 12345u;
+            const unsigned r = seed >> 8;
+            if (r % 3 == 0) st.keys ^= (uint16_t)(1u << (r / 3 % 12));
+            st.cx = (int8_t)(st.cx + (int)(r % 31) - 15), st.cy = (int8_t)(st.cy + (int)(r / 31 % 31) - 15);
+            if (r % 7 == 0) st.tx = r % 5 ? (uint8_t)(r / 7 % 160) : R3D_TOUCH_NONE, st.ty = (uint8_t)(r / 11 % 240);
+            memset(y1, 60, sizeof(y1)), memset(u1, 128, sizeof(u1)), memset(v1, 128, sizeof(v1));
+            memcpy(y2, y1, sizeof(y1)), memcpy(u2, u1, sizeof(u1)), memcpy(v2, v1, sizeof(v1));
+            clock_t t0 = clock();
+            input_draw_yuv420(y1, u1, v1, 400, lay[li].outH, &l, &st, &a);
+            inc += clock() - t0;
+            InputCache b;
+            input_cache_init(&b, memB);
+            t0 = clock();
+            input_draw_yuv420(y2, u2, v2, 400, lay[li].outH, &l, &st, &b);
+            full += clock() - t0;
+            assert(!memcmp(y1, y2, sizeof(y1)) && !memcmp(u1, u2, sizeof(u1)) && !memcmp(v1, v2, sizeof(v1)));
+        }
+    }
+    printf("test_inputs: cache: 4000 states the same as drawn from nothing; %.1f ms vs %.1f ms\n",
+           inc * 1000.0 / CLOCKS_PER_SEC, full * 1000.0 / CLOCKS_PER_SEC);
+}
+
 int main(void)
 {
     test_track();
     test_layout();
     test_pixels();
+    test_cache();
     printf("test_inputs: OK\n");
     return 0;
 }

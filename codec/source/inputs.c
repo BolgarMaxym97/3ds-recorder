@@ -92,6 +92,7 @@ static void put(Shapes *o, uint8_t kind, float cx, float cy, float hx, float hy,
     if (o->n >= MAX_SHAPES)
         return;
     Shape *s = &o->s[o->n++];
+    memset(s, 0, sizeof(*s));   /* (padding too: tiles compare shapes by their bytes) */
     s->kind = kind, s->cx = cx, s->cy = cy, s->hx = hx, s->hy = hy, s->r = r, s->sw = sw;
     memcpy(s->fill, fill, sizeof(s->fill));
     memcpy(s->stroke, stroke, sizeof(s->stroke));
@@ -162,7 +163,8 @@ static void abxy(Shapes *o, float cx, float cy, float d, float r, unsigned keys,
         {R3D_KEY_X, 0, -1, G_X}, {R3D_KEY_Y, -1, 0, G_Y}, {R3D_KEY_A, 1, 0, G_A}, {R3D_KEY_B, 0, 1, G_B}};
     for (int i = 0; i < 4; i++) {
         const int held = (keys & F[i].k) != 0;
-        button(o, cx + F[i].dx * d, cy + F[i].dy * d, r, r, r, held, sw);
+        /* (+0.5: centred where the letter is, on a pixel's centre: a 5-cell letter has a middle cell) */
+        button(o, cx + 0.5f + F[i].dx * d, cy + 0.5f + F[i].dy * d, r, r, r, held, sw);
         letter(o, F[i].g, cx + F[i].dx * d, cy + F[i].dy * d, s, held);
     }
 }
@@ -170,7 +172,7 @@ static void abxy(Shapes *o, float cx, float cy, float d, float r, unsigned keys,
 /* L / R: the bar, its letter */
 static void shoulder(Shapes *o, float cx, float cy, float hx, float hy, int held, float sw, float s, int g)
 {
-    button(o, cx, cy, hx, hy, hy, held, sw);
+    button(o, cx + 0.5f, cy + 0.5f, hx, hy, hy, held, sw);
     letter(o, g, cx, cy, s, held);
 }
 
@@ -183,19 +185,19 @@ static void shapes(const InputLayout *l, const InputState *st, Shapes *o)
         const float sw = 1.3f, y0 = l->oy, lx = l->ox - 20.f, rx = l->ox + 340.f;
         put(o, SH_BOX, lx, y0 + 120.f, 17.f, 116.f, 9.f, PANEL, NONE, 0);   /* the controller's two halves */
         put(o, SH_BOX, rx, y0 + 120.f, 17.f, 116.f, 9.f, PANEL, NONE, 0);
-        shoulder(o, lx, y0 + 14.f, 14.f, 5.f, (k & R3D_KEY_L) != 0, sw, 1.f, G_L);
+        shoulder(o, lx, y0 + 14.f, 14.f, 6.5f, (k & R3D_KEY_L) != 0, sw, 1.f, G_L);   /* 13 high: room round the 7 */
         stick(o, lx, y0 + 62.f, 13.f, 5.f, 8.f, st, sw);   /* as on the console: the stick above the D-pad */
         dpad(o, lx, y0 + 118.f, 9.f, k, sw);
         button(o, lx, y0 + 170.f, 10.f, 3.5f, 3.5f, (k & R3D_KEY_SELECT) != 0, sw);
-        shoulder(o, rx, y0 + 14.f, 14.f, 5.f, (k & R3D_KEY_R) != 0, sw, 1.f, G_R);
+        shoulder(o, rx, y0 + 14.f, 14.f, 6.5f, (k & R3D_KEY_R) != 0, sw, 1.f, G_R);
         abxy(o, rx, y0 + 70.f, 11.f, 6.f, k, sw, 1.f);
         button(o, rx, y0 + 170.f, 10.f, 3.5f, 3.5f, (k & R3D_KEY_START) != 0, sw);
     } else {
         const float sw = 1.1f, x0 = l->ox, y0 = l->oy;
         put(o, SH_BOX, x0 + INPUT_PANEL_W / 2.f, y0 + INPUT_PANEL_H / 2.f, INPUT_PANEL_W / 2.f, INPUT_PANEL_H / 2.f, 8.f,
             DARK, NONE, 0);
-        shoulder(o, x0 + 19.f, y0 + 7.f, 13.f, 4.f, (k & R3D_KEY_L) != 0, sw, 0.8f, G_L);
-        shoulder(o, x0 + 97.f, y0 + 7.f, 13.f, 4.f, (k & R3D_KEY_R) != 0, sw, 0.8f, G_R);
+        shoulder(o, x0 + 19.f, y0 + 7.f, 13.f, 5.f, (k & R3D_KEY_L) != 0, sw, 0.7f, G_L);
+        shoulder(o, x0 + 97.f, y0 + 7.f, 13.f, 5.f, (k & R3D_KEY_R) != 0, sw, 0.7f, G_R);
         stick(o, x0 + 19.f, y0 + 25.f, 8.f, 3.2f, 5.f, st, sw);
         dpad(o, x0 + 19.f, y0 + 47.f, 6.f, k, sw);
         if (!l->botShown) {
@@ -206,7 +208,7 @@ static void shapes(const InputLayout *l, const InputState *st, Shapes *o)
         }
         button(o, x0 + 51.f, y0 + 48.f, 6.f, 2.2f, 2.2f, (k & R3D_KEY_SELECT) != 0, sw);
         button(o, x0 + 65.f, y0 + 48.f, 6.f, 2.2f, 2.2f, (k & R3D_KEY_START) != 0, sw);
-        abxy(o, x0 + 97.f, y0 + 31.f, 9.f, 4.5f, k, sw, 0.75f);
+        abxy(o, x0 + 97.f, y0 + 31.f, 9.5f, 5.f, k, sw, 0.75f);
     }
     if (l->botShown && touched) {
         const float x = l->botX + st->tx * 2 + 1.f, y = l->botY + st->ty + 0.5f;
@@ -253,12 +255,21 @@ static void over(float o[4], const float c[4], float a)
     o[3] = k + o[3] * (1 - k);
 }
 
-static void shade(const Shapes *sh, float x, float y, float px, float rgba[4])
+/* how far from its centre a shape can colour a pixel of size px (shade's test) */
+static void reach(const Shape *s, float px, float *ex, float *ey)
+{
+    *ex = s->hx + px + 1;
+    *ey = (s->kind == SH_CROSS ? s->hx : s->hy) + px + 1;
+}
+
+/* The pixel from the shapes listed in `idx` (all of them when idx is NULL), in their order */
+static void shade_some(const Shapes *sh, const uint8_t *idx, int n, float x, float y, float px, float rgba[4])
 {
     rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0;
-    for (int i = 0; i < sh->n; i++) {
-        const Shape *s = &sh->s[i];
-        const float ex = (s->kind == SH_CROSS ? s->hx : s->hx) + px + 1, ey = (s->kind == SH_CROSS ? s->hx : s->hy) + px + 1;
+    for (int k = 0; k < n; k++) {
+        const Shape *s = &sh->s[idx ? idx[k] : k];
+        float ex, ey;
+        reach(s, px, &ex, &ey);
         if (fabsf(x - s->cx) > ex || fabsf(y - s->cy) > ey)
             continue;
         const float d = sd(s, x, y);
@@ -269,6 +280,11 @@ static void shade(const Shapes *sh, float x, float y, float px, float rgba[4])
             over(rgba, s->stroke, cover(fabsf(d + h) - h, px));
         }
     }
+}
+
+static void shade(const Shapes *sh, float x, float y, float px, float rgba[4])
+{
+    shade_some(sh, NULL, sh->n, x, y, px, rgba);
 }
 
 void input_shade(const InputLayout *l, const InputState *st, float x, float y, float px, float rgba[4])
@@ -348,21 +364,69 @@ static int same(const InputState *a, const InputState *b)
     return a->keys == b->keys && a->cx == b->cx && a->cy == b->cy && a->tx == b->tx && a->ty == b->ty;
 }
 
+/* FNV-1a over the bytes of the shapes listed (their order counts) */
+static uint32_t tile_print(const Shapes *sh, const uint8_t *idx, int n)
+{
+    uint32_t h = 2166136261u ^ (uint32_t)n;
+    for (int k = 0; k < n; k++) {
+        const uint8_t *b = (const uint8_t *)&sh->s[idx[k]];
+        for (size_t i = 0; i < sizeof(Shape); i++)
+            h = (h ^ b[i]) * 16777619u;
+    }
+    return h;
+}
+
+/* The overlay's pixels for this state: each 8 x 8 tile drawn from the shapes that reach it, and only
+   when those shapes differ from the ones it was drawn from (the same pixels as shading every shape;
+   a moving Circle Pad redraws a few tiles instead of both strips, ~19 000 pixels x 80 shapes) */
 static void cache_fill(InputCache *c, const InputLayout *l, const InputState *st, int w, int h)
 {
     Shapes sh;
     shapes(l, st, &sh);
-    c->n = input_rects(l, st, w, h, c->r);
+    InputRect r[3];
+    const int n = input_rects(l, st, w, h, r);
     uint8_t *m = c->mem;
-    for (int i = 0; i < c->n; i++) {
+    uint32_t *prints = (uint32_t *)(c->mem + (INPUT_CACHE_BYTES - 4u * INPUT_TILES));
+    uint32_t t = 0;
+    int moved = 0;   /* a rect before this one changed: this one's pixels are elsewhere in memory now */
+    for (int i = 0; i < n; i++) {
+        /* a rect that moved or changed size (the touch ring) is drawn whole, and every one after it */
+        const int sameRect = !moved && c->valid && i < c->n && c->r[i].x == r[i].x && c->r[i].y == r[i].y &&
+                             c->r[i].w == r[i].w && c->r[i].h == r[i].h;
+        if (!sameRect)
+            moved = 1;
         c->rgba[i] = m;
-        for (int y = 0; y < c->r[i].h; y++)
-            for (int x = 0; x < c->r[i].w; x++, m += 4) {
-                float v[4];
-                shade(&sh, c->r[i].x + x + 0.5f, c->r[i].y + y + 0.5f, 1.f, v);
-                m[0] = u8(v[0]), m[1] = u8(v[1]), m[2] = u8(v[2]), m[3] = u8(v[3]);
+        for (int ty = 0; ty < r[i].h; ty += 8)
+            for (int tx = 0; tx < r[i].w; tx += 8, t++) {
+                const int tw = r[i].w - tx < 8 ? r[i].w - tx : 8, th = r[i].h - ty < 8 ? r[i].h - ty : 8;
+                const float x0 = r[i].x + tx + 0.5f, y0 = r[i].y + ty + 0.5f;
+                uint8_t idx[MAX_SHAPES];
+                int k = 0;
+                for (int s = 0; s < sh.n; s++) {
+                    float ex, ey;
+                    reach(&sh.s[s], 1.f, &ex, &ey);
+                    if (sh.s[s].cx + ex >= x0 && sh.s[s].cx - ex <= x0 + tw - 1 && sh.s[s].cy + ey >= y0 &&
+                        sh.s[s].cy - ey <= y0 + th - 1)
+                        idx[k++] = (uint8_t)s;
+                }
+                const uint32_t p = tile_print(&sh, idx, k);
+                if (sameRect && t < INPUT_TILES && prints[t] == p)
+                    continue;   /* drawn from the same shapes already */
+                if (t < INPUT_TILES)
+                    prints[t] = p;
+                for (int y = 0; y < th; y++)
+                    for (int x = 0; x < tw; x++) {
+                        uint8_t *q = m + ((size_t)(ty + y) * r[i].w + tx + x) * 4;
+                        float v[4];
+                        shade_some(&sh, idx, k, x0 + x, y0 + y, 1.f, v);
+                        q[0] = u8(v[0]), q[1] = u8(v[1]), q[2] = u8(v[2]), q[3] = u8(v[3]);
+                    }
             }
+        m += (size_t)r[i].w * r[i].h * 4;
     }
+    for (int i = 0; i < n; i++)
+        c->r[i] = r[i];
+    c->n = n;
     c->key = *st;
     c->valid = 1;
 }

@@ -77,7 +77,10 @@ void input_draw_rgb24(uint8_t *rgb, int w, int h, const InputLayout *l, const In
 /* Drawn over a YUV 4:2:0 picture (BT.601 limited range, as prep makes it; w and h even). The shading
    is cached per state: `cache` holds INPUT_CACHE_BYTES. */
 #define INPUT_TOUCH_BOX 24   /* the touch ring's square */
-#define INPUT_CACHE_BYTES (4u * (2u * 40u * 240u + INPUT_TOUCH_BOX * INPUT_TOUCH_BOX) + 64u)
+/* the pixels, then a fingerprint of the shapes over each 8 x 8 tile (only tiles whose shapes
+   changed are drawn again: a moving Circle Pad redraws a few tiles, not both strips) */
+#define INPUT_TILES 512u
+#define INPUT_CACHE_BYTES (4u * (2u * 40u * 240u + INPUT_TOUCH_BOX * INPUT_TOUCH_BOX) + 64u + 4u * INPUT_TILES)
 typedef struct {
     InputState key;
     int valid, n;
