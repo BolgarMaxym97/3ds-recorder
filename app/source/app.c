@@ -2167,6 +2167,18 @@ static void close_phone(App *a)
     go(a, SCR_GALLERY, 0);
 }
 
+/* With the lid closed the Wi-Fi may have gone and come back: the server's socket can be dead
+   while it still says "running" (the phone waited in vain, O3DS 2026-11-28). The key stays, so the
+   page on the phone goes on by itself. */
+void app_lid_opened(App *a)
+{
+    if (a->screen != SCR_PHONE)
+        return;
+    app_log("download: the lid opened, the server starts again");
+    server_stop();
+    phone_start(a);
+}
+
 static void update_phone(App *a, const Input *in)
 {
     ServerStats ss;
@@ -2174,7 +2186,14 @@ static void update_phone(App *a, const Input *in)
     /* while the MP4 goes to the phone, other recordings wait: the Wi-Fi needs the CPU */
     const bool sending = ss.connections > 0 && prepare_state(a->phoneName, NULL) == PS_READY;
     prepare_hold(PREP_HOLD_SEND, sending);
-    if ((in->down & KEY_A) && ss.state != SRV_RUNNING) {
+    /* not running (no Wi-Fi yet after the lid, a failed start): tried again every 3 s, and on A */
+    static u32 retryAt;
+    if (ss.state == SRV_RUNNING)
+        retryAt = 0;
+    else if (!retryAt)
+        retryAt = a->frame + 300;
+    if (ss.state != SRV_RUNNING && ((in->down & KEY_A) || a->frame >= retryAt)) {
+        retryAt = a->frame + 300;
         server_stop();
         phone_start(a);
     }

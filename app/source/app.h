@@ -80,6 +80,8 @@ void app_update(App *a, const Input *in);
 void app_draw_top(App *a);
 void app_draw_bottom(App *a);
 void app_exit(App *a);
+/* The lid opened again (main loop): the Download screen's server starts over, its key the same */
+void app_lid_opened(App *a);
 /* ZL / ZR can be read (New 3DS, ir:rst): the hotkey editor offers them */
 void app_set_zlzr(bool on);
 #ifdef UI_TOUR

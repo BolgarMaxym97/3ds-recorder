@@ -274,7 +274,12 @@ int main(int argc, char **argv)
         }
 #endif
         app_update(&app, &in);
-        if (lid_step(app.cfg.lidWork)) { /* the lid is closed: the screens are dark, the work goes on (lid.h) */
+        static bool lidWasShut;
+        const bool lidShut = lid_step(app.cfg.lidWork);
+        if (!lidShut && lidWasShut)
+            app_lid_opened(&app);
+        lidWasShut = lidShut;
+        if (lidShut) { /* the lid is closed: the screens are dark, the work goes on (lid.h) */
             svcSleepThread(50 * 1000 * 1000);
             continue;
         }
