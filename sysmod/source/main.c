@@ -1423,7 +1423,8 @@ static void ReplayPrepMain(void *arg)
         bool waiting = false;
         while (size < REPLAY_FILE_BYTES && !g_rpStop)
         {
-            if (g_recording && g_ringSize && RingFill() > g_ringSize / 4u)
+            if (g_recording && ((g_ringSize && RingFill() > g_ringSize / 4u) ||
+                                (g_lite && (g_rpReady[0] || g_rpReady[1]))))   /* (ReplayPrepare) */
             {
                 if (!waiting)
                     st.waits++;
@@ -1468,6 +1469,11 @@ static void ReplayPrepare(void)
        next to a recording, a file's steps held the card for up to 2 s and cost it frames (Pokémon
        Ultra Moon, "waited for the ring 6 times", O3DS 2026-11-17). */
     if (g_recording && !g_replay && (g_rpReady[0] || g_rpReady[1]))
+        return;
+    /* the light profile's buffer (ring 768 KB) cannot wait out the card either: a file made under
+       it after a clip dropped 112 frames in 11 s (O3DS, 2026-11-30). It has the other file; the
+       missing one is made once the game's capture stops. */
+    if (g_recording && g_lite && (g_rpReady[0] || g_rpReady[1]))
         return;
     if (g_rpNoSpace && Ticks() - g_rpRetryTick < 30ull * SYSCLOCK_ARM11)
         return;   /* a full card: looked at again now and then (recordings get deleted) */
