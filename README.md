@@ -37,7 +37,7 @@ as it is (400 × 480), only cut shorter.* More, as they came out:
   up to 30 fps on an Old 3DS.
 - One button combination starts and stops it, anywhere. The app can be closed: the recorder runs in the background.
 - **Replay** keeps the last moments all the time (15 s to 5 min), so something that already happened can still be
-  saved as a clip.
+  saved as a clip — or, with **Record From Replay** on, a recording you start late begins with those moments.
 - Keeps **the buttons you press** with each recording: the video can show them beside the bottom screen.
 - The console turns each recording into a small **MP4**, and you get it on your phone by scanning a QR code. No PC,
   no capture card.

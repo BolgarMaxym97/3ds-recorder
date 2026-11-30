@@ -138,7 +138,7 @@ static void joined_ok(void)
     Rec a = make(R3D_MODE_FULL_BOTH, 4, 1000, 1), b = make(R3D_MODE_FULL_BOTH, 3, 9000, 1);
     save(&a, A);
     save(&b, B);
-    CHECK(r3d_join(A, B, P, NULL, NULL) == JOIN_OK);
+    CHECK(r3d_join(A, B, P, 0, NULL, NULL) == JOIN_OK);
     uint64_t n = 0;
     uint8_t *j = load(P, &n);
     CHECK(n == a.size - 32 + b.size - 64 + 32);
@@ -174,7 +174,7 @@ static void joined_ok(void)
     /* and a third file joins on to it the same way (a session paused twice) */
     Rec c = make(R3D_MODE_FULL_BOTH, 2, 20000, 1);
     save(&c, B);
-    CHECK(r3d_join(A, B, P, NULL, NULL) == JOIN_OK && r3d_join_commit(A, B, P, O, M) == 0);
+    CHECK(r3d_join(A, B, P, 0, NULL, NULL) == JOIN_OK && r3d_join_commit(A, B, P, O, M) == 0);
     uint64_t n3 = 0;
     uint8_t *j3 = load(A, &n3);
     memcpy(&eh, j3 + n3 - 32, 16);
@@ -207,7 +207,7 @@ static void kept_apart(void)
         clean();
         save(&a, A);
         save(&cases[i].b, B);
-        const int rc = r3d_join(A, B, P, NULL, NULL);
+        const int rc = r3d_join(A, B, P, 0, NULL, NULL);
         if (rc != JOIN_DIFFERENT)
             fprintf(stderr, "  %s: rc %d\n", cases[i].what, rc);
         CHECK(rc == JOIN_DIFFERENT);
@@ -225,12 +225,44 @@ static void kept_apart(void)
     b.bytes[19] |= R3D_FILE_CLIP;
     save(&a, A);
     save(&b, B);
-    CHECK(r3d_join(A, B, P, NULL, NULL) == JOIN_DIFFERENT && !exists(P));
+    CHECK(r3d_join(A, B, P, 0, NULL, NULL) == JOIN_DIFFERENT && !exists(P));
     /* the first missing (deleted meanwhile) */
     remove(A);
-    CHECK(r3d_join(A, B, P, NULL, NULL) == JOIN_IO && !exists(P) && exists(B));
+    CHECK(r3d_join(A, B, P, 0, NULL, NULL) == JOIN_IO && !exists(P) && exists(B));
     free(a.bytes);
     free(b.bytes);
+}
+
+/* rec_from_replay: a recording joined to the replay clip it went on from ("tight" link): one frame
+   apart, the result a recording (no clip flag); a clip as the second, or untight, stays apart. */
+static void tight(void)
+{
+    clean();
+    Rec a = make(R3D_MODE_FULL_BOTH, 3, 1000, 1), b = make(R3D_MODE_FULL_BOTH, 2, 9000, 1);
+    a.bytes[19] |= R3D_FILE_CLIP;
+    save(&a, A);
+    save(&b, B);
+    CHECK(r3d_join(A, B, P, 0, NULL, NULL) == JOIN_DIFFERENT && !exists(P));   /* a pause's link: never a clip */
+    CHECK(r3d_join(A, B, P, 1, NULL, NULL) == JOIN_OK);
+    uint64_t n = 0;
+    uint8_t *j = load(P, &n);
+    CHECK(j && n == a.size - 32 + b.size - 64 + 32);
+    CHECK(j && !(j[19] & R3D_FILE_CLIP) && memcmp(j, a.bytes, 19) == 0 && memcmp(j + 20, a.bytes + 20, a.size - 32 - 20) == 0);
+    R3dRecHeader h;
+    memcpy(&h, j + a.size - 32, 16);   /* B's first record: a frame (33333 us at 30 fps) after A's last */
+    CHECK(h.timeUs == a.lastUs + 33333u);
+    memcpy(&h, j + n - 32, 16);
+    CHECK(h.magic == R3D_MAGIC_END && h.timeUs == a.lastUs + 33333u + 2000000u);
+    free(j);
+    /* the clip second: apart */
+    clean();
+    Rec c = make(R3D_MODE_FULL_BOTH, 2, 1000, 1);
+    save(&c, A);
+    save(&a, B);
+    CHECK(r3d_join(A, B, P, 1, NULL, NULL) == JOIN_DIFFERENT && !exists(P));
+    free(a.bytes);
+    free(b.bytes);
+    free(c.bytes);
 }
 
 static int stop_at_half(void *ctx, uint64_t done, uint64_t total)
@@ -246,7 +278,7 @@ static void stopped(void)
     Rec a = make(R3D_MODE_FULL_BOTH, 6, 1000, 1), b = make(R3D_MODE_FULL_BOTH, 6, 9000, 1);
     save(&a, A);
     save(&b, B);
-    CHECK(r3d_join(A, B, P, stop_at_half, NULL) == JOIN_STOPPED);
+    CHECK(r3d_join(A, B, P, 0, stop_at_half, NULL) == JOIN_STOPPED);
     CHECK(!exists(P) && exists(A) && exists(B));
     free(a.bytes);
     free(b.bytes);
@@ -261,7 +293,7 @@ static void recover(void)
     clean();
     save(&a, A);
     save(&b, B);
-    CHECK(r3d_join(A, B, P, NULL, NULL) == JOIN_OK);
+    CHECK(r3d_join(A, B, P, 0, NULL, NULL) == JOIN_OK);
     joined = load(P, &nj);
 
     /* 0. part written, no mark (stopped before the commit): part removed, both kept */
@@ -339,6 +371,7 @@ int main(void)
     kept_apart();
     stopped();
     recover();
+    tight();
     clean();
     if (!g_fail)
         printf("test_join: ok\n");

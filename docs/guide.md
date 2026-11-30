@@ -23,6 +23,10 @@ The same topics are in the app: **Help** on the panel.
   *Replay*, the next time 3DS Recorder is open — keep the app open until *Saving clip* is gone.
 - It works while a game or another program is open, not in the HOME Menu alone. It pauses while a normal recording
   runs (R + SELECT still works as usual), while 3DS Recorder or an applet is open and while the lid is closed.
+- **Record From Replay** (Settings → Replay, off at first): R + SELECT while Replay runs starts the recording with
+  Replay's last seconds — handy when you pressed it too late. The recorder saves them as a clip and starts recording at
+  once; the next time 3DS Recorder is open it joins the two into one recording (keep it open until *Joining recordings*
+  is gone). Where they meet, well under a second of the game may be missing. Off: the recording begins at the press.
 - It writes to the SD card all the time — several GB an hour in a 3D game, which wears the card — and keeps two files on
   the card while it is on: 2 × 128 MB for 15 s, 2 × 256 MB for 30 s, up to 2 × 2.5 GB for 5 min. To switch it on, the
   card needs that and ~190 MB more free (700 MB for 30 s, 5.2 GB for 5 min). A new length applies when Replay starts
