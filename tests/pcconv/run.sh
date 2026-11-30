@@ -70,9 +70,9 @@ check_px "$WORK/out/rec_lossless.mkv" 1200 23 23 "255 0 0"     # 8 px -> 24 px, 
 echo "ok  rec_lossless.mkv  (24,24) is past the marker"
 
 # The buttons (--inputs): the last input sample is D-pad down (bit 7) and no touch; the D-pad's down arm
-# in the left strip beside the bottom screen, under the stick (x 20, y 240 + 118 + 9), is filled red, black without it
+# in the left strip beside the bottom screen, under the stick (x 20, y 240 + 118 + 9), is filled white (a held button), black without it
 conv --preset lossless --inputs
-check_px "$WORK/out/rec_lossless.mkv" 400 20 367 "255 77 79"
+check_px "$WORK/out/rec_lossless.mkv" 400 20 367 "255 255 255"
 check_px "$WORK/out/rec_lossless.mkv" 400 40 240 "0 255 0"     # the game's picture is untouched
 conv --preset lossless
 check_px "$WORK/out/rec_lossless.mkv" 400 20 367 "0 0 0"

@@ -3,6 +3,7 @@
  * their own threads, the consumer here, as the app does.
  * Usage: host_prep <file.r3d> <out base> [--interrupt N] [--threads N]
  *   --interrupt N: abort and reopen the job every N consumer calls (resume test)
+ *   --profile 1:   the H.264 encoder's stages (PrepOptions.profile), as the console's prep_profile
  *   --threads N:   H.264 in N slices at once (PrepOptions.threads; the New 3DS app uses 2)
  */
 #include <pthread.h>
@@ -65,10 +66,10 @@ static void *writer(void *job)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <file.r3d> <out base> [--interrupt N] [--threads N] [--inputs 1]\n", argv[0]);
+        fprintf(stderr, "usage: %s <file.r3d> <out base> [--interrupt N] [--threads N] [--inputs 1] [--profile 1]\n", argv[0]);
         return 2;
     }
-    int every = 0, threads = 1, inputs = 0;
+    int every = 0, threads = 1, inputs = 0, profile = 0;
     for (int i = 3; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--interrupt"))
             every = atoi(argv[i + 1]);
@@ -76,8 +77,10 @@ int main(int argc, char **argv)
             threads = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--inputs"))
             inputs = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--profile"))
+            profile = atoi(argv[i + 1]);
     }
-    PrepOptions o = {0, 0, now_us, sleep_us, threads, run_jobs, NULL, inputs};
+    PrepOptions o = {0, 0, now_us, sleep_us, threads, run_jobs, NULL, inputs, profile, now_us, 1000};
     char err[128];
     int opens = 0, r = PREP_MORE;
     const uint64_t t0 = now_us();
@@ -111,6 +114,10 @@ int main(int argc, char **argv)
                         "pwait %.0f disk %.0f | video %.0f write %.0f cwait %.0f ms\n",
                 s->frames, s->audioFrames, s->readMs, s->decodeMs, s->yuvMs, s->pcmMs, s->audioMs, s->checkpointMs,
                 s->produceWaitMs, s->diskMs, s->videoMs, s->writeMs, s->consumeWaitMs);
+        char prof[400];
+        prep_profile_line(j, prof, sizeof(prof));
+        if (prof[0])
+            fprintf(stderr, "%s\n", prof);
         if (s->paramChanges)
             fprintf(stderr, "SPS/PPS changed %u times (kept in their samples)\n", s->paramChanges);
         if (r == PREP_ERROR) {

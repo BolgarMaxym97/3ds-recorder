@@ -320,6 +320,17 @@ void H264E_set_vbv_state(
 #if defined(MINIH264_IMPLEMENTATION) && !defined(MINIH264_IMPLEMENTATION_GUARD)
 #define MINIH264_IMPLEMENTATION_GUARD
 
+/* 3ds-screen-recorder: H264E_PROF(stage, statement) times stages of a macroblock (prep.c defines it
+   for its prep_profile log); by default the statement alone. Stages: 0 input copy, 1 inter (motion
+   search, mode), 2 intra, 3 chroma prediction, 4 mb_write (the rest of the macroblock), 5 deblock,
+   6 transform + quantization (in 4), 7 CAVLC (in 4); in the plain C path also 8 transform, 9 small
+   coefficients zeroed, 10 quantization (in 6, and in 2 for intra 4 x 4), 11 reconstruction (in 4),
+   12 SAD, 13 luma interpolation (both mostly in 1). */
+#ifndef H264E_PROF
+#define H264E_PROF(stage, statement) statement
+#endif
+
+
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -6158,7 +6169,8 @@ static void h264e_denoise_run(unsigned char *frm, unsigned char *frmprev, int w,
 }
 
 #undef IS_NULL
-#define IS_NULL(p) ((p) < (pix_t *)32)
+/* 3ds-screen-recorder: compared as a number (NULL + a few is "missing"; a pointer compare of it may be folded) */
+#define IS_NULL(p) ((uintptr_t)(p) < 32u)
 
 static uint32_t intra_predict_dc(const pix_t *left, const pix_t *top, int log_side)
 {
@@ -6290,19 +6302,23 @@ static void h264e_intra_predict_chroma(pix_t *predict, const pix_t *left, const 
         cloop = 2;
         do
         {
+            /* 3ds-screen-recorder: a missing neighbour (NULL) stays NULL: no NULL + n (undefined) */
+            const pix_t *left4 = IS_NULL(left) ? NULL : left + 4, *top4 = IS_NULL(top) ? NULL : top + 4;
             d[0] = d[1] = d[16] = intra_predict_dc(left, top, 2);
-            d[17] = intra_predict_dc(left + 4, top + 4, 2);
+            d[17] = intra_predict_dc(left4, top4, 2);
             if (!IS_NULL(top))
             {
-                d[1] = intra_predict_dc(NULL, top + 4, 2);
+                d[1] = intra_predict_dc(NULL, top4, 2);
             }
             if (!IS_NULL(left))
             {
-                d[16] = intra_predict_dc(NULL, left + 4, 2);
+                d[16] = intra_predict_dc(NULL, left4, 2);
             }
             d += 2;
-            left += 8;
-            top += 8;
+            if (!IS_NULL(left))
+                left += 8;
+            if (!IS_NULL(top))
+                top += 8;
         } while(--cloop);
 
         do
@@ -6750,7 +6766,7 @@ static int sad_block(const pix_t *a, int a_stride, const pix_t *b, int b_stride,
     return (int)sad;
 }
 
-static int h264e_sad_mb_unlaign_8x8(const pix_t *a, int a_stride, const pix_t *b, int sad[4])
+static int sad_8x8_4(const pix_t *a, int a_stride, const pix_t *b, int sad[4])
 {
     sad[0] = sad_block(a,     a_stride, b,     16, 8, 8);
     sad[1] = sad_block(a + 8, a_stride, b + 8, 16, 8, 8);
@@ -6761,9 +6777,18 @@ static int h264e_sad_mb_unlaign_8x8(const pix_t *a, int a_stride, const pix_t *b
     return sad[0] + sad[1] + sad[2] + sad[3];
 }
 
+static int h264e_sad_mb_unlaign_8x8(const pix_t *a, int a_stride, const pix_t *b, int sad[4])
+{
+    int r;
+    H264E_PROF(12, r = sad_8x8_4(a, a_stride, b, sad));
+    return r;
+}
+
 static int h264e_sad_mb_unlaign_wh(const pix_t *a, int a_stride, const pix_t *b, point_t wh)
 {
-    return sad_block(a, a_stride, b, 16, wh.s.x, wh.s.y);
+    int r;
+    H264E_PROF(12, r = sad_block(a, a_stride, b, 16, wh.s.x, wh.s.y));
+    return r;
 }
 
 static void h264e_copy_8x8(pix_t *d, int d_stride, const pix_t *s)
@@ -7193,8 +7218,8 @@ static void transform(const pix_t *inp, const pix_t *pred, int inp_stride, int m
 
 static int h264e_transform_sub_quant_dequant(const pix_t *inp, const pix_t *pred, int inp_stride, int mode, quant_t *q, const uint16_t *qdat)
 {
-    int zmask;
-    transform(inp, pred, inp_stride, mode, q);
+    int zmask, nz;
+    H264E_PROF(8, transform(inp, pred, inp_stride, mode, q));
     if (mode & 1) // QDQ_MODE_INTRA_16 || QDQ_MODE_CHROMA
     {
         int cloop = (mode >> 1)*(mode >> 1);
@@ -7206,8 +7231,9 @@ static int h264e_transform_sub_quant_dequant(const pix_t *inp, const pix_t *pred
             pq++;
         } while (--cloop);
     }
-    zmask = zero_smallq(q, mode, qdat);
-    return quantize(q, mode, qdat, zmask);
+    H264E_PROF(9, zmask = zero_smallq(q, mode, qdat));
+    H264E_PROF(10, nz = quantize(q, mode, qdat, zmask));
+    return nz;
 }
 
 static void h264e_transform_add(pix_t *out, int out_stride, const pix_t *pred, quant_t *q, int side, int32_t mask)
@@ -9202,6 +9228,7 @@ static void encode_slice_header(h264e_enc_t *enc, int frame_type, int long_term_
 /**
 *   Macroblock transform, quantization and bitstream encoding
 */
+
 static void mb_write(h264e_enc_t *enc, int enc_type, int base_mode)
 {
     int i, uv, mb_type, cbpc, cbpl, cbp;
@@ -9250,14 +9277,14 @@ l_skip:
         if (enc->mb.type != 5)
         {
             unsigned nz_mask;
-            nz_mask = h264e_transform_sub_quant_dequant(qv->mb_pix_inp, enc->pbest, 16, intra16x16_flag ? QDQ_MODE_INTRA_16 : QDQ_MODE_INTER, qv->qy, enc->rc.qdat[0]);
+            H264E_PROF(6, nz_mask = h264e_transform_sub_quant_dequant(qv->mb_pix_inp, enc->pbest, 16, intra16x16_flag ? QDQ_MODE_INTRA_16 : QDQ_MODE_INTER, qv->qy, enc->rc.qdat[0]));
             enc->scratch->nz_mask = (uint16_t)nz_mask;
             if (intra16x16_flag)
             {
                 h264e_quant_luma_dc(qv->qy, qv->quant_dc, enc->rc.qdat[0]);
                 nz_mask = 0xFFFF;
             }
-            h264e_transform_add(enc->dec.yuv[0], enc->dec.stride[0], enc->pbest, qv->qy, 4, nz_mask << 16);
+            H264E_PROF(11, h264e_transform_add(enc->dec.yuv[0], enc->dec.stride[0], enc->pbest, qv->qy, 4, nz_mask << 16));
         }
 
         // Coded Block Pattern for luma
@@ -9287,7 +9314,7 @@ l_skip:
                 inp_stride = 8;
             }
 
-            nz_mask = h264e_transform_sub_quant_dequant(pix_mb_uv, pred, inp_stride, QDQ_MODE_CHROMA, pquv, enc->rc.qdat[1]);
+            H264E_PROF(6, nz_mask = h264e_transform_sub_quant_dequant(pix_mb_uv, pred, inp_stride, QDQ_MODE_CHROMA, pquv, enc->rc.qdat[1]));
 
             if (nz_mask)
             {
@@ -9312,7 +9339,7 @@ l_skip:
                     }
                     nz_mask = 15;
                 }
-                h264e_transform_add(enc->dec.yuv[uv], enc->dec.stride[uv], pred, pquv, 2, nz_mask << 28);
+                H264E_PROF(11, h264e_transform_add(enc->dec.yuv[uv], enc->dec.stride[uv], pred, pquv, 2, nz_mask << 28));
             }
         }
         cbpc = MIN(cbpc, 2);
@@ -9445,7 +9472,7 @@ l_skip:
         // 1. Encode Luma DC (intra 16x16 only)
         if (intra16x16_flag)
         {
-            h264e_vlc_encode(enc->bs, qv->quant_dc, 16, nz + 4);
+            H264E_PROF(7, h264e_vlc_encode(enc->bs, qv->quant_dc, 16, nz + 4));
         }
 
         // 2. Encode luma residual (only if CBP non-zero)
@@ -9457,7 +9484,7 @@ l_skip:
                 if (cbp & (1 << (i >> 2)))
                 {
                     uint8_t *pnz = nz + 4 + (j & 3) - (j >> 2);
-                    h264e_vlc_encode(enc->bs, qv->qy[j].qv, 16 - intra16x16_flag, pnz);
+                    H264E_PROF(7, h264e_vlc_encode(enc->bs, qv->qy[j].qv, 16 - intra16x16_flag, pnz));
                     if (*pnz)
                     {
                         enc->df.nzflag |= 1 << (5 + (j & 3) + 5*(j >> 2));
@@ -9482,7 +9509,7 @@ l_skip:
             // 2.1. Encode chroma DC
             for (uv = 1; uv < 3; uv++)
             {
-                h264e_vlc_encode(enc->bs, uv == 1 ? qv->quant_dc_u : qv->quant_dc_v, 4, nzcdc + 1);
+                H264E_PROF(7, h264e_vlc_encode(enc->bs, uv == 1 ? qv->quant_dc_u : qv->quant_dc_v, 4, nzcdc + 1));
             }
 
             // 2.2. Encode chroma residual
@@ -9501,7 +9528,7 @@ l_skip:
                     for (i = 0; i < 4; i++)
                     {
                         int k = 2 + (i & 1) - (i >> 1);
-                        h264e_vlc_encode(enc->bs, pquv[i].qv, 15, nzc + k);
+                        H264E_PROF(7, h264e_vlc_encode(enc->bs, pquv[i].qv, 15, nzc + k));
                     }
                     for (i = 0; i < 2; i++)
                     {
@@ -9733,7 +9760,7 @@ static void interpolate_luma(const pix_t *ref, int stride, point_t mv, point_t w
 {
     ref += (mv.s.y >> 2) * stride + (mv.s.x >> 2);
     mv.u32 &= 0x000030003;
-    h264e_qpel_interpolate_luma(ref, stride, dst, wh, mv);
+    H264E_PROF(13, h264e_qpel_interpolate_luma(ref, stride, dst, wh, mv));
 }
 
 /**
@@ -10563,7 +10590,7 @@ static void mb_encode(h264e_enc_t *enc, int enc_type)
     } else
     {
         // cache input macroblock
-        h264e_copy_16x16(enc->scratch->mb_pix_inp, 16, mb_input_luma(enc), enc->inp.stride[0]);
+        H264E_PROF(0, h264e_copy_16x16(enc->scratch->mb_pix_inp, 16, mb_input_luma(enc), enc->inp.stride[0]));
     }
 
     if (!(avail & AVAIL_L)) left = NULL;
@@ -10576,7 +10603,7 @@ static void mb_encode(h264e_enc_t *enc, int enc_type)
 
     if (enc->slice.type == SLICE_TYPE_P)
     {
-        inter_choose_mode(enc);
+        H264E_PROF(1, inter_choose_mode(enc));
     }
 #if H264E_SVC_API
     else if (enc_type > 0 && enc->param.inter_layer_pred_flag)
@@ -10593,10 +10620,10 @@ static void mb_encode(h264e_enc_t *enc, int enc_type)
 
     if (enc->mb.type >= 0)
     {
-        intra_choose_16x16(enc, left, top, avail);
+        H264E_PROF(2, intra_choose_16x16(enc, left, top, avail));
         if (enc->run_param.encode_speed < 2 || enc->slice.type != SLICE_TYPE_P) // enable intra4x4 on P slices
         {
-            intra_choose_4x4(enc);
+            H264E_PROF(2, intra_choose_4x4(enc));
         }
     }
 
@@ -10608,16 +10635,18 @@ static void mb_encode(h264e_enc_t *enc, int enc_type)
     if (enc->mb.type >= 5)
     {
         pix_t *pred = enc->ptest;
-        h264e_intra_predict_chroma(pred, left + 16, top + 16, enc->mb.i16.pred_mode_luma);
+        /* 3ds-screen-recorder: no NULL + 16 (undefined: an optimizer may take it as a neighbour that
+           is there; IS_NULL below 32 meant "missing"). A missing one stays NULL. */
+        H264E_PROF(3, h264e_intra_predict_chroma(pred, left ? left + 16 : NULL, top ? top + 16 : NULL, enc->mb.i16.pred_mode_luma));
     } else
     {
-        interpolate_chroma(enc, mb_abs_mv(enc, enc->mb.mv[0]));
+        H264E_PROF(3, interpolate_chroma(enc, mb_abs_mv(enc, enc->mb.mv[0])));
     }
 
 #if H264E_SVC_API
 _WRITE_MB:
 #endif
-    mb_write(enc, enc_type, base_mode);
+    H264E_PROF(4, mb_write(enc, enc_type, base_mode));
 
     if (!enc->speed.disable_deblock)
     {
@@ -10634,7 +10663,7 @@ _WRITE_MB:
             }
         }
 #endif
-        mb_deblock(&enc->df, enc->mb.type, enc->rc.prev_qp, mbx, mby, &enc->dec, base_mode);
+        H264E_PROF(5, mb_deblock(&enc->df, enc->mb.type, enc->rc.prev_qp, mbx, mby, &enc->dec, base_mode));
     }
 }
 

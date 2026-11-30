@@ -26,9 +26,10 @@
  *   base.mp4.part   ftyp + mdat being written
  *   base.ptbl       sample table so far (12 bytes per sample)
  *   base.prep       resume points: two slots, the newer valid one wins
- * A resume point is taken before every key frame (every PREP_GOP video frames), with the
+ * A resume point is taken before every third key frame (every PREP_CKPT video frames), with the
  * queue empty, so a job that is stopped, crashes or loses power goes on from there and loses
- * at most one GOP.
+ * at most three GOPs (12 s at 30 fps). Each one waits for the encoder to finish everything queued
+ * and writes both screens to the card: on an Old 3DS that cost 2-3 s every 4 s of video.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -38,6 +39,7 @@ extern "C" {
 #endif
 
 #define PREP_GOP 120   /* key frame every 120 video frames (4 s at 30 fps) */
+#define PREP_CKPT (3 * PREP_GOP)   /* a resume point every 360 video frames */
 
 typedef struct {
     int videoKbps;           /* 0: PREP_VIDEO_KBPS (prep.c) */
@@ -51,7 +53,16 @@ typedef struct {
     void (*runJobs)(void *token, void (*job)(void *), void *data[], int n);
     void *runToken;
     int inputs;              /* draw the buttons pressed (R3DI records) over the video */
+    /* prep_profile: time the H.264 encoder's stages (PrepStats.h264Ms) with this clock */
+    int profile;
+    uint64_t (*ticks)(void);
+    uint32_t ticksPerMs;
 } PrepOptions;
+
+/* the stages of PrepStats.h264Ms (minih264e.h H264E_PROF): input copy, inter (motion search),
+   intra, chroma prediction, the rest of the macroblock (mb_write: transform + quantization, CAVLC,
+   reconstruction), deblocking; transform + quantization and CAVLC alone (parts of mb_write) */
+#define PREP_PROF_STAGES 14
 
 typedef struct {
     uint32_t frames;       /* video frames encoded by this job (not counting a resumed part) */
@@ -62,6 +73,12 @@ typedef struct {
     double readMs, decodeMs, yuvMs, pcmMs, audioMs, checkpointMs, produceWaitMs, diskMs; /* diskMs: MP4 writes */
     /* consumer (ms) */
     double videoMs, writeMs, consumeWaitMs;
+    /* where the producer's time goes besides its work (the console's log says what holds it up) */
+    double drainMs;        /* waiting for the encoder to finish everything before a resume point */
+    double producerMs;     /* the producer's whole time (prep_produce), work and waits */
+    uint32_t checkpoints, diskWrites;
+    double diskMaxMs;      /* the slowest MP4 write */
+    double h264Ms[PREP_PROF_STAGES]; /* opt.profile: the encoder's stages, this job */
 } PrepStats;
 
 enum { PREP_MORE = 0, PREP_DONE = 1, PREP_ERROR = -1, PREP_WAIT = 2 };
@@ -85,6 +102,8 @@ void prep_abort(PrepJob *j);
 /* 0..1000, by the position in the recording */
 uint32_t prep_permille(const PrepJob *j);
 const PrepStats *prep_stats(const PrepJob *j);
+/* opt.profile: a line for the log with the encoder's stages; empty when not timed */
+void prep_profile_line(const PrepJob *j, char *out, size_t cap);
 const char *prep_error(const PrepJob *j);
 /* Frees the job; prep_produce and prep_write must have returned. The work since the last resume point is
    redone on the next prep_open. */

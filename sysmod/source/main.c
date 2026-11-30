@@ -37,6 +37,7 @@
 #include "front.h"
 #include "plgring.h"
 #include "appletguard.h"
+#include "ledcfg.h"
 
 /* Luma custom SVCs (csvc.s) */
 Result svcControlMemoryUnsafe(u32 *out, u32 addr0, u32 size, MemOp op, MemPerm perm);
@@ -173,7 +174,8 @@ typedef struct {
     bool top;        /* record the top screen */
     bool bottom;     /* record the bottom screen (screens=top: off; screens=bottom: the only one) */
     u32 bottomFps;   /* bottom_fps: with both screens, the bottom one at most this often (15, 10, 5, 1); 0: fps (#18) */
-    u32 led;         /* 0 off, 1 solid, 2 pulse */
+    u32 led;         /* 0 off, 1 solid, 2 pulse: 1.7's key, what the events without their own led_* key follow */
+    LedEvent ledEv[LED_EV_COUNT];   /* LED Studio (ledcfg.h): each event's light */
     bool audio;      /* record the DSP output */
     bool audioDebug; /* diagnostics: no video, raw DSP output polls every 250 us */
     u32 maxFileMb;   /* a recording goes on in a new file past this (tests set less: max_file_mb) */
@@ -202,6 +204,10 @@ typedef struct {
     s8 o3dsCore;        /* o3ds_core=0 or 1 (a test, not in the app): the Old 3DS converter always on that core; -1 auto */
     u32 sdLimitKb;   /* sd_limit_kb=N (not in the app, a test): the card takes at most N KB/s, as a slow one would */
     bool bench;      /* codec_bench=on: CodecBench at start-up (~0.6 s on an Old 3DS), not in the app */
+    /* c420h_bench=N (a measurement, not in the app): every Nth C420 frame is also made into C420H
+       (codec.h) and thrown away, timed; idle loops count each core's free time during a recording.
+       The recording itself does not change. 0: off */
+    u32 c420hBench;
     /* n3ds_boost=off (not in the app): a New 3DS records at the speed the running program chose, no
        804 MHz + L2 (CpuBoost); for a game that misbehaves while recording (a report's next step) */
     bool n3dsBoost;
@@ -280,8 +286,11 @@ void __appInit(void)
     archiveMountSdmc();
 }
 
+static void IrrstClose(void);
+
 void __appExit(void)
 {
+    IrrstClose();   /* (ZL / ZR, if a hotkey had them) */
     ptmSysmExit();
     archiveUnmountAll();
     fsExit();
@@ -577,7 +586,6 @@ static void LedPattern(const u8 *r, const u8 *g, const u8 *b, u8 delay, u8 smoot
     g_ledWrittenTick = svcGetSystemTick();
 }
 
-static const u8 ZERO32[32];
 
 /* The battery, for the log: recordings and the replay buffer say what they started and ended
    with, and a line every ten minutes says it whatever the recorder does, so a play session with
@@ -654,11 +662,19 @@ static void LedSequence(const LedStep *steps, u32 n)
 }
 
 static bool g_ledReplay;   /* the replay buffer runs: what the LED goes back to after a signal */
+static u64 g_ledPreviewEnd;   /* osGetTime() ms: a preview from the app (LED Studio) ends then */
 static void LedReplay(void);
 
 /* Called from the main loop (every 2-50 ms). */
 static void LedTick(void)
 {
+    if (g_ledPreviewEnd && osGetTime() >= g_ledPreviewEnd) {
+        g_ledPreviewEnd = 0;
+        if (g_ledReplay)
+            LedReplay();
+        else
+            LedOff();
+    }
     if (!g_ledSeqLen || osGetTime() < g_ledStepEnd)
         return;
     if (++g_ledSeqPos < g_ledSeqLen)
@@ -673,40 +689,38 @@ static void LedTick(void)
         LedOff();
 }
 
-/* Recording: slow red breathing like a camera's REC light (LED test variant 7). */
-static void LedRecording(void)
+/* When the lasting light is written again (LedKeep): after its whole pattern (16 s at the normal
+   breath, ledcfg.h), so a new write starts where the old one would have begun again. */
+static u64 g_ledKeepTicks = 16ull * SYSCLOCK_ARM11;
+
+/* A lasting light (the recording, the replay buffer) as LED Studio set it (1.7: the red breath,
+   the faint blue). */
+static void LedLasting(const LedEvent *e)
 {
-    u8 r[32];
-    g_ledSeqLen = 0;   /* cancels a running signal */
-    g_ledReplay = false;
-    if (g_cfg.led == 0)
-    {
-        LedOff();
-        return;
-    }
-    if (g_cfg.led == 1)
-    {
-        LedSolid(0xFF, 0, 0);
-        return;
-    }
-    for (u32 i = 0; i < 32; i++)
-    {
-        const u32 t = i <= 16 ? i : 32 - i;   /* 0..16..0 */
-        r[i] = (u8)(8 + t * 247 / 16);
-    }
-    LedPattern(r, ZERO32, ZERO32, 0x08, 0x40, 0);
+    u8 r[32], g[32], b[32], delay, smoothing;
+    ledcfg_lasting_pattern(e, r, g, b, &delay, &smoothing);
+    LedPattern(r, g, b, delay, smoothing, 0);
+    /* a breath again after its whole cycle; a steady light every 16 s, as 1.7 */
+    g_ledKeepTicks = (u64)(smoothing ? ledcfg_cycle_ms(delay) : 16000u) * SYSCLOCK_ARM11 / 1000;
 }
 
-/* Replay buffer running: a faint steady blue (the recording's red breath means a file is being made). */
+/* Recording: by default slow red breathing like a camera's REC light (LED test variant 7). */
+static void LedRecording(void)
+{
+    g_ledSeqLen = 0;   /* cancels a running signal */
+    g_ledReplay = false;
+    g_ledPreviewEnd = 0;
+    LedLasting(&g_cfg.ledEv[LED_EV_REC]);
+}
+
+/* Replay buffer running: by default a faint steady blue (the recording's red breath means a file is
+   being made). */
 static void LedReplay(void)
 {
     g_ledReplay = true;
     if (g_ledSeqLen)
         return;   /* a signal is playing (clip saved): LedTick sets it after that */
-    if (g_cfg.led == 0)
-        LedOff();
-    else
-        LedSolid(0, 0, 0x28);
+    LedLasting(&g_cfg.ledEv[LED_EV_REPLAY]);
 }
 
 /* The notification LED is the system's too: a StreetPass / SpotPass notification puts its own
@@ -715,10 +729,9 @@ static void LedReplay(void)
    The MCU's LED register does not read back, so the module cannot see that: while it records, it
    writes its own light again every 16 s. The breathing pattern takes exactly that long (32 steps
    of 8/16 s), so the new one starts where the old one would have begun again. */
-#define LED_KEEP_TICKS (16ull * SYSCLOCK_ARM11)
 static void LedKeep(bool replay)
 {
-    if (g_ledSeqLen || svcGetSystemTick() - g_ledWrittenTick < LED_KEEP_TICKS)
+    if (g_ledSeqLen || svcGetSystemTick() - g_ledWrittenTick < g_ledKeepTicks)
         return;   /* a signal is playing, or not time yet */
     if (replay)
         LedReplay();
@@ -726,11 +739,32 @@ static void LedKeep(bool replay)
         LedRecording();
 }
 
-static const LedStep LED_READY[] = { { 0, 0, 0xFF, 1500 } };
-static const LedStep LED_SAVED[] = { { 0, 0xFF, 0, 600 }, { 0, 0, 0, 300 }, { 0, 0xFF, 0, 600 } };
-static const LedStep LED_ERROR[] = { { 0xFF, 0, 0, 300 }, { 0, 0, 0, 200 }, { 0xFF, 0, 0, 300 },
-                                     { 0, 0, 0, 200 }, { 0xFF, 0, 0, 300 } };
-#define LED_SIGNAL(x) LedSequence(x, sizeof(x) / sizeof(x[0]))
+/* A short signal (ready, saved, error) as LED Studio set it; nothing when it is switched off (the
+   lasting light, if any, stays). */
+static void LedSignal(int ev)
+{
+    LedcfgStep st[6];
+    const int n = ledcfg_signal(&g_cfg.ledEv[ev], st);
+    if (!n)
+        return;
+    LedStep steps[6];
+    for (int i = 0; i < n; i++)
+        steps[i] = (LedStep){ st[i].r, st[i].g, st[i].b, st[i].ms };
+    LedSequence(steps, (u32)n);
+}
+#define LED_SIGNAL(x) LedSignal(x)
+
+/* LED Studio's Preview (the app, REC_CMD_LED_PREVIEW + event): the event on the real LED; a lasting
+   light for 4 s, then back to what was lit. */
+static void LedPreview(int ev)
+{
+    if (ledcfg_lasting(ev)) {
+        g_ledSeqLen = 0;
+        LedLasting(&g_cfg.ledEv[ev]);
+        g_ledPreviewEnd = osGetTime() + 4000;
+    } else
+        LedSignal(ev);
+}
 
 /* ------------------------------------------------------------------ config file */
 
@@ -739,7 +773,7 @@ static u32 KeyByName(const char *n)
     static const struct { const char *name; u32 key; } keys[] = {
         { "A", KEY_A }, { "B", KEY_B }, { "X", KEY_X }, { "Y", KEY_Y }, { "L", KEY_L }, { "R", KEY_R },
         { "START", KEY_START }, { "SELECT", KEY_SELECT }, { "UP", KEY_DUP }, { "DOWN", KEY_DDOWN },
-        { "LEFT", KEY_DLEFT }, { "RIGHT", KEY_DRIGHT },
+        { "LEFT", KEY_DLEFT }, { "RIGHT", KEY_DRIGHT }, { "ZL", KEY_ZL }, { "ZR", KEY_ZR },
     };
     for (u32 i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (strcasecmp(n, keys[i].name) == 0)
@@ -747,8 +781,14 @@ static u32 KeyByName(const char *n)
     return 0;
 }
 
+/* Settings the last LoadConfig found in the file (0: an empty config.ini, as a crash of the system
+   while the app wrote it left one: then launch on startup is not touched, AutoApply) */
+static u32 g_cfgKeys;
+
 static void LoadConfig(void)
 {
+    g_cfgKeys = 0;
+    ledcfg_defaults(g_cfg.ledEv, (int)g_cfg.led);   /* (no file: 1.7's lights) */
     FILE *f = fopen(CONFIG_SD, "r");
     if (!f)
     {
@@ -769,10 +809,13 @@ static void LoadConfig(void)
                        "; audio: on or off\n"
                        "audio=on\n");
             fclose(f);
+            g_cfgKeys = 1;   /* the defaults: launch on startup off, as they say */
         }
         return;
     }
     char line[128];
+    bool ledSet[LED_EV_COUNT] = {false};
+    LedEvent ledRead[LED_EV_COUNT];
     g_cfg.o3dsCore = -1;   /* a test key: auto again once it is gone from the file */
     while (fgets(line, sizeof(line), f))
     {
@@ -784,6 +827,7 @@ static void LoadConfig(void)
         char *eq = strchr(p, '=');
         if (!eq)
             continue;
+        g_cfgKeys++;
         /* spaces around the key and the value are allowed ("hotkey = R + SELECT"): the value was cut
            at the first one, and that hotkey became R alone */
         for (char *e = eq; e > p && (e[-1] == ' ' || e[-1] == '\t'); e--)
@@ -801,7 +845,9 @@ static void LoadConfig(void)
             u32 mask = 0;
             for (char *tok = strtok(v, "+ \t"); tok; tok = strtok(NULL, "+ \t"))
                 mask |= KeyByName(tok);
-            if (__builtin_popcount(mask) < 2)   /* one button alone would start and stop at every press */
+            /* one button alone would start and stop at every press; ZL / ZR alone are fine (New 3DS:
+               games hardly use them, issue #37) */
+            if (__builtin_popcount(mask) < ((mask & (KEY_ZL | KEY_ZR)) ? 1 : 2))
                 mask = 0;
             if (mask && save)
                 g_cfg.saveKey = mask;
@@ -867,6 +913,8 @@ static void LoadConfig(void)
             g_cfg.launchHold = strcasecmp(v, "on") == 0 ? 1 : strcasecmp(v, "off") == 0 ? 0 : -1;
         else if (strcasecmp(p, "codec_bench") == 0)
             g_cfg.bench = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(p, "c420h_bench") == 0)
+            g_cfg.c420hBench = (u32)strtoul(v, NULL, 10);
         else if (strcasecmp(p, "ab_test") == 0)
             g_cfg.abTest = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "audio_debug") == 0)
@@ -876,9 +924,19 @@ static void LoadConfig(void)
             const u32 mb = (u32)atoi(v);
             g_cfg.maxFileMb = mb >= 64 && mb <= REC_MAX_FILE_MB ? mb : REC_MAX_FILE_MB;
         }
+        else if (ledcfg_event(p) >= 0)   /* LED Studio: led_rec=on,breathe,ff0000,5,normal */
+        {
+            const int ev = ledcfg_event(p);
+            ledSet[ev] = ledcfg_parse(ev, v, &ledRead[ev]);
+        }
 
     }
     fclose(f);
+    /* an event without its own key (or a key that cannot be read) follows led=, as in 1.7 */
+    ledcfg_defaults(g_cfg.ledEv, (int)g_cfg.led);
+    for (int i = 0; i < LED_EV_COUNT; i++)
+        if (ledSet[i])
+            g_cfg.ledEv[i] = ledRead[i];
 }
 
 /* ------------------------------------------------------------------ big buffers */
@@ -971,6 +1029,7 @@ typedef struct {
     u8 screen, isStatic, wide;   /* wide: the top screen's 800 px mode, 800 columns DMA'd */
     u32 fmt, stride, size, timeUs;
     u64 startTick;
+    u32 pa;               /* the framebuffer it was read from (a game's new frame is usually in the other one) */
 } Slot;
 
 /* Each frame's slot starts on a page (EnsureSlots: page-aligned DMA destinations), so the caps are
@@ -1056,6 +1115,12 @@ static u32    g_c420ArmFrames, g_colArmFrames;   /* this recording's frames thro
 static bool   g_isNew3ds;
 /* encode time by codec: [0] XR32 (and Q565), [1] C420; per screen */
 static u64    g_codecUs[2][2];
+/* A measurement (log only): frames that came out the same as the one before (an XR32 delta of a few
+   bytes) and what encoding them cost, and how often the framebuffer address had not changed since
+   the screen's last frame: what skipping a frame whose buffer did not flip would save. */
+static u32    g_lastLen;
+static u32    g_prevPa[2], g_samePa[2], g_samePaSame[2], g_sameFrames[2], g_seenFrames[2];
+static u64    g_sameUs[2];
 static u32    g_codecN[2][2];
 static u32    g_lastCodec;               /* the codec of the frame EncodeFrame just made */
 static u64    g_waitUs[2];               /* capture start to encode start, summed: the converter's lag */
@@ -1237,6 +1302,21 @@ static void LogGrow(const char *what, u64 size, u32 stepMb, const GrowStat *st, 
         st->busySteps, st->busyMs, st->busyMaxMs, st->waits);
 }
 
+/* Card work that can wait (the next recording's file) waits until this tick: a program being
+   loaded from the card (a heavy game, or one the launcher reboots into) is not slowed down by it.
+   Growing the 1 GB file at such a start took 12-17 s of the card, steps of up to 4 s (O3DS,
+   2026-11-28). Set at the module's start and when a program starts. */
+#define CARD_QUIET_US (45ull * 1000 * 1000)
+static volatile u64 g_quietUntil;
+static bool g_prepWanted;              /* PrepareNext asked; begun once the card is quiet */
+
+static void CardQuietFor(u64 us)
+{
+    const u64 until = Ticks() + us * (SYSCLOCK_ARM11 / 1000000u);
+    if (until > g_quietUntil)
+        g_quietUntil = until;
+}
+
 static void PrepMain(void *arg)
 {
     (void)arg;
@@ -1251,6 +1331,10 @@ static void PrepMain(void *arg)
         /* in 64 MB steps: a recording that starts meanwhile waits for one step only */
         while (g_prepReached < g_prepSize && !g_prepStop)
         {
+            while (Ticks() < g_quietUntil && !g_prepStop)   /* a program began loading: later */
+                svcSleepThread(250ll * 1000 * 1000);
+            if (g_prepStop)
+                break;
             const u64 next = g_prepReached + 64ull * MB < g_prepSize ? g_prepReached + 64ull * MB : g_prepSize;
             if (R_FAILED(GrowStep(h, next, GROW_NEXT, &st)))
                 break;
@@ -1339,7 +1423,8 @@ static void ReplayPrepMain(void *arg)
         bool waiting = false;
         while (size < REPLAY_FILE_BYTES && !g_rpStop)
         {
-            if (g_recording && g_ringSize && RingFill() > g_ringSize / 4u)
+            if (g_recording && ((g_ringSize && RingFill() > g_ringSize / 4u) ||
+                                (g_lite && (g_rpReady[0] || g_rpReady[1]))))   /* (ReplayPrepare) */
             {
                 if (!waiting)
                     st.waits++;
@@ -1385,6 +1470,11 @@ static void ReplayPrepare(void)
        Ultra Moon, "waited for the ring 6 times", O3DS 2026-11-17). */
     if (g_recording && !g_replay && (g_rpReady[0] || g_rpReady[1]))
         return;
+    /* the light profile's buffer (ring 768 KB) cannot wait out the card either: a file made under
+       it after a clip dropped 112 frames in 11 s (O3DS, 2026-11-30). It has the other file; the
+       missing one is made once the game's capture stops. */
+    if (g_recording && g_lite && (g_rpReady[0] || g_rpReady[1]))
+        return;
     if (g_rpNoSpace && Ticks() - g_rpRetryTick < 30ull * SYSCLOCK_ARM11)
         return;   /* a full card: looked at again now and then (recordings get deleted) */
     g_rpRetryTick = Ticks();
@@ -1412,7 +1502,13 @@ static void ReplayRemoveFiles(void)
     g_rpNoSpace = false;
 }
 
+/* Asks for the next recording's file; it is begun when the card is quiet (PrepareNextTick). */
 static void PrepareNext(void)
+{
+    g_prepWanted = true;
+}
+
+static void PrepareNextNow(void)
 {
     if (g_prepThread || g_prepFile || !g_sd || g_shutdownSeen || g_lidShut)
         return;
@@ -1428,6 +1524,20 @@ static void PrepareNext(void)
 }
 
 static Handle TakePrepared(void);
+
+/* From the main loop: the file asked for, once no program has started for a while. */
+static void PrepareNextTick(void)
+{
+    if (!g_prepWanted || Ticks() < g_quietUntil)
+        return;
+    /* the light profile's ring (768 KB) cannot wait out the card: 1 GB grown under the replay
+       buffer dropped 201 frames of 868 (Ultra Moon, O3DS, 2026-11-29). Its recordings do not use
+       the file anyway; it is made once the game's capture stops. */
+    if (g_recording && g_lite)
+        return;
+    g_prepWanted = false;
+    PrepareNextNow();
+}
 
 /* The lid closes: a file being made stops growing at once (its step ends, ~50-100 ms); what it
    reached is kept for the next recording. The replay files' maker stops the same way. */
@@ -1683,6 +1793,139 @@ static int WideColumn(u16 *dst, const u8 *src, u32 fmt, u32 rows)
     return 1;
 }
 
+/* ------------------------------------------------------------------ C420H measurement (c420h_bench) */
+
+static bool g_hbOn;                   /* this recording measures */
+static u8 *g_hbBuf[2];                 /* the C420H bytes, thrown away */
+static volatile u32 g_hbBusy[2];
+static u32 g_hbSeen[2], g_hbFrames[2], g_hbKept[2], g_hbMaxUs[2];
+static u64 g_hbUs[2], g_hbIn[2], g_hbOut[2];
+
+/* One C420 frame (as it went into the file) made into C420H too, timed on this converter's core. */
+static void C420hBench(int sc, const u8 *c420, u32 cols, u32 len)
+{
+    if (!g_hbOn || !g_hbBuf[sc] || ++g_hbSeen[sc] % g_cfg.c420hBench)
+        return;
+    if (__atomic_exchange_n(&g_hbBusy[sc], 1u, __ATOMIC_ACQUIRE))
+        return;
+    const u64 t0 = Ticks();
+    const u32 n = (u32)codec_c420h_encode(c420, cols, 240, g_hbBuf[sc], len);   /* not smaller: 0 */
+    const u32 us = TicksToUs(Ticks() - t0);
+    g_hbFrames[sc]++;
+    g_hbUs[sc] += us;
+    if (us > g_hbMaxUs[sc])
+        g_hbMaxUs[sc] = us;
+    g_hbIn[sc] += len;
+    g_hbOut[sc] += n ? n : len;
+    if (!n)
+        g_hbKept[sc]++;
+    __atomic_store_n(&g_hbBusy[sc], 0u, __ATOMIC_RELEASE);
+}
+
+/* Idle loops: a thread at the lowest priority on cores 0 and 1 counts loops of 2000 iterations
+   while a recording runs, giving way after each (svcSleepThread(0)) to threads of its priority (the
+   converter on the game's core is one). Loops a second, against the same with the console quiet
+   (at start-up), say how much of each core was free. */
+static volatile bool g_ilRun;
+static volatile u32 g_ilCount[2];
+static Thread g_ilThread[2];
+static u64 g_ilStart;
+static u32 g_ilQuiet[2];               /* loops a second at start-up, HOME Menu idle */
+
+static void IdleLoopMain(void *arg)
+{
+    const u32 core = (u32)arg;
+    while (g_ilRun)
+    {
+        for (volatile u32 i = 0; i < 2000u; i++)
+            ;
+        g_ilCount[core]++;
+        svcSleepThread(0);
+    }
+}
+
+static void IdleLoopsStart(void)
+{
+    g_ilRun = true;
+    g_ilStart = Ticks();
+    for (u32 c = 0; c < 2; c++)
+    {
+        g_ilCount[c] = 0;
+        g_ilThread[c] = threadCreate(IdleLoopMain, (void *)c, 2 * KB, 0x3F, (s32)c, false);
+    }
+}
+
+/* Stops them; loops a second on each core (0: no thread there) */
+static void IdleLoopsStop(u32 perSec[2])
+{
+    g_ilRun = false;
+    const u64 us = TicksToUs64(Ticks() - g_ilStart);
+    for (u32 c = 0; c < 2; c++)
+    {
+        perSec[c] = 0;
+        if (!g_ilThread[c])
+            continue;
+        threadJoin(g_ilThread[c], 2000ull * 1000 * 1000);
+        threadFree(g_ilThread[c]);
+        g_ilThread[c] = NULL;
+        perSec[c] = us ? (u32)((u64)g_ilCount[c] * 1000000ull / us) : 0;
+    }
+}
+
+static void IdleLoopsQuiet(void)
+{
+    IdleLoopsStart();
+    svcSleepThread(500ll * 1000 * 1000);
+    IdleLoopsStop(g_ilQuiet);
+    Log("c420h bench: idle loops a second with the console quiet: core 0 %lu, core 1 %lu", g_ilQuiet[0], g_ilQuiet[1]);
+}
+
+static void C420hBenchStart(void)
+{
+    if (g_ilRun) /* a recording that ended another way left them counting */
+    {
+        u32 left[2];
+        IdleLoopsStop(left);
+    }
+    g_hbOn = g_cfg.c420hBench != 0;
+    for (int sc = 0; sc < 2; sc++)
+    {
+        g_hbSeen[sc] = g_hbFrames[sc] = g_hbKept[sc] = g_hbMaxUs[sc] = 0;
+        g_hbUs[sc] = g_hbIn[sc] = g_hbOut[sc] = 0;
+        g_hbBusy[sc] = 0;
+        g_hbBuf[sc] = g_cfg.c420hBench && g_c420On && !g_inPlg ? BigAlloc((sc == 0 ? 400u : 320u) * 240u) : NULL;
+    }
+    if (g_cfg.c420hBench)
+    {
+        if (!g_hbBuf[0] || !g_hbBuf[1])
+            Log("c420h bench: no memory for it in this recording (plugin or light memory profile, or C420 off)");
+        IdleLoopsStart();
+    }
+}
+
+static void C420hBenchEnd(u32 seconds)
+{
+    if (!g_hbOn)
+        return;
+    g_hbOn = false;
+    u32 loops[2];
+    IdleLoopsStop(loops);
+    for (int sc = 0; sc < 2; sc++)
+        g_hbBuf[sc] = NULL;   /* (BigFreeAll gives the memory back) */
+    const u32 n = g_cfg.c420hBench ? g_cfg.c420hBench : 1u;
+    /* the time C420H would take at every C420 frame of this recording, a second */
+    const u64 allUs = (g_hbFrames[0] ? g_hbUs[0] * g_c420Frames[0] / g_hbFrames[0] : 0) +
+                      (g_hbFrames[1] ? g_hbUs[1] * g_c420Frames[1] / g_hbFrames[1] : 0);
+    Log("c420h bench (every %lu. C420 frame, thrown away): top %lu frames, %lu us each (max %lu), %llu%% of C420 (%lu kept "
+        "as C420); bottom %lu frames, %lu us each (max %lu), %llu%%; at every C420 frame it would take %llu ms a second; "
+        "idle loops a second: core 0 %lu, core 1 %lu (quiet: %lu, %lu) = %lu%% / %lu%% free",
+        n, g_hbFrames[0], g_hbFrames[0] ? (u32)(g_hbUs[0] / g_hbFrames[0]) : 0, g_hbMaxUs[0],
+        g_hbIn[0] ? g_hbOut[0] * 100u / g_hbIn[0] : 0, g_hbKept[0], g_hbFrames[1],
+        g_hbFrames[1] ? (u32)(g_hbUs[1] / g_hbFrames[1]) : 0, g_hbMaxUs[1], g_hbIn[1] ? g_hbOut[1] * 100u / g_hbIn[1] : 0,
+        seconds ? allUs / seconds / 1000u : 0, loops[0], loops[1], g_ilQuiet[0], g_ilQuiet[1],
+        g_ilQuiet[0] ? loops[0] * 100u / g_ilQuiet[0] : 0, g_ilQuiet[1] ? loops[1] * 100u / g_ilQuiet[1] : 0);
+}
+
 static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 *dst, u32 cap, u32 *magic,
                        bool *key, bool busy)
 {
@@ -1757,6 +2000,7 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
                             : (u32)codec_c420_encode_conv(src, cols, rows, stride, fmt, fb_column_to_rgb565, dst);
             if (len)
             {
+                C420hBench(sc, dst, cols, len);
                 if (g_c420Keep[sc] && len <= cols * rows)
                     memcpy(g_c420Keep[sc], dst, len);
                 g_codecFrames[sc] = 0;   /* the next XR32 frame is a keyframe */
@@ -1851,6 +2095,7 @@ static void EncodeSlot(Slot *s, bool busy)
     {
         Stage *st = &g_stage[g_stHead % g_stageN];
         hd.len = EncodeFrame(sc, src, fmt, cols, stride, st->buf, maxLen, &magic, &key, busy);
+        g_lastLen = hd.len;
         hd.magic = magic;
         hd.screen = (u8)(sc | (key ? R3D_SCREEN_KEY : 0));
         st->h = hd;
@@ -1868,6 +2113,7 @@ static void EncodeSlot(Slot *s, bool busy)
     }
     u8 *payload = g_ring + pos + sizeof(R3dRecHeader);
     hd.len = EncodeFrame(sc, src, fmt, cols, stride, payload, maxLen, &magic, &key, busy);
+    g_lastLen = hd.len;
     hd.magic = magic;
     hd.screen = (u8)(sc | (key ? R3D_SCREEN_KEY : 0));
     const u32 stored = (hd.len + 15u) & ~15u;
@@ -2415,6 +2661,122 @@ static Result HidOpen(void)
     return rc;
 }
 
+/* ZL / ZR (New 3DS) are not in the PAD register: ir:rst has them, in its own shared memory (libctru
+   irrst.c: the latest of 8 entries, each { current, pressed, released, C-stick }, from word 8). Opened
+   only when a hotkey holds ZL or ZR (IrrstWanted), so nothing changes for anyone else; New 3DS only.
+   What happens goes to the log (Share Statistics: no New 3DS here to test on). */
+#define IRRST_SHM_VA   0x10010000u
+static Handle g_irSrv, g_irMem;
+static vu32  *g_irShm;
+static bool   g_irTried;
+static u32    g_irSeen;   /* ZL / ZR seen held, for the log */
+
+static void IrrstClose(void)
+{
+    if (g_irShm)
+    {   /* IRRST:Shutdown, as libctru irrstExit: the Initialize undone */
+        u32 *cmd = getThreadCommandBuffer();
+        cmd[0] = IPC_MakeHeader(0x3, 0, 0);
+        svcSendSyncRequest(g_irSrv);
+        svcUnmapMemoryBlock(g_irMem, IRRST_SHM_VA);
+    }
+    g_irShm = NULL;
+    if (g_irMem)
+        svcCloseHandle(g_irMem);
+    if (g_irSrv)
+        svcCloseHandle(g_irSrv);
+    g_irMem = g_irSrv = 0;
+}
+
+static Result IrrstInitialize(void);
+
+static void IrrstOpen(void)
+{
+    if (g_irTried)
+        return;
+    g_irTried = true;
+    s64 n3ds = 0;
+    svcGetSystemInfo(&n3ds, 0x10000, 0x201);
+    if (!n3ds)
+        return;
+    Result rc = srvGetServiceHandle(&g_irSrv, "ir:rst");
+    u32 *cmd = getThreadCommandBuffer();
+    if (R_SUCCEEDED(rc))
+    {
+        cmd[0] = IPC_MakeHeader(0x1, 0, 0);   /* IRRST:GetHandles */
+        rc = svcSendSyncRequest(g_irSrv);
+        if (R_SUCCEEDED(rc))
+            rc = (Result)cmd[1];
+    }
+    if (R_SUCCEEDED(rc))
+    {
+        g_irMem = cmd[3];
+        if (cmd[4])
+            svcCloseHandle(cmd[4]);   /* the update event: not used */
+        rc = svcMapMemoryBlock(g_irMem, IRRST_SHM_VA, MEMPERM_READ, MEMPERM_DONTCARE);
+        if (R_SUCCEEDED(rc))
+            g_irShm = (vu32 *)IRRST_SHM_VA;
+    }
+    const Result init = R_SUCCEEDED(rc) ? IrrstInitialize() : 0;
+    Log("ZL/ZR: ir:rst %s (%08lX, init %08lX)", g_irShm ? "open" : "not open", rc, init);
+    if (!g_irShm)
+        IrrstClose();
+}
+
+static bool IrrstWanted(void) { return ((g_cfg.hotkey | g_cfg.saveKey) & (KEY_ZL | KEY_ZR)) != 0; }
+
+/* IRRST:Initialize (10 ms, no raw C-stick), as libctru irrstInit: the entries are updated then */
+static Result IrrstInitialize(void)
+{
+    u32 *cmd = getThreadCommandBuffer();
+    cmd[0] = IPC_MakeHeader(0x2, 2, 0);
+    cmd[1] = 10;
+    cmd[2] = 0;
+    Result rc = svcSendSyncRequest(g_irSrv);
+    return R_SUCCEEDED(rc) ? (Result)cmd[1] : rc;
+}
+
+/* ir:rst is the system's: a game (or this app) that used the C-stick shuts it down when it ends, and
+   the entries stop. Their tick (words 0-1) not moving for 2 s: Initialize again. */
+static void IrrstKeepAlive(void)
+{
+    static u32 lastTick;
+    static u64 lastMoved;
+    static bool logged;
+    const u64 now = osGetTime();
+    if (g_irShm[0] != lastTick) {
+        lastTick = g_irShm[0];
+        lastMoved = now;
+        return;
+    }
+    if (now - lastMoved < 2000)
+        return;
+    lastMoved = now;
+    const Result rc = IrrstInitialize();
+    if (!logged) {
+        logged = true;
+        Log("ZL/ZR: ir:rst stopped, initialized again (%08lX)", rc);
+    }
+}
+
+/* ZL / ZR held now, 0 when ir:rst is not open */
+static u32 IrrstKeys(void)
+{
+    if (!g_irShm)
+        return 0;
+    IrrstKeepAlive();
+    u32 id = g_irShm[4];
+    if (id > 7)
+        id = 7;
+    const u32 k = g_irShm[8 + id * 4] & (KEY_ZL | KEY_ZR);
+    if (k & ~g_irSeen)
+    {
+        g_irSeen |= k;
+        Log("ZL/ZR: %s seen held", (k & KEY_ZL) ? "ZL" : "ZR");
+    }
+    return k;
+}
+
 /* Recording start: the buttons on (inputs=on) when the HID shared memory is there. */
 static void InputStart(bool on)
 {
@@ -2666,6 +3028,17 @@ static void ConverterStep(void)
     {
         g_codecUs[g_lastCodec][next->screen] += us;
         g_codecN[g_lastCodec][next->screen]++;
+        const u32 sc = next->screen & 1u;
+        const bool samePa = next->pa == g_prevPa[sc], same = g_lastCodec == 0 && g_lastLen <= 16u;   /* (a key frame is never this small) */
+        g_seenFrames[sc]++;
+        g_samePa[sc] += samePa;
+        g_samePaSame[sc] += samePa && same;
+        if (same)
+        {
+            g_sameFrames[sc]++;
+            g_sameUs[sc] += us;
+        }
+        g_prevPa[sc] = next->pa;
     }
     if (us > g_encodeMaxUs[next->screen])
         g_encodeMaxUs[next->screen] = us;
@@ -3063,6 +3436,7 @@ static CapResult Capture(int sc, u32 pa, u32 fmt, u32 stride, u32 timeUs, bool i
     slot->wide = wide;
     slot->size = size;
     slot->timeUs = timeUs;
+    slot->pa = pa;
     slot->startTick = Ticks();
     __atomic_store_n(&slot->state, 1, __ATOMIC_RELEASE);
     if (running + 1 > g_dmaMaxRunning)
@@ -5050,6 +5424,11 @@ static void AutoApply(void)
 {
     if (!g_sd)
         return;
+    if (!g_cfgKeys)
+    {
+        Log("launch on startup: left as it is, config.ini has no settings in it");
+        return;
+    }
     if (g_cfg.autostart)
         g_shared.autoState = AutoInstall();
     else
@@ -5677,6 +6056,8 @@ static bool StartRecordingAs(bool replay)
         g_waitN[sc] = 0;
         g_waitMaxUs[sc] = 0;
         g_codecUs[0][sc] = g_codecUs[1][sc] = 0;
+        g_prevPa[sc] = g_samePa[sc] = g_samePaSame[sc] = g_sameFrames[sc] = g_seenFrames[sc] = 0;
+        g_sameUs[sc] = 0;
         g_codecN[0][sc] = g_codecN[1][sc] = 0;
     }
     g_c420Switches = 0;
@@ -5773,7 +6154,8 @@ static bool StartRecordingAs(bool replay)
         else
             g_shared.lastError = (s32)0xE0000002;   /* not enough SYSTEM memory */
         if (!replay)   /* the buffer tries again every few seconds: no line each time */
-            Log("start refused: SYSTEM free %lu KB", osGetMemRegionFree(MEMREGION_SYSTEM) / KB);
+            Log("start refused: SYSTEM free %lu KB%s", osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
+                sysExt && plgNow == 1 ? "; another plugin (not ours) is in the game and took that memory" : "");
         return false;
     }
     memset(g_slots, 0, sizeof(g_slots));
@@ -5919,6 +6301,8 @@ static bool StartRecordingAs(bool replay)
             (unsigned)TEST_VAR_COUNT, g_testVar->name, g_convCores[g_convActive], g_packCores[g_packActive]);
         IdleProbe("recording starts");
     }
+    if (!replay)
+        C420hBenchStart();
     return true;
 }
 
@@ -6358,9 +6742,9 @@ static void StopRecording(const char *why, bool releaseFirst)
         if (saveClip || R_FAILED(g_writeRc))
         {
             if (clip)
-                LED_SIGNAL(LED_SAVED);
+                LED_SIGNAL(LED_EV_SAVED);
             else
-                LED_SIGNAL(LED_ERROR);
+                LED_SIGNAL(LED_EV_ERROR);
         }
         else if (!g_ledSeqLen)
             LedOff();
@@ -6411,6 +6795,7 @@ static void StopRecording(const char *why, bool releaseFirst)
         g_lastRoot[JOIN_NAME_LEN] = 0;
     }
     g_curRoot[0] = 0;
+    C420hBenchEnd(seconds);
     if (g_testVar)
         IdleProbe("recording ends");
     Log("recording saved: %s, %lu s, %llu KB, frames %lu + %lu, dropped %lu, throttled %lu, ring max %lu KB, "
@@ -6445,6 +6830,11 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_huffIn ? (u32)(g_huffOut * 100u / g_huffIn) : 0u, packed ? packUs / packed : 0u, g_ringSize / KB,
             g_ringOver / KB, g_block / KB, g_writeFlags ? "" : " (no flush)", g_torn[0], g_torn[1]);
 #define AVG(sum, n) ((n) ? (u32)((sum) / (n)) : 0u)
+        Log("repeated frames (a measurement): top %lu of %lu the same as the frame before (%llu ms encoding them), %lu "
+            "read from the same framebuffer address as the last (%lu of those the same); bottom %lu of %lu (%llu ms), "
+            "%lu same address (%lu the same)",
+            g_sameFrames[0], g_seenFrames[0], g_sameUs[0] / 1000u, g_samePa[0], g_samePaSame[0], g_sameFrames[1],
+            g_seenFrames[1], g_sameUs[1] / 1000u, g_samePa[1], g_samePaSame[1]);
         Log("codecs: C420 %s, %lu + %lu frames (top / bottom), %lu from BGR8 in ARM assembly, %lu switches; XR32 from BGR8 through ARM columns %lu; encode XR32 %lu / %lu us (%lu + %lu frames), "
             "C420 %lu / %lu us; capture to encode %lu / %lu ms on average, longest %lu / %lu ms",
             g_c420On ? "on" : "off", g_c420Frames[0], g_c420Frames[1], g_c420ArmFrames, g_c420Switches, g_colArmFrames,
@@ -6481,9 +6871,9 @@ static void StopRecording(const char *why, bool releaseFirst)
     g_convHold = false;
     g_shared.state = REC_STATE_IDLE;
     if (R_FAILED(g_shared.lastError))
-        LED_SIGNAL(LED_ERROR);
+        LED_SIGNAL(LED_EV_ERROR);
     else
-        LED_SIGNAL(LED_SAVED);
+        LED_SIGNAL(LED_EV_SAVED);
     PrepareNext();
 }
 
@@ -6538,6 +6928,7 @@ static u32 LogStarted(void)
         Log("program started: gone again 3 s later (%s)", CpuState());
         return 0;
     }
+    CardQuietFor(CARD_QUIET_US);   /* (it started 3 s ago and is still loading) */
     Log("program started: pid %lu title %016llX (%s; application memory %lu KB, free %ld KB; SYSTEM free %lu KB; %s)",
         pid, (u64)tid, CpuState(), OS_KernelConfig->memregion_sz[0] / KB,
         (s32)osGetMemRegionFree(MEMREGION_APPLICATION) / (s32)KB, osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
@@ -6711,6 +7102,8 @@ int main(void)
     s64 appTidAtStart = 0;
     const u32 appPidAtStart = SeeApplication(&appTidAtStart);
     BootWait();
+    if (g_bootStart)   /* the console is starting (HOME Menu, or the game the launcher rebooted into) */
+        CardQuietFor(30ull * 1000 * 1000);
     InitFs();
     BootGuard();
     BootWaitServices();
@@ -6804,7 +7197,7 @@ int main(void)
         g_shared.state = REC_STATE_ERROR;
         g_shared.lastError = (s32)0xE0000004;
         Log("start-up failed: threadCreate");
-        LED_SIGNAL(LED_ERROR);
+        LED_SIGNAL(LED_EV_ERROR);
         for (;;)
         {
             if (g_shared.cmd == REC_CMD_EXIT)
@@ -6843,6 +7236,8 @@ int main(void)
     }
     else if (g_cfg.bench)
         CodecBench();
+    if (g_cfg.c420hBench)
+        IdleLoopsQuiet();
     Log("start: %s, %lu ms after the kernel, waited %lu ms for the card and services; launch on startup %s", g_bootStart ? "WITH THE CONSOLE" : "by the app or the plugin",
         (u32)(TicksToUs64(g_startTick) / 1000u), (u32)g_bootWaitMs, g_cfg.autostart ? "on" : "off");
     if (g_olderWaitMs)
@@ -6858,7 +7253,7 @@ int main(void)
     if (!g_cfg.replay && g_sd)   /* off (the app turns it off after a power-on): the card gets its 512 MB back */
         ReplayRemoveFiles();
     g_shared.state = REC_STATE_IDLE;
-    LED_SIGNAL(LED_READY);
+    LED_SIGNAL(LED_EV_READY);
     PrepareNext();
 
     /* Power-off and reboot (leaving System Settings reboots the console, O3DS 2026-11-07): ptm
@@ -6914,6 +7309,7 @@ int main(void)
     u64 homePressAt = 0;
     u32 lastPlg = 0;
     bool reloadPending = false;
+    int ledPreview = -1;   /* LED Studio's Preview waits for the reload of its settings */
     u64 lastSdCheck = 0;
     u64 startedLogAt = 0;    /* an application started: its log line is due at this tick */
     u64 appMemFixAt = 0, appMemFixFrom = 0;   /* AppMemFix is due (an application ended with the limit low) */
@@ -7066,6 +7462,12 @@ int main(void)
                     Log("launcher plugin status %lu (%s): SYSTEM free %lu KB", plg,
                         plg == 1 ? "game" : plg == 2 ? "HOME, plugin swapped out" : plg == 3 ? "game closing" : "none",
                         osGetMemRegionFree(MEMREGION_SYSTEM) / KB);
+                /* no order of ours for this game (no-plugin list, New 3DS, its own plugin): the plugin
+                   is someone else's, and in an extended-memory game it eats the SYSTEM memory a light
+                   recording needs (MH4G with a cheat plugin: 7268 -> 2148 KB, issue #46) */
+                if (plg == 1 && !g_plgTid && OS_KernelConfig->app_memtype != 0 && OS_KernelConfig->app_memtype < 6)
+                    Log("launcher plugin: not ours (no launcher order for this game): another plugin from "
+                        "/luma/plugins is in the game; Rosalina's Plugin Loader off frees its memory");
                 lastPlg = plg;
                 g_plgNoGood = false;
                 if (plg == 1)
@@ -7134,7 +7536,7 @@ int main(void)
             if (g_recording && g_replay)
                 StopRecording("a recording goes on", false);
             if (!g_recording && !ResumeStart())   /* joined only after PauseStop (lid, HOME); a start with the console stands alone */
-                LED_SIGNAL(LED_ERROR);
+                LED_SIGNAL(LED_EV_ERROR);
         }
         if (nid == 0x10C)   /* its process is looked at a moment later: nothing of ours in its first instant */
         {
@@ -7212,10 +7614,17 @@ int main(void)
         }
         if (cmd == REC_CMD_RELOAD)
             reloadPending = true;
+        if (cmd >= REC_CMD_LED_PREVIEW && cmd < REC_CMD_LED_PREVIEW + LED_EV_COUNT)
+        {   /* LED Studio's Preview: the settings it just saved, then the event on the LED */
+            reloadPending = true;
+            /* not while recording: it would play when the recording stops, over its own signal */
+            ledPreview = g_recording ? -1 : (int)(cmd - REC_CMD_LED_PREVIEW);
+        }
         if (reloadPending && !g_recording)   /* never mid-recording: fps / screens / audio stay as they started */
         {
             reloadPending = false;
             const u32 replaySecWas = g_cfg.replaySec;
+            const bool autostartWas = g_cfg.autostart;
             LoadConfig();
             if (g_cfg.replaySec != replaySecWas)   /* another length: files of the new size (ReplayPrepare) */
             {
@@ -7224,7 +7633,8 @@ int main(void)
                     ReplayBytesFor(g_cfg.replaySec) / MB);
             }
             ArmSelect();
-            AutoApply();
+            if (g_cfg.autostart != autostartWas)   /* not at every reload: LED Studio sends one a change */
+                AutoApply();
             g_replayFailed = false;
             if (!g_cfg.replay)
             {
@@ -7233,6 +7643,12 @@ int main(void)
             }
             Log("settings reloaded (hotkey mask %03lX, fps %lu, screens %s, audio %s, led %lu)", g_cfg.hotkey, g_cfg.fps,
                 ScreensName(), g_cfg.audio ? "on" : "off", g_cfg.led);
+        }
+        if (ledPreview >= 0 && !g_recording && !reloadPending)
+        {
+            Log("LED preview: %s", LEDCFG_KEY[ledPreview]);
+            LedPreview(ledPreview);
+            ledPreview = -1;
         }
 
         if (lidClosed && !g_recording)   /* asleep: no LED, no buttons, no screens until the lid opens */
@@ -7243,10 +7659,13 @@ int main(void)
             continue;
         }
         LedTick();
+        PrepareNextTick();
         if (g_inOn)
             InputPoll();
         bool toggle = false;
-        const u32 pad = ~REG32(PAD_VA) & 0xFFFu;
+        if (IrrstWanted())
+            IrrstOpen();
+        const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys();
         if ((pad & g_cfg.hotkey) == g_cfg.hotkey)
         {
             toggle = !comboHeld;
@@ -7326,7 +7745,7 @@ int main(void)
                     if (replayNormal)
                         WaitMemoryBack();
                     if (!StartRecording())
-                        LED_SIGNAL(LED_ERROR);
+                        LED_SIGNAL(LED_EV_ERROR);
                 }
                 else if (save || cmd == REC_CMD_SAVE_CLIP)
                 {
@@ -7381,7 +7800,7 @@ int main(void)
             if (why)
                 StopRecording(why, false);
             if (goOn && !StartRecording()) /* ~1-2 s between the two files */
-                LED_SIGNAL(LED_ERROR);
+                LED_SIGNAL(LED_EV_ERROR);
             if (cmd == REC_CMD_EXIT)
                 break;
             /* the pad, notifications and the lid are read here too: at most 20 ms late */
@@ -7394,7 +7813,7 @@ int main(void)
         if ((toggle || cmd == REC_CMD_START) && !g_shutdownSeen && !lidClosed)
         {
             if (!StartRecording())
-                LED_SIGNAL(LED_ERROR);
+                LED_SIGNAL(LED_EV_ERROR);
             continue;
         }
         /* The clip hotkey with no replay buffer running (Replay off, HOME Menu alone, a game's first
@@ -7403,7 +7822,7 @@ int main(void)
         if (save && !g_shutdownSeen && !lidClosed)
         {
             Log("clip hotkey: no replay buffer runs (%s)", !g_cfg.replay ? "Replay is off" : "it has not started here");
-            LED_SIGNAL(LED_ERROR);
+            LED_SIGNAL(LED_EV_ERROR);
         }
         /* the replay buffer: on whenever the setting is and nothing else records. Not while a
            recording is about to go on (lid, HOME), nor while the next recording's file is still
