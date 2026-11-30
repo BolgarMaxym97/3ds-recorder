@@ -57,7 +57,8 @@ typedef struct {
     /* gallery: selected row, first visible row, the list version seen, delete confirmation */
     int galSel, galTop;
     int galFilter;
-    int ledEvent;           /* LED Studio: the event being set (LED_EV_*) */          /* GF_*: all, recordings, Replay clips */
+    int ledEvent;           /* LED Studio: the event being set (LED_EV_*) */
+    u32 ledDirtyFrame;      /* LED Studio: frame of the last change not yet in config.ini (0: none, led_flush) */          /* GF_*: all, recordings, Replay clips */
     u32 galVersion, galPreviewVersion;
     bool galConfirm;
     bool galDeleting;      /* a deletion runs in the background (no second one meanwhile) */

@@ -781,8 +781,13 @@ static u32 KeyByName(const char *n)
     return 0;
 }
 
+/* Settings the last LoadConfig found in the file (0: an empty config.ini, as a crash of the system
+   while the app wrote it left one: then launch on startup is not touched, AutoApply) */
+static u32 g_cfgKeys;
+
 static void LoadConfig(void)
 {
+    g_cfgKeys = 0;
     ledcfg_defaults(g_cfg.ledEv, (int)g_cfg.led);   /* (no file: 1.7's lights) */
     FILE *f = fopen(CONFIG_SD, "r");
     if (!f)
@@ -804,6 +809,7 @@ static void LoadConfig(void)
                        "; audio: on or off\n"
                        "audio=on\n");
             fclose(f);
+            g_cfgKeys = 1;   /* the defaults: launch on startup off, as they say */
         }
         return;
     }
@@ -821,6 +827,7 @@ static void LoadConfig(void)
         char *eq = strchr(p, '=');
         if (!eq)
             continue;
+        g_cfgKeys++;
         /* spaces around the key and the value are allowed ("hotkey = R + SELECT"): the value was cut
            at the first one, and that hotkey became R alone */
         for (char *e = eq; e > p && (e[-1] == ' ' || e[-1] == '\t'); e--)
@@ -5411,6 +5418,11 @@ static void AutoApply(void)
 {
     if (!g_sd)
         return;
+    if (!g_cfgKeys)
+    {
+        Log("launch on startup: left as it is, config.ini has no settings in it");
+        return;
+    }
     if (g_cfg.autostart)
         g_shared.autoState = AutoInstall();
     else
@@ -7606,6 +7618,7 @@ int main(void)
         {
             reloadPending = false;
             const u32 replaySecWas = g_cfg.replaySec;
+            const bool autostartWas = g_cfg.autostart;
             LoadConfig();
             if (g_cfg.replaySec != replaySecWas)   /* another length: files of the new size (ReplayPrepare) */
             {
@@ -7614,7 +7627,8 @@ int main(void)
                     ReplayBytesFor(g_cfg.replaySec) / MB);
             }
             ArmSelect();
-            AutoApply();
+            if (g_cfg.autostart != autostartWas)   /* not at every reload: LED Studio sends one a change */
+                AutoApply();
             g_replayFailed = false;
             if (!g_cfg.replay)
             {

@@ -37,6 +37,8 @@ static bool hit(Rect r, const Input *in)
 static void update_led(App *a, const Input *in);
 static void draw_led_top(App *a);
 static void draw_led_bottom(App *a);
+static void led_flush(App *a);
+#define LED_SAVE_FRAMES 45   /* LED Studio saves this long after the last change (led_flush) */
 static void open_led(App *a);
 static void focus_ring(Rect r, float radius) { ui_frame(r.x - 1, r.y - 1, r.w + 2, r.h + 2, radius + 1, 1.5f, COL_FOCUS); }
 
@@ -467,6 +469,7 @@ void app_init(App *a, const char *selfPath)
 
 void app_exit(App *a)
 {
+    led_flush(a);
     if (a->screen == SCR_PHONE)
         server_stop();
     if (a->screen == SCR_PHONE)
@@ -2233,6 +2236,9 @@ void app_update(App *a, const Input *in)
             a->quit = true;
         break;
     }
+    /* LED Studio's changes: a moment after the last one, or once it is left */
+    if (a->ledDirtyFrame && (a->screen != SCR_LED || a->quit || a->frame - a->ledDirtyFrame >= LED_SAVE_FRAMES))
+        led_flush(a);
 }
 
 /* ------------------------------------------------------------------ drawing helpers */
@@ -4347,28 +4353,38 @@ static int led_preset_now(const App *a)
     return -1;
 }
 
+/* LED Studio's changes go to config.ini together, a moment after the last one (led_flush), not
+   at every tap: tapping through the colours wrote the file several times a second, and on an Old
+   3DS the system (Process9) crashed in the middle of such a write twice. */
 static void led_write(App *a, int ev, const LedEvent *e)
 {
-    char v[48];
-    ledcfg_format(e, v, sizeof(v));
-    apply_setting(a, LEDCFG_KEY[ev], v);
+    a->cfg.ledEv[ev] = *e;
+    a->ledDirtyFrame = a->frame ? a->frame : 1;
 }
 
 static void led_apply_preset(App *a, int k)
 {
     LedEvent ev[LED_EV_COUNT];
     led_preset(k, ev);
+    if (memcmp(ev, a->cfg.ledEv, sizeof(ev))) {
+        memcpy(a->cfg.ledEv, ev, sizeof(ev));
+        a->ledDirtyFrame = a->frame ? a->frame : 1;
+    }
+}
+
+/* the changed events into config.ini (one write, one reload in the module) */
+static void led_flush(App *a)
+{
+    if (!a->ledDirtyFrame)
+        return;
+    a->ledDirtyFrame = 0;
     static char v[LED_EV_COUNT][48];
     const char *keys[LED_EV_COUNT], *vals[LED_EV_COUNT];
-    int n = 0;
-    for (int i = 0; i < LED_EV_COUNT; i++)
-        if (memcmp(&ev[i], &a->cfg.ledEv[i], sizeof(LedEvent))) {
-            ledcfg_format(&ev[i], v[n], sizeof(v[n]));
-            keys[n] = LEDCFG_KEY[i], vals[n] = v[n];
-            n++;
-        }
-    if (n)
-        apply_settings(a, keys, vals, n);
+    for (int i = 0; i < LED_EV_COUNT; i++) {
+        ledcfg_format(&a->cfg.ledEv[i], v[i], sizeof(v[i]));
+        keys[i] = LEDCFG_KEY[i], vals[i] = v[i];
+    }
+    apply_settings(a, keys, vals, LED_EV_COUNT);
 }
 
 /* the patterns this event can have (ledcfg_pattern_ok), in the order shown */
@@ -4395,6 +4411,7 @@ static Rect led_swatch_rect(int i) { return (Rect){82 + i * 25.0f, LED_ROW[LF_CO
 
 static void led_preview(App *a)
 {
+    led_flush(a);   /* the module shows what config.ini says */
     if (!(a->st.running && a->st.state != REC_STATE_EXITED)) {
         say(a, T(S_LED_PREVIEW_OFF));
         return;

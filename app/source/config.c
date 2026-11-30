@@ -5,6 +5,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /* The module writes the same text when the file is missing (sysmod LoadConfig). */
 static const char DEFAULTS[] = "; 3DS Recorder settings (read when the recorder starts)\n"
@@ -184,10 +185,17 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
         }
     if (o > sizeof(out) - 1)
         o = sizeof(out) - 1;
-    FILE *f = fopen(CONFIG_PATH, "w");
+    /* Over the old bytes, then cut to the new length: never "w", which empties the file first. On an
+       Old 3DS the system (Process9) crashed twice while LED Studio wrote it a few times a second,
+       and left the file empty: every setting gone, and launch on startup with them. */
+    FILE *f = fopen(CONFIG_PATH, "r+");
+    if (!f)
+        f = fopen(CONFIG_PATH, "w");
     if (!f)
         return false;
-    const bool ok = fwrite(out, 1, o, f) == o;
+    bool ok = fwrite(out, 1, o, f) == o && fflush(f) == 0;
+    if (ok && n > o)
+        ok = ftruncate(fileno(f), (off_t)o) == 0;
     fclose(f);
     return ok;
 }
