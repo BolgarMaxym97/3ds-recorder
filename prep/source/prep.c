@@ -247,6 +247,26 @@ static int put(PrepJob *j, FILE *f, const void *data, size_t n)
     return fwrite(data, 1, n, f) == n ? 0 : fail(j, "write failed (SD card full?)");
 }
 
+/* A big block in one request to the card. stdio hands a block larger than the stream's buffer to
+   the card in pieces of that buffer, and devkitARM's is BUFSIZ = 1 KB (the MP4 is unbuffered: then
+   1 KB at a time as well): each 256 KB output buffer went as 256 writes, ~3.5 s of them on an Old
+   3DS once the card slowed (2026-11-30: the writer busy 95% of the time, resume points ~3 s). */
+static int put_direct(PrepJob *j, FILE *f, const void *data, size_t n)
+{
+    if (fflush(f))
+        return fail(j, "write failed (SD card full?)");
+    const int fd = fileno(f);
+    const uint8_t *p = data;
+    while (n) {
+        const ssize_t w = write(fd, p, n);
+        if (w <= 0)
+            return fail(j, "write failed (SD card full?)");
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
 static int stopped(const PrepJob *j)
 {
     return j->abort || j->err[0];
@@ -416,13 +436,33 @@ static int tbl_add(PrepJob *j, uint32_t offset, uint32_t size, uint32_t info)
     return 0;
 }
 
+/* The MP4's writes start on a sector of the card: a resume point wrote out the buffer being filled
+   at whatever length it had, and every write after it began off a 4-byte boundary. On an Old 3DS
+   such writes took ~3.5 s for 256 KB against ~55 ms before the first resume point (2026-11-30, three
+   conversions: the writer busy 95% of the time from there on). So the last (end % OUT_ALIGN) bytes
+   in the file are read back into the buffer being filled and written again with what follows. */
+#define OUT_ALIGN 512u
+
+static int out_realign(PrepJob *j, uint64_t end)
+{
+    const int c = j->ocur;
+    const uint32_t r = (uint32_t)(end % OUT_ALIGN);
+    j->olen[c] = 0;
+    if (fflush(j->part) || fseeko(j->part, (off_t)(end - r), SEEK_SET))
+        return -1;
+    if (r && (fread(j->obuf[c], 1, r, j->part) != r || fseeko(j->part, (off_t)(end - r), SEEK_SET)))
+        return -1;
+    j->olen[c] = r;
+    return 0;
+}
+
 /* [W] Writes the full output buffers to the file, in order. */
 static int flush_full(PrepJob *j)
 {
     while (LOAD(j->ofull[j->onext])) {
         const uint64_t t0 = now_us(j);
         const int i = j->onext;
-        if (put(j, j->part, j->obuf[i], j->olen[i]))
+        if (put_direct(j, j->part, j->obuf[i], j->olen[i]))
             return PREP_ERROR;
         j->olen[i] = 0;
         STORE(j->ofull[i], 0);
@@ -442,10 +482,11 @@ static int flush_all(PrepJob *j)
     if (flush_full(j))
         return PREP_ERROR;
     const int i = j->ocur;   /* == onext now */
-    if (j->olen[i] && put(j, j->part, j->obuf[i], j->olen[i]))
+    if (j->olen[i] && put_direct(j, j->part, j->obuf[i], j->olen[i]))
         return PREP_ERROR;
     j->olen[i] = 0;
-    return fflush(j->part) ? fail(j, "write failed (SD card full?)") : 0;
+    /* everything appended is in the file (the consumer waits): s.partSize ends it */
+    return out_realign(j, j->s.partSize) ? fail(j, "write failed (SD card full?)") : 0;
 }
 
 /* [C] appends to the MP4 (through the output buffers). */
@@ -688,7 +729,7 @@ static int checkpoint(PrepJob *j, uint64_t recStart)
     s->version = SLOT_VERSION;
     s->crc = slot_crc(s, lens, data);
     int bad = fseek(j->prep, (long)((s->seq & 1) * SLOT_BYTES), SEEK_SET) || put(j, j->prep, s, sizeof(*s)) ||
-              put(j, j->prep, lens, 8) || put(j, j->prep, data, (size_t)lens[0] + lens[1]) || fflush(j->prep);
+              put(j, j->prep, lens, 8) || put_direct(j, j->prep, data, (size_t)lens[0] + lens[1]) || fflush(j->prep);
     free(scratch);
     free(data);
     if (bad)
@@ -1455,7 +1496,7 @@ static int write_moov(PrepJob *j)
     const uint8_t sz[4] = {(uint8_t)(mdat >> 24), (uint8_t)(mdat >> 16), (uint8_t)(mdat >> 8), (uint8_t)mdat};
     int r = 0;
     j->finalSize = s->partSize + (uint32_t)b.n;
-    if (fseek(j->part, (long)s->partSize, SEEK_SET) || put(j, j->part, b.p, b.n) ||
+    if (fseek(j->part, (long)s->partSize, SEEK_SET) || put_direct(j, j->part, b.p, b.n) ||
         fseek(j->part, FTYP_SIZE, SEEK_SET) || put(j, j->part, sz, 4) || fflush(j->part))
         r = fail(j, "write failed (SD card full?)");
     free(b.p);
@@ -1589,7 +1630,10 @@ static int start_fresh(PrepJob *j, uint64_t srcSize)
         0, 0, 0, FTYP_SIZE, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0,
         'i', 's', 'o', 'm', 'i', 's', 'o', '2', 'a', 'v', 'c', '1', 'm', 'p', '4', '1',
         0, 0, 0, 0, 'm', 'd', 'a', 't'};
-    return put(j, j->part, head, sizeof(head));
+    /* into the first buffer: its writes start at 0, then on whole buffers */
+    memcpy(j->obuf[j->ocur], head, sizeof(head));
+    j->olen[j->ocur] = sizeof(head);
+    return 0;
 }
 
 static int try_resume(PrepJob *j, uint64_t srcSize)
@@ -1618,6 +1662,13 @@ static int try_resume(PrepJob *j, uint64_t srcSize)
         return 0;
     }
     buffers(j);
+    if (out_realign(j, j->s.partSize)) {
+        fclose(j->part);
+        fclose(j->tbl);
+        fclose(f);
+        j->part = j->tbl = j->prep = NULL;
+        return 0;
+    }
     return 1;
 }
 
