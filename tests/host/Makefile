@@ -26,8 +26,8 @@ test_fused: test_fused.c ../../codec/source/codec.c ../../codec/source/convert.c
 test_audio: test_audio.c ../../tools/r3dconv/audio_place.h ../../tools/r3dconv/audio_order.h ../../codec/include/r3d_format.h
 	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -o $@ test_audio.c -lm
 
-test_unwrap: test_unwrap.c ../../prep/source/unwrap.c ../../prep/include/unwrap.h ../../codec/include/r3d_format.h
-	$(CC) $(CFLAGS) -I../../prep/include -o $@ test_unwrap.c ../../prep/source/unwrap.c
+test_unwrap: test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/join.c ../../prep/include/unwrap.h ../../prep/include/join.h ../../codec/include/r3d_format.h
+	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -I../../prep/include -o $@ test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/join.c
 
 clean:
 	rm -f $(TESTS)

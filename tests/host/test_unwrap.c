@@ -3,6 +3,7 @@
    a screen whose key frame comes late, one screen only) and, with a recording as the argument, that
    recording's own stream (the result is left next to the test for a reader to try). */
 #include "unwrap.h"
+#include "join.h"
 #include "r3d_format.h"
 
 #include <stdio.h>
@@ -224,6 +225,39 @@ static uint32_t first_key(const Stream *s, uint64_t low)
     return s->n;
 }
 
+/* rec_from_replay: the clip made here joins a recording after it (join.h "tight"; a copy of the clip
+   without its clip flag stands for the recording): one frame apart, the result a recording. A link
+   that is not tight never joins a clip. */
+static void join_after(const Stream *s)
+{
+    (void)s;
+    FILE *in = fopen("unwrap_test.r3d", "rb"), *out = fopen("unwrap_next.r3d", "wb");
+    uint8_t buf[4096];
+    size_t n, total = 0;
+    while (in && out && (n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (total == 0 && n > 19)
+            buf[19] &= (uint8_t)~R3D_FILE_CLIP;
+        fwrite(buf, 1, n, out);
+        total += n;
+    }
+    if (in)
+        fclose(in);
+    if (out)
+        fclose(out);
+    CHECK(r3d_join("unwrap_test.r3d", "unwrap_next.r3d", "unwrap_join.part", 0, NULL, NULL) == JOIN_DIFFERENT);
+    CHECK(r3d_join("unwrap_test.r3d", "unwrap_next.r3d", "unwrap_join.part", 1, NULL, NULL) == JOIN_OK);
+    FILE *j = fopen("unwrap_join.part", "rb");
+    uint8_t h[32] = {0};
+    CHECK(j && fread(h, 1, 32, j) == 32 && !(h[19] & R3D_FILE_CLIP));
+    if (j) {
+        fseek(j, 0, SEEK_END);
+        CHECK((size_t)ftell(j) == 2 * total - 32 - 32);   /* both bodies, one header and one end */
+        fclose(j);
+    }
+    remove("unwrap_next.r3d");
+    remove("unwrap_join.part");
+}
+
 static void run_case(const char *what, Stream *s, uint64_t ringBytes, uint32_t dataOff)
 {
     const uint64_t low = s->size > ringBytes ? s->size - ringBytes : 32;
@@ -238,6 +272,8 @@ static void run_case(const char *what, Stream *s, uint64_t ringBytes, uint32_t d
     CHECK(rc == UNWRAP_OK);
     if (rc == UNWRAP_OK)
         check_clip(s, first, startUs, endUs, 5000000000000ull, "unwrap_test.r3d");
+    if (rc == UNWRAP_OK)
+        join_after(s);
     printf("  %s: stream %llu KB, ring %llu KB, clip from %llu KB: %s\n", what, (unsigned long long)s->size / 1024,
            (unsigned long long)ringBytes / 1024, (unsigned long long)s->recs[first].at / 1024, rc == UNWRAP_OK ? "ok" : "FAILED");
     free(s->bytes);

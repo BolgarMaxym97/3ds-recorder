@@ -363,7 +363,7 @@ static bool is_rec_name(const char *n)
 }
 
 /* The oldest link on the card: the continuation's name and the first file's. */
-static bool find_join(char *next, char *first)
+static bool find_join(char *next, char *first, bool *tight)
 {
     Handle dir = 0;
     if (R_FAILED(FSUSER_OpenDirectory(&dir, recorder_archive(), fsMakePath(PATH_ASCII, REC_FILES_FS))))
@@ -402,6 +402,7 @@ static bool find_join(char *next, char *first)
     const size_t n = f ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
     if (f)
         fclose(f);
+    *tight = n >= 25 && memcmp(buf + 19, " tight", 6) == 0;   /* rec_from_replay: goes on from its clip (join.h) */
     buf[n < 19 ? n : 19] = 0;
     snprintf(first, 20, "%s", buf);
     return true;
@@ -504,7 +505,8 @@ static bool part_between(const char *first, const char *next, char *out)
 static bool join_one(void)
 {
     char first[20], next[20];
-    if (!find_join(next, first))
+    bool tight = false;
+    if (!find_join(next, first, &tight))
         return false;
     char a[96], b[96], part[96], old[96], mark[96], link[96];
     prepare_path(link, sizeof(link), next, "join");
@@ -552,6 +554,17 @@ static bool join_one(void)
     }
     if (rec == JOIN_UNDONE)
         app_log("join %s + %s: undone after a stop, both kept; joining again", first, next);
+    if (tight && !exists(a)) {
+        char clip[96];
+        prepare_path(clip, sizeof(clip), first, "rpl");
+        if (exists(clip)) {
+            /* its replay clip is not a recording yet (unwrap_clip could not make it one): not now */
+            join_fail(next);
+            kept_apart(next);
+            app_log("join %s: its clip %s is not a recording yet: not now", next, first);
+            return true;
+        }
+    }
     if (!exists(b) || !exists(a)) {
         remove(link);   /* one of them was deleted: nothing to join */
         kept_apart(next);
@@ -571,7 +584,7 @@ static bool join_one(void)
     snprintf(g_joinNext, sizeof(g_joinNext), "%s", next);
     const u64 t0 = osGetTime();
     g_joinPermille = 0;
-    int rc = r3d_join(a, b, part, join_progress, NULL);
+    int rc = r3d_join(a, b, part, tight, join_progress, NULL);
     if (rc == JOIN_OK) {
         /* in place only while nothing reads them (the player, a transfer) or records */
         while (!g_quit && held() && !join_forgotten())

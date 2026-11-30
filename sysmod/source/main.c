@@ -230,6 +230,8 @@ typedef struct {
     bool shots;      /* screenshots=on (the default, 2.1): shotKey takes a screenshot (Shot*) */
     u32 shotKey;     /* screenshot_hotkey: KEY_* mask */
     bool shotTop, shotBottom;   /* screenshot_screens: both (the default), top or bottom */
+    bool recFromReplay;   /* rec_from_replay=on (2.1, off by default): the record hotkey while the replay buffer
+                             runs keeps its last replay_sec as the recording's start (RecFromReplay) */
 } Config;
 
 static Config g_cfg = { .o3dsCore = -1, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
@@ -374,6 +376,9 @@ static bool g_logLockOk;
    memory and go with the process; a recording is left as it is on the card (PowerOffLeave) and
    RecoverCutOff makes it whole at the next start. */
 static volatile bool g_powerOffQuiet;
+/* A recording taking over from the replay buffer (RecFromReplay): its lines stay in memory as during
+   a capture (each one written straight costs ~20 ms of the gap between the clip and the recording) */
+static bool g_logHold;
 
 static void LogWrite(const char *text, u32 len)
 {
@@ -433,7 +438,7 @@ static void Log(const char *fmt, ...)
             g_logLen += (u32)n;
         }
     }
-    else if (g_recording && g_logLockOk && g_logLen + (u32)n <= LOG_BUF)
+    else if ((g_recording || g_logHold) && g_logLockOk && g_logLen + (u32)n <= LOG_BUF)
     {
         memcpy(g_logBuf + g_logLen, g_logLine, (size_t)n);
         g_logLen += (u32)n;
@@ -868,6 +873,8 @@ static void LoadConfig(void)
         }
         else if (strcasecmp(p, "replay") == 0)
             g_cfg.replay = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(p, "rec_from_replay") == 0)
+            g_cfg.recFromReplay = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "screenshots") == 0)
             g_cfg.shots = strcasecmp(v, "off") != 0;
         else if (strcasecmp(p, "screenshot_screens") == 0)
@@ -1389,6 +1396,10 @@ static bool g_lidShut;
 #define REPLAY_FILE_BYTES (REPLAY_DATA_OFF + ReplayBytesFor(g_cfg.replaySec))
 static const char *const REPLAY_FS[2] = { REC_DIR_FS "/.replay0.tmp", REC_DIR_FS "/.replay1.tmp" };
 static volatile bool g_rpReady[2];     /* the file is there at its full size */
+/* The replay buffer's file the recording took: the buffer's files are not made again while that
+   game runs (made at once, 1 GB + 2 x 256 MB right after a light recording, Ultra Moon restarted,
+   O3DS 2026-11-30); "an application has ended" clears it. */
+static bool        g_rpHold;
 static u32    g_rpCur;                 /* the one the buffer uses (next) */
 static Thread g_rpThread;
 static volatile bool g_rpStop, g_rpDone;
@@ -1450,7 +1461,7 @@ static void ReplayPrepMain(void *arg)
         while (size < REPLAY_FILE_BYTES && !g_rpStop)
         {
             if (g_recording && ((g_ringSize && RingFill() > g_ringSize / 4u) ||
-                                (g_lite && (g_rpReady[0] || g_rpReady[1]))))   /* (ReplayPrepare) */
+                                (g_lite && (!g_replay || g_rpReady[0] || g_rpReady[1]))))   /* (ReplayPrepare) */
             {
                 if (!waiting)
                     st.waits++;
@@ -1489,7 +1500,7 @@ static void ReplayPrepare(void)
         threadFree(g_rpThread);
         g_rpThread = NULL;
     }
-    if (!g_cfg.replay || !g_sd || g_shutdownSeen || g_lidShut || (g_rpReady[0] && g_rpReady[1]))
+    if (!g_cfg.replay || !g_sd || g_shutdownSeen || g_lidShut || (g_rpReady[0] && g_rpReady[1]) || g_rpHold)
         return;
     /* a recording runs and the buffer has a file for when it ends: the other one after it. Made
        next to a recording, a file's steps held the card for up to 2 s and cost it frames (Pokémon
@@ -1498,8 +1509,9 @@ static void ReplayPrepare(void)
         return;
     /* the light profile's buffer (ring 768 KB) cannot wait out the card either: a file made under
        it after a clip dropped 112 frames in 11 s (O3DS, 2026-11-30). It has the other file; the
-       missing one is made once the game's capture stops. */
-    if (g_recording && g_lite && (g_rpReady[0] || g_rpReady[1]))
+       missing one is made once the game's capture stops. A light recording (not the buffer) makes
+       none: one from the buffer may have taken the buffer's last file (TakeReplayFile). */
+    if (g_recording && g_lite && (!g_replay || g_rpReady[0] || g_rpReady[1]))
         return;
     if (g_rpNoSpace && Ticks() - g_rpRetryTick < 30ull * SYSCLOCK_ARM11)
         return;   /* a full card: looked at again now and then (recordings get deleted) */
@@ -1559,7 +1571,7 @@ static void PrepareNextTick(void)
     /* the light profile's ring (768 KB) cannot wait out the card: 1 GB grown under the replay
        buffer dropped 201 frames of 868 (Ultra Moon, O3DS, 2026-11-29). Its recordings do not use
        the file anyway; it is made once the game's capture stops. */
-    if (g_recording && g_lite)
+    if ((g_recording && g_lite) || g_rpHold)   /* (g_rpHold: TakeReplayFile) */
         return;
     g_prepWanted = false;
     PrepareNextNow();
@@ -1597,6 +1609,91 @@ static Handle TakePrepared(void)
     const Handle h = g_prepFile;
     g_prepFile = 0;
     return h;
+}
+
+/* A recording from the replay buffer (RecFromReplay) gets its file and its cut-off info file before
+   the buffer stops: the game is still captured meanwhile, so that card work is no part of the gap
+   between the clip and the recording (89 ms for the info file, 0.9-2.5 s for a file made at the
+   start in the light profile, O3DS 2026-11-30). */
+static Handle      g_preFile, g_preInfo;
+static u64         g_preSize;
+static const char *g_preHow;
+
+/* The next recording's file left on the card from before (made, then the module restarted into a
+   game in the light profile, which makes none): used as it is. Deleting 1 GB took 0.9 s. */
+static Handle TakeLeftFile(u64 *size)
+{
+    Handle h = 0;
+    u64 got = 0;
+    if (R_FAILED(FSUSER_OpenFile(&h, g_sd, fsMakePath(PATH_ASCII, NEXT_FS), FS_OPEN_WRITE, 0)))
+        return 0;
+    FSFILE_GetSize(h, &got);
+    if (got < FIRST_ALLOC)
+    {
+        FSFILE_Close(h);   /* too small: StartRecordingAs makes one */
+        return 0;
+    }
+    *size = got;
+    return h;
+}
+
+/* The replay buffer's other file (not the one it records into), already made, becomes the
+   recording's: a rename takes nothing. */
+static Handle TakeReplayFile(u64 *size)
+{
+    const u32 i = g_rpCur ^ 1u;
+    if (!g_rpReady[i])
+        return 0;
+    const FS_Path p = fsMakePath(PATH_ASCII, NEXT_FS);
+    FSUSER_DeleteFile(g_sd, p);
+    if (R_FAILED(FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, REPLAY_FS[i]), g_sd, p)))
+        return 0;
+    g_rpReady[i] = false;
+    g_rpHold = true;
+    Handle h = 0;
+    if (R_FAILED(FSUSER_OpenFile(&h, g_sd, p, FS_OPEN_WRITE, 0)))
+        return 0;
+    u64 got = 0;
+    FSFILE_GetSize(h, &got);
+    *size = got;
+    return h;
+}
+
+/* RecFromReplay, while the buffer still runs: the prepared file, else one left from before, else the
+   buffer's other file; and the info file. */
+static void PreTakeFiles(void)
+{
+    g_preSize = 0;
+    g_preHow = " prepared";
+    if ((g_preFile = TakePrepared()) != 0)
+        g_preSize = g_prepReached;
+    else if ((g_preFile = TakeLeftFile(&g_preSize)) != 0)
+        g_preHow = ", left from before";
+    else if ((g_preFile = TakeReplayFile(&g_preSize)) != 0)
+        g_preHow = ", the replay buffer's";
+    const FS_Path pi = fsMakePath(PATH_ASCII, INFO_FS);
+    FSUSER_DeleteFile(g_sd, pi);
+    if (R_FAILED(FSUSER_OpenFile(&g_preInfo, g_sd, pi, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+        g_preInfo = 0;
+}
+
+/* What the start did not take (it failed): the file stays the next recording's, the info file goes. */
+static void PreTakeDrop(void)
+{
+    if (g_preFile && !g_prepFile)
+    {
+        g_prepFile = g_preFile;
+        g_prepReached = g_preSize;
+    }
+    else if (g_preFile)
+        FSFILE_Close(g_preFile);
+    g_preFile = 0;
+    if (g_preInfo)
+    {
+        FSFILE_Close(g_preInfo);
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, INFO_FS));
+    }
+    g_preInfo = 0;
 }
 
 /* ------------------------------------------------------------------ writer */
@@ -4687,6 +4784,10 @@ static char g_lastRoot[JOIN_NAME_LEN + 1];  /* the last recording saved: its ses
 static char g_pauseRoot[JOIN_NAME_LEN + 1]; /* paused by the recorder: the session to go on with */
 static bool g_savedOk;                      /* the last StopRecording saved a recording file */
 static bool g_resuming;                     /* the start under way is ResumeStart's */
+/* RecFromReplay: the replay clip this recording goes on from (its .r3d name once the app made it one);
+   the link then says "tight" and the app joins them a frame apart, not JOIN_GAP_US (join.h) */
+static char g_clipRoot[JOIN_NAME_LEN + 1];
+static bool g_curTight;
 
 static AppletGuard g_guard;
 
@@ -5997,10 +6098,14 @@ static void WriteInfo(void)
 static void OpenInfo(void)
 {
     const FS_Path p = fsMakePath(PATH_ASCII, INFO_FS);
-    FSUSER_DeleteFile(g_sd, p);
-    g_infoFile = 0;
-    if (R_FAILED(FSUSER_OpenFile(&g_infoFile, g_sd, p, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
-        g_infoFile = 0;
+    g_infoFile = g_preInfo;   /* opened before the replay buffer stopped (PreTakeFiles) */
+    g_preInfo = 0;
+    if (!g_infoFile)
+    {
+        FSUSER_DeleteFile(g_sd, p);
+        if (R_FAILED(FSUSER_OpenFile(&g_infoFile, g_sd, p, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+            g_infoFile = 0;
+    }
     g_boundN = 0;
     g_infoSafe = 0;
     WriteInfo();
@@ -6294,6 +6399,10 @@ static R3dFileHeader g_fileHdr;   /* this recording's file header (a clip's .r3d
 
 
 /* replay: the replay buffer (the stream goes round in a replay file), else a recording of its own. */
+/* A recording's start, stage by stage (ticks; RecFromReplay logs them): the card's free space,
+   the set-up, the memory, the file, the cut-off info file. */
+static u64 g_stT[5];
+
 static bool StartRecordingAs(bool replay)
 {
     if (g_shutdownSeen)   /* powering off / rebooting: nothing new */
@@ -6302,6 +6411,7 @@ static bool StartRecordingAs(bool replay)
     const u64 startTick = Ticks();
     const u32 growSteps0 = g_growSteps, grow0 = g_growing;
     const u32 sdFree = SdFreeMb();
+    g_stT[0] = Ticks();
     if (replay)
     {
         if (!g_rpReady[g_rpCur])
@@ -6432,6 +6542,7 @@ static bool StartRecordingAs(bool replay)
        vs 364: the converter's stalls, not the ring) and 2.4x more video frames (ring full 851 vs 361),
        O3DS 2026-11-08. */
     g_audioReserveBytes = g_inPlg ? AUDIO_RESERVE / 2u : AUDIO_RESERVE;
+    g_stT[1] = Ticks();
     for (int sc = 0; sc < 2; sc++)
     {
         g_arenaCap[sc] = g_c420Always && !replay ? ARENA_CAP_PLG_C420[sc] : g_inPlg ? ARENA_CAP_PLG[sc] : lite ? ARENA_CAP_LITE[sc] : ARENA_CAP[sc];
@@ -6524,6 +6635,7 @@ static bool StartRecordingAs(bool replay)
                 sysExt && plgNow == 1 ? "; another plugin (not ours) is in the game and took that memory" : "");
         return false;
     }
+    g_stT[2] = Ticks();
     memset(g_slots, 0, sizeof(g_slots));
     memset(g_track, 0, sizeof(g_track));
     g_lastPollUs = 0;
@@ -6543,7 +6655,11 @@ static bool StartRecordingAs(bool replay)
     g_audioUnstable = g_audioBoth = g_audioMaxGapUs = g_audioGapsOver4ms = g_audioGapSinceFrame = 0;
     g_audioLastPollTick = 0;
 
-    g_file = replay ? 0 : TakePrepared();
+    const u64 takenSize = !replay && g_preFile ? g_preSize : 0;
+    const char *fileHow = !replay && g_preFile ? g_preHow : " prepared";
+    g_file = replay ? 0 : g_preFile ? g_preFile : TakePrepared();
+    if (!replay)
+        g_preFile = 0;
     const bool prepared = g_file != 0;
     if (replay)
     {
@@ -6569,7 +6685,8 @@ static bool StartRecordingAs(bool replay)
         }
         FSFILE_SetSize(g_file, FIRST_ALLOC);
     }
-    g_allocated = replay ? REPLAY_FILE_BYTES : prepared ? g_prepReached : FIRST_ALLOC;
+    g_stT[3] = Ticks();
+    g_allocated = replay ? REPLAY_FILE_BYTES : takenSize ? takenSize : prepared ? g_prepReached : FIRST_ALLOC;
     g_replay = replay;
     if (replay)
         g_replaySecNow = g_cfg.replaySec;   /* the files were made for this length (ReplayPrepMain) */
@@ -6614,13 +6731,14 @@ static bool StartRecordingAs(bool replay)
     g_w = sizeof(*fh);
     if (!replay)   /* a buffer cut off by power loss is not a recording to recover */
         OpenInfo();
+    g_stT[4] = Ticks();
 
     CpuBoost(true);
-    g_batStart = BatteryNow();
     g_recStartTick = Ticks();
     g_stageN = stages;   /* the packer takes over the ring (audio too) */
     g_writerActive = true;
     g_recording = true;
+    g_batStart = BatteryNow();   /* after the capture began: the MCU's answer is no part of the start */
     g_shared.ringKb = g_ringSize / KB;
     g_shared.sysFreeKb = osGetMemRegionFree(MEMREGION_SYSTEM) / KB;
     g_shared.state = replay ? REC_STATE_REPLAY : REC_STATE_RECORDING;
@@ -6633,7 +6751,7 @@ static bool StartRecordingAs(bool replay)
         LedRecording();
     Log("%s started (%sfile %llu MB%s, PDN_DSP_CNT %02X, fps %lu, %s, main screen %s, second screen fps %lu (0: same), audio %s, "
         "buttons %s, ring %lu KB, %s memory profile%s, SYSTEM free %lu KB, SD free %lu MB, %s)",
-        replay ? "replay buffer" : "recording", g_cfg.audioDebug ? "AUDIO DEBUG: no video, raw DSP polls; " : "", g_allocated / MB, prepared ? " prepared" : "",
+        replay ? "replay buffer" : "recording", g_cfg.audioDebug ? "AUDIO DEBUG: no video, raw DSP polls; " : "", g_allocated / MB, prepared ? fileHow : "",
         *(const volatile u8 *)PDN_DSP_CNT_VA, g_cfg.fps, ScreensName(), g_cfg.mainBottom ? "bottom" : "top",
         g_cfg.top && g_cfg.bottom && g_cfg.bottomFps && g_cfg.bottomFps < g_cfg.fps ? g_cfg.bottomFps : 0u,
         g_aq ? "on" : g_cfg.audio ? "off (no memory)" : "off", g_inOn ? "on" : g_cfg.inputs ? "off (no HID)" : "off",
@@ -6651,14 +6769,22 @@ static bool StartRecordingAs(bool replay)
     if (!replay)
     {
         /* a continuation only when the recorder itself goes on after its own pause */
+        g_curTight = false;
         if (g_resuming && g_pauseRoot[0])
         {
             memcpy(g_curRoot, g_pauseRoot, sizeof(g_curRoot));
             Log("the recording goes on after a pause: it will be joined to %s", g_curRoot);
         }
+        else if (g_clipRoot[0])
+        {
+            memcpy(g_curRoot, g_clipRoot, sizeof(g_curRoot));
+            g_curTight = true;
+            Log("the recording goes on from the replay clip %s: it will be joined to it", g_curRoot);
+        }
         else
             g_curRoot[0] = 0;
         g_pauseRoot[0] = 0;
+        g_clipRoot[0] = 0;
         LogMemory("recording started");
     }
     if (g_testVar)
@@ -6849,6 +6975,10 @@ static bool ReplayClipStart(u64 end, u64 endUs, KeyMark *out)
 }
 
 static bool g_saveClip;      /* this stop of the replay buffer saves a clip (else the buffer is just left) */
+/* RecFromReplay: the clip is the recording's start (no "saved" light: the recording's comes next), and
+   the times of the stop's steps for its log line */
+static bool g_clipForRec;
+static u32  g_hoTailMs, g_hoClipMs;
 static bool g_replayFailed;  /* the card refused the buffer's writes: off until the settings are read again */
 
 /* The replay buffer stops (its tail is on the card). A clip: the ring's header goes to the file's
@@ -6896,6 +7026,55 @@ static bool CloseReplay(bool save, u64 endUs, char *name, u32 nameSize)
         }
     }
     return ok;
+}
+
+/* rec_from_replay=on: the record hotkey while the replay buffer runs. The buffer's last replay_sec
+   is saved as a clip (as replay_hotkey does) and a recording starts at once, linked to it ("tight"):
+   the app makes the clip a recording and joins this one to it a frame apart, one recording from
+   replay_sec before the press. Kept short: no line goes onto the card until the recording runs
+   (g_logHold), no "saved" light. No clip (no key frame yet, the card): the recording stands alone. */
+static void RecFromReplay(void)
+{
+    const u64 t0 = Ticks();
+    const bool replayNormal = !g_lite;
+    const u32 clips = g_shared.clips;
+    g_logHold = true;
+    PreTakeFiles();
+    const u64 tPre = Ticks();
+    g_saveClip = true;
+    g_clipForRec = true;
+    StopRecording("a recording starts from the replay buffer", false);
+    g_clipForRec = false;
+    /* the last frame the clip holds (the later screen's; read with the capture stopped) */
+    const u64 lastUs = g_storedUs[0] > g_storedUs[1] ? g_storedUs[0] : g_storedUs[1];
+    const u64 lastTick = g_recStartTick + lastUs * (SYSCLOCK_ARM11 / 1000000u);
+    const bool clip = g_shared.clips != clips;
+    char root[JOIN_NAME_LEN + 1] = "";
+    if (clip && strlen((const char *)g_shared.lastClip) == JOIN_NAME_LEN)
+    {
+        memcpy(root, (const char *)g_shared.lastClip, JOIN_NAME_LEN);
+        memcpy(root + JOIN_NAME_LEN - 3, "r3d", 3);   /* .rpl -> the recording the app makes of it */
+        memcpy(g_clipRoot, root, sizeof(g_clipRoot));
+    }
+    const u64 t1 = Ticks();
+    if (replayNormal)
+        WaitMemoryBack();
+    const u64 t2 = Ticks();
+    const bool ok = StartRecording();
+    const u64 t3 = Ticks();
+    g_clipRoot[0] = 0;   /* (a start that failed before taking it) */
+    PreTakeDrop();
+    g_logHold = false;
+    if (!ok)
+        LED_SIGNAL(LED_EV_ERROR);
+#define HO_MS(a, b) ((u32)(TicksToUs64((b) - (a)) / 1000u))
+    Log("recording from the replay buffer: %s%s; files before the stop %lu ms (the capture runs on), stop %lu ms (tail to the card %lu, clip %lu), memory %lu ms, start %lu ms "
+        "(card free %lu, set-up %lu, memory %lu, file %lu, info file %lu, rest %lu), the clip's last frame to the recording's start %lu ms",
+        clip ? "goes on from the clip " : "NO CLIP (stands alone)", root, HO_MS(t0, tPre), HO_MS(tPre, t1), g_hoTailMs, g_hoClipMs, HO_MS(t1, t2),
+        HO_MS(t2, t3), ok ? HO_MS(t2, g_stT[0]) : 0u, ok ? HO_MS(g_stT[0], g_stT[1]) : 0u, ok ? HO_MS(g_stT[1], g_stT[2]) : 0u,
+        ok ? HO_MS(g_stT[2], g_stT[3]) : 0u, ok ? HO_MS(g_stT[3], g_stT[4]) : 0u, ok ? HO_MS(g_stT[4], g_recStartTick) : 0u,
+        ok && lastUs ? HO_MS(lastTick, g_recStartTick) : 0u);
+#undef HO_MS
 }
 
 /* The converter leaves the frame it is in. It used to be given 10 s, and the buffers were freed
@@ -7067,6 +7246,7 @@ static void StopRecording(const char *why, bool releaseFirst)
         g_r = g_w;
     }
     /* writer: whole blocks first, then the tail from here */
+    const u64 tailTick = Ticks();
     for (u32 i = 0; i < 2000 && !ringDropped && g_w - g_r >= g_block; i++)
         svcSleepThread(5 * 1000 * 1000);
     g_writerActive = false;
@@ -7074,13 +7254,16 @@ static void StopRecording(const char *why, bool releaseFirst)
         svcSleepThread(5 * 1000 * 1000);
     if (!ringDropped)
         WriterFlushTail();
+    g_hoTailMs = (u32)(TicksToUs64(Ticks() - tailTick) / 1000u);
     char name[32] = "";
     Result rn = 0;
     const u32 seconds = (u32)(endUs / 1000000u);
     const Battery batEnd = g_shutdownSeen ? g_batStart : BatteryNow();   /* no mcu call while the system goes down */
     if (replay)
     {
+        const u64 clipTick = Ticks();
         const bool clip = CloseReplay(saveClip, endUs, name, sizeof(name));
+        g_hoClipMs = (u32)(TicksToUs64(Ticks() - clipTick) / 1000u);
         Log("replay buffer stopped: %lu s, %llu KB, frames %lu + %lu (%lu stored again), dropped %lu (ring full %lu, "
             "no free slot %lu, DMA limit %lu, DMA timeout %lu), throttled %lu, ring max %lu KB, slowest block %lu ms, "
             "encode avg %lu / %lu us, pacer cut %lu on average (most %lu, %lu of %lu steps by the converter's backlog), "
@@ -7108,9 +7291,9 @@ static void StopRecording(const char *why, bool releaseFirst)
         g_ledReplay = false;
         if (saveClip || R_FAILED(g_writeRc))
         {
-            if (clip)
+            if (clip && !g_clipForRec)
                 LED_SIGNAL(LED_EV_SAVED);
-            else
+            else if (!clip)
                 LED_SIGNAL(LED_EV_ERROR);
         }
         else if (!g_ledSeqLen)
@@ -7130,7 +7313,12 @@ static void StopRecording(const char *why, bool releaseFirst)
     }
     WriteEnd();
 
+    /* a recording going on from its replay clip never takes the clip's name (the clip is still an
+       .rpl the app has not made a recording of: a buffer started under a second before the press) */
+    u32 later = 0;
     FormatName(name, sizeof(name), g_recStartMs);
+    while (g_curTight && later < 9 && strncmp(name, g_curRoot, 15) <= 0)
+        FormatName(name, sizeof(name), g_recStartMs + 1000ull * ++later);
     char path[96];
     snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
     FSFILE_SetSize(g_file, g_written);
@@ -7140,7 +7328,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     /* the name taken (two recordings in one second, the clock set back): a second later, up to 9
        (the same yyyymmdd_hhmmss.r3d form the app and the joins know), else the next file made over
        NEXT_FS would take this recording with it */
-    for (u32 i = 1; R_FAILED(rn) && i < 10; i++)
+    for (u32 i = later + 1; R_FAILED(rn) && i < 10 + later; i++)
     {
         FormatName(name, sizeof(name), g_recStartMs + 1000ull * i);
         snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
@@ -7155,13 +7343,16 @@ static void StopRecording(const char *why, bool releaseFirst)
             /* after the recording is in place: the app never sees the link before the file */
             char joinPath[96];
             snprintf(joinPath, sizeof(joinPath), REC_DIR_FS "/%.15s.join", name);
-            const bool linked = WriteSmall(joinPath, g_curRoot, JOIN_NAME_LEN);
+            char link[JOIN_NAME_LEN + 8];
+            const int len = snprintf(link, sizeof(link), "%s%s", g_curRoot, g_curTight ? " tight" : "");
+            const bool linked = WriteSmall(joinPath, link, (u32)len);
             Log("%s continues %s: %s", name, g_curRoot, linked ? "the app joins them" : "LINK NOT WRITTEN (kept apart)");
         }
         memcpy(g_lastRoot, g_curRoot[0] ? g_curRoot : name, sizeof(g_lastRoot));
         g_lastRoot[JOIN_NAME_LEN] = 0;
     }
     g_curRoot[0] = 0;
+    g_curTight = false;
     C420hBenchEnd(seconds);
     if (g_testVar)
         IdleProbe("recording ends");
@@ -7923,6 +8114,8 @@ int main(void)
                 nid == 0x202 ? "POWER pressed" : nid == 0x203 ? "POWER held (forced power-off)" :
                 nid == 0x20C ? "fatal hardware condition (mcu)" : "an application has ended",
                 g_recording ? g_replay ? "the replay buffer runs" : "a recording runs" : "not recording");
+            if (nid >= 0x110 && nid <= 0x113)
+                g_rpHold = false;   /* the buffer's files are made again (TakeReplayFile) */
             /* pm puts the application memory limit back when the application ends (front.h
                app_limit_stuck); when it did not, AppMemFix does a moment later */
             const u32 lim = *(const volatile u32 *)0x1FF80040;
@@ -8129,7 +8322,9 @@ int main(void)
             g_shared.throttled = g_throttled;
             if (g_replay)
             {
-                if (toggle || cmd == REC_CMD_START)
+                if ((toggle || cmd == REC_CMD_START) && g_cfg.recFromReplay)
+                    RecFromReplay();
+                else if (toggle || cmd == REC_CMD_START)
                 {
                     const bool replayNormal = !g_lite;   /* the buffer had its memory: the recording should too */
                     StopRecording("a recording starts", false);

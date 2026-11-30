@@ -3,7 +3,8 @@
 /*
  * A recording that the recorder had to pause by itself (an applet took its memory, the lid was
  * closed, HOME in an extended-memory game) goes on in a new file when it can; the recorder then
- * leaves "<next>.join" next to it, naming the session's first file. The app makes them one
+ * leaves "<next>.join" next to it, naming the session's first file (and " tight" after it for a
+ * recording that took over from the replay buffer: the first file is then its clip). The app makes them one
  * recording again: the next file's records go after the first file's, JOIN_GAP_US after its end.
  * Portable C99: the app runs it in the background (prepare.c), tests/host/test_join.c on a PC.
  *
@@ -32,8 +33,11 @@ enum {
 /* done / total: bytes handled so far; returns nonzero to stop. May be NULL. */
 typedef int (*JoinProgress)(void *ctx, uint64_t done, uint64_t total);
 
-/* Writes the joined recording of `first` and `next` to `part`. Neither of them is changed. */
-int r3d_join(const char *first, const char *next, const char *part, JoinProgress progress, void *ctx);
+/* Writes the joined recording of `first` and `next` to `part`. Neither of them is changed.
+   `tight` (a link ending " tight": rec_from_replay, the record hotkey while the replay buffer ran):
+   `first` may be the replay clip the recording went on from, the result is a recording, and `next`
+   follows one frame after it, not JOIN_GAP_US. */
+int r3d_join(const char *first, const char *next, const char *part, int tight, JoinProgress progress, void *ctx);
 
 /* After JOIN_OK: `part` becomes `first`, `next` is removed. `old` and `mark` are scratch names next
    to them. 0: done; -1: a step failed (r3d_join_recover sorts it out). */

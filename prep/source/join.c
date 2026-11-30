@@ -55,10 +55,12 @@ static int open_rec(const char *path, FILE **f, R3dFileHeader *fh, uint64_t *siz
     return fseeko(*f, (off_t)sizeof(*fh), SEEK_SET) ? JOIN_IO : JOIN_OK;
 }
 
-static int same_kind(const R3dFileHeader *a, const R3dFileHeader *b)
+/* The same recorder settings. A replay clip only as the first one, and only for a tight join (a
+   recording that took over from the replay buffer goes on from its clip). */
+static int same_kind(const R3dFileHeader *a, const R3dFileHeader *b, int tight)
 {
     return a->version == b->version && a->isNew3ds == b->isNew3ds && a->mode == b->mode && a->fps == b->fps &&
-           a->audioRate == b->audioRate && !(a->flags & R3D_FILE_CLIP) && !(b->flags & R3D_FILE_CLIP);
+           a->audioRate == b->audioRate && (tight || !(a->flags & R3D_FILE_CLIP)) && !(b->flags & R3D_FILE_CLIP);
 }
 
 /* `n` bytes from `in` to `out` through `buf`. */
@@ -134,7 +136,7 @@ static int finish(FILE *a, FILE *b, FILE *out, uint8_t *buf, const char *part, i
     return rc;
 }
 
-int r3d_join(const char *first, const char *next, const char *part, JoinProgress progress, void *ctx)
+int r3d_join(const char *first, const char *next, const char *part, int tight, JoinProgress progress, void *ctx)
 {
     FILE *a = NULL, *b = NULL, *out = NULL;
     R3dFileHeader ha, hb;
@@ -146,8 +148,10 @@ int r3d_join(const char *first, const char *next, const char *part, JoinProgress
     if (rc != JOIN_OK)
         return finish(a, b, NULL, NULL, part, rc);
     const uint64_t bodyA = sa - sizeof(ea), bodyB = sb - sizeof(hb) - sizeof(eb), total = bodyA + bodyB + sizeof(ea);
+    /* the next one's records go on this long after the first's last one */
+    const uint32_t gap = tight ? 1000000u / (ha.fps ? ha.fps : 30u) : JOIN_GAP_US;
     /* the longest it can be: the first's end record time (its last record comes no later) */
-    if (!same_kind(&ha, &hb) || (uint64_t)ea.h.timeUs + JOIN_GAP_US + eb.h.timeUs > JOIN_MAX_US ||
+    if (!same_kind(&ha, &hb, tight) || (uint64_t)ea.h.timeUs + gap + eb.h.timeUs > JOIN_MAX_US ||
         total > JOIN_MAX_BYTES)
         return finish(a, b, NULL, NULL, part, JOIN_DIFFERENT);
     uint8_t *buf = malloc(BUF);
@@ -159,7 +163,9 @@ int r3d_join(const char *first, const char *next, const char *part, JoinProgress
     setvbuf(out, NULL, _IOFBF, BUF);
     uint64_t done = 0, reported = 0;
 
-    /* the first recording's header and records as they are (checked on the way) */
+    /* the first recording's header and records as they are (checked on the way); a clip with the
+       recording after it is a recording */
+    ha.flags &= (uint8_t)~R3D_FILE_CLIP;
     if (fwrite(&ha, 1, sizeof(ha), out) != sizeof(ha))
         return finish(a, b, out, buf, part, JOIN_IO);
     done = sizeof(ha);
@@ -167,10 +173,10 @@ int r3d_join(const char *first, const char *next, const char *part, JoinProgress
     rc = copy_records(a, out, sa - sizeof(ea), 0, &lastA, buf, &done, total, &reported, progress, ctx);
     if (rc != JOIN_OK)
         return finish(a, b, out, buf, part, rc);
-    /* the next one's go on JOIN_GAP_US after the first's last record: the pause shows as that much
-       of its last picture (its end record may lie later: the tail of a recording that gave its
-       memory back at once is not on the card) */
-    const uint32_t offset = lastA + JOIN_GAP_US;
+    /* the next one's go on `gap` after the first's last record: a pause shows as that much of its
+       last picture, a tight join as one frame (its end record may lie later: the tail of a recording
+       that gave its memory back at once is not on the card) */
+    const uint32_t offset = lastA + gap;
     rc = copy_records(b, out, sb - sizeof(eb), offset, &lastB, buf, &done, total, &reported, progress, ctx);
     if (rc != JOIN_OK)
         return finish(a, b, out, buf, part, rc);

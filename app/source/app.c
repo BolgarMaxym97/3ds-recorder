@@ -68,7 +68,7 @@ static const Rect FR_START = {116, 200, 192, 28};
 /* Settings: the groups (SCR_SETTINGS), each one's rows (SCR_SETGROUP), the language list (SCR_LANG) */
 enum { ROW_FPS, ROW_SCREENS, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_HOTKEY, ROW_LED, ROW_AUTOSTART, ROW_CONVERT,
        ROW_LID, ROW_STATS, ROW_UNINSTALL, ROW_MAIN_SCREEN, ROW_REPLAY_LEN, ROW_INPUTS, ROW_MP4_INPUTS, ROW_SDTEST, ROW_UPDATES,
-       ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS, ROW_GAL_DAYS, ROW_COUNT };
+       ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS, ROW_GAL_DAYS, ROW_REC_FROM_REPLAY, ROW_COUNT };
 /* Redesign 2.0: a page per mode (the gear on its Home card opens the same page), LED, App, Language */
 enum { GRP_RECORDING, GRP_REPLAY, GRP_SHOTS, GRP_LEDS, GRP_APP, GRP_LANG, GRP_COUNT };
 #define GROUP_MAX 9
@@ -76,12 +76,12 @@ enum { GRP_RECORDING, GRP_REPLAY, GRP_SHOTS, GRP_LEDS, GRP_APP, GRP_LANG, GRP_CO
 static const int GROUP_ROWS[GRP_LANG][GROUP_MAX] = {
     [GRP_RECORDING] = {ROW_HOTKEY, ROW_FPS, ROW_SCREENS, ROW_MAIN_SCREEN, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_INPUTS,
                        ROW_AUTOSTART},
-    [GRP_REPLAY] = {ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_REPLAY_LEN},
+    [GRP_REPLAY] = {ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_REPLAY_LEN, ROW_REC_FROM_REPLAY},
     [GRP_SHOTS] = {ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS},
     [GRP_LEDS] = {ROW_LED},
     [GRP_APP] = {ROW_UPDATES, ROW_CONVERT, ROW_MP4_INPUTS, ROW_GAL_DAYS, ROW_LID, ROW_STATS, ROW_SDTEST, ROW_UNINSTALL},
 };
-static const int GROUP_N[GRP_LANG] = {9, 3, 3, 0, 8};   /* (LED: its own screen, LED Studio) */
+static const int GROUP_N[GRP_LANG] = {9, 4, 3, 0, 8};   /* (LED: its own screen, LED Studio) */
 static Rect grp_card(int i) { return (Rect){10, 33 + i * 34.0f, 300, 31}; }   /* 6 groups: down to y 234 */
 /* the first row on the screen of a page longer than GROUP_VIEW: the focus kept in view */
 static int group_top(int n, int focus)
@@ -1018,6 +1018,8 @@ static void settings_activate(App *a, int row)
         toggle_shots(a);
     else if (row == ROW_GAL_DAYS)
         apply_setting(a, "gallery_days", a->cfg.galDays ? "off" : "on");
+    else if (row == ROW_REC_FROM_REPLAY)
+        apply_setting(a, "rec_from_replay", a->cfg.recFromReplay ? "off" : "on");
     else if (row == ROW_UNINSTALL) {
         a->deleteRecordings = false;
         go(a, SCR_UNINSTALL, 1);
@@ -1440,6 +1442,8 @@ static void update_setgroup(App *a, const Input *in)
             toggle_shots(a);
         else if (row == ROW_GAL_DAYS && on != a->cfg.galDays)
             apply_setting(a, "gallery_days", on ? "on" : "off");
+        else if (row == ROW_REC_FROM_REPLAY && on != a->cfg.recFromReplay)
+            apply_setting(a, "rec_from_replay", on ? "on" : "off");
     }
     if (d & KEY_A)
         settings_activate(a, row);
@@ -3388,6 +3392,8 @@ static void draw_settings_top(App *a)
         snprintf(note, sizeof(note), "%s", T(S_HK_RULES));
     else if (row == ROW_REPLAY)
         snprintf(note, sizeof(note), "%s", T(S_REPLAY_NOTE));
+    else if (row == ROW_REC_FROM_REPLAY)
+        snprintf(note, sizeof(note), "%s", T(S_REC_FROM_REPLAY_NOTE));
     else if (row == ROW_LED)
         snprintf(note, sizeof(note), "%s", T(S_H2_BODY));
     else
@@ -4334,7 +4340,7 @@ static void draw_setgroup_bottom(App *a)
         [ROW_MP4_INPUTS] = S_MP4_INPUTS,   [ROW_SDTEST] = S_SDTEST, [ROW_UPDATES] = S_UPDATES,
         [ROW_REPLAY] = S_GAL_CLIP,         [ROW_REPLAY_HOTKEY] = S_HK_CLIP_ROW,
         [ROW_SHOTS] = S_SHOTS,             [ROW_SHOT_HOTKEY] = S_HK_SHOT_ROW, [ROW_SHOT_SCREENS] = S_SCREENS,
-        [ROW_GAL_DAYS] = S_GAL_DAYS,
+        [ROW_GAL_DAYS] = S_GAL_DAYS,       [ROW_REC_FROM_REPLAY] = S_REC_FROM_REPLAY,
     };
     settings_header(group_name(a->setGroup));
     /* the page's mode on the right of the title: its switch (Recorder: the module, Replay) */
@@ -4353,7 +4359,8 @@ static void draw_setgroup_bottom(App *a)
     for (int i = top; i < top + shown; i++) {
         const int r = GROUP_ROWS[a->setGroup][i];
         const Rect row = set_row_n(i - top, shown);
-        const bool off = (r == ROW_BOTTOM_FPS || r == ROW_MAIN_SCREEN) && !bottom_fps_on(a);
+        const bool off = ((r == ROW_BOTTOM_FPS || r == ROW_MAIN_SCREEN) && !bottom_fps_on(a)) ||
+                         (r == ROW_REC_FROM_REPLAY && !a->cfg.replay);   /* (it only works with Replay on) */
         if (r != ROW_UNINSTALL)
             ui_card(row.x, row.y, row.w, row.h, 6, COL_SURFACE);
         const Str name = r == ROW_BOTTOM_FPS && a->cfg.mainBottom ? S_TOP_FPS : NAME[r];   /* the second screen's rate */
@@ -4379,7 +4386,7 @@ static void draw_setgroup_bottom(App *a)
             ui_icon(ICON_BACK, rx - ui_text_width(9.5f, FONT_BOLD, label) - 10, row.y + row.h / 2, 9, off ? COL_FAINT : COL_MUTED);
             ui_icon(ICON_NEXT, row.x + row.w - 11, row.y + row.h / 2, 9, off ? COL_FAINT : COL_MUTED);
         } else if (r == ROW_SOUND || r == ROW_AUTOSTART || r == ROW_LID || r == ROW_STATS || r == ROW_INPUTS ||
-                   r == ROW_MP4_INPUTS || r == ROW_REPLAY || r == ROW_SHOTS || r == ROW_GAL_DAYS)
+                   r == ROW_MP4_INPUTS || r == ROW_REPLAY || r == ROW_SHOTS || r == ROW_GAL_DAYS || r == ROW_REC_FROM_REPLAY)
             ui_toggle_c(row.x + row.w - 38, row.y + (row.h - 18) / 2,
                         r == ROW_SOUND ? a->cfg.audio : r == ROW_AUTOSTART ? a->cfg.autostart
                                                      : r == ROW_LID      ? a->cfg.lidWork
@@ -4388,8 +4395,9 @@ static void draw_setgroup_bottom(App *a)
                                                      : r == ROW_REPLAY   ? a->cfg.replay
                                                      : r == ROW_SHOTS    ? a->cfg.shots
                                                      : r == ROW_GAL_DAYS ? a->cfg.galDays
+                                                     : r == ROW_REC_FROM_REPLAY ? a->cfg.recFromReplay
                                                                          : a->cfg.stats,
-                        onColor);
+                        off ? COL_FAINT : onColor);
         else if (r == ROW_HOTKEY || r == ROW_REPLAY_HOTKEY || r == ROW_SHOT_HOTKEY) {
             const u32 m = hk_mask(r == ROW_HOTKEY ? a->cfg.hotkey : r == ROW_REPLAY_HOTKEY ? a->cfg.replayHotkey : a->cfg.shotHotkey);
             hk_chips(row.x + row.w - 20 - hk_chips_width(m), row.y + (row.h - 14) / 2, m, COL_MUTED);
@@ -5520,6 +5528,8 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
         const int g = (step - TS_GROUP) / GROUP_MAX, row = (step - TS_GROUP) % GROUP_MAX;
         if (row >= GROUP_N[g])
             return 1;   /* no such row: a frame, no picture worth keeping (named as a repeat) */
+        a->cfg.recFromReplay = g == GRP_REPLAY && row == 3;   /* its last row: Replay on, the row on */
+        a->cfg.replay = a->cfg.recFromReplay;
         a->setGroup = g;
         go(a, SCR_SETGROUP, row);
         snprintf(name, cap, "group-%d-%d", g + 1, row + 1);

@@ -30,6 +30,8 @@ typedef struct {
     bool guideSeen;   /* guide=done: the first-run guide was shown */
     bool replay;      /* replay=on: the module keeps the last seconds all the time (the replay buffer) */
     int replaySec;    /* replay_sec: how long a clip is (15, 30, 60, 120, 300) */
+    bool recFromReplay; /* rec_from_replay=on (2.1, off by default): a recording started while Replay runs begins
+                           with its last seconds (the module saves them as a clip, prepare.c joins it) */
     bool mainBottom;  /* main_screen=bottom: with both screens, the bottom one keeps its frames first */
     bool inputs;      /* inputs=on (the default): the recorder keeps the buttons pressed (R3DI) */
     bool mp4Inputs;   /* mp4_inputs=on: the console's MP4s show them (prepare.c) */

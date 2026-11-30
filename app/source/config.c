@@ -55,6 +55,7 @@ void config_load(Config *c)
     c->stats = true;
     c->updates = true;
     c->replaySec = 30;
+    c->recFromReplay = false;
     c->mainBottom = false;
     c->inputs = true;
     c->mp4Inputs = false;
@@ -131,6 +132,8 @@ void config_load(Config *c)
             c->shotScreens = strcasecmp(v, "top") == 0      ? SCREENS_TOP
                              : strcasecmp(v, "bottom") == 0 ? SCREENS_BOTTOM
                                                             : SCREENS_BOTH;
+        else if (strcasecmp(line, "rec_from_replay") == 0)
+            c->recFromReplay = strcasecmp(v, "on") == 0;
         else if (strcasecmp(line, "gallery_days") == 0)
             c->galDays = strcasecmp(v, "off") != 0;
         else if (strcasecmp(line, "replay_sec") == 0) {
