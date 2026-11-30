@@ -18,6 +18,7 @@ enum {
 
 #define HK_DEFAULT "R+SELECT"
 #define HK_REPLAY_DEFAULT "X+SELECT"
+#define HK_SHOT_DEFAULT "Y+SELECT"
 #define HK_ZLZR (HK_ZL | HK_ZR)
 
 /* why a combination may not be a hotkey */
@@ -47,7 +48,12 @@ int hk_count(uint32_t m);
 bool hk_overlap(uint32_t a, uint32_t b);
 /* a combination as a whole: HK_OK or the first rule it breaks (`other`: the other hotkey, 0: none) */
 HkProblem hk_check(uint32_t m, uint32_t other);
-/* the replay hotkey's default, or the next one that does not overlap the recording hotkey */
-uint32_t hk_replay_default(uint32_t rec);
+/* hk_check against every other hotkey (`n` of them; a 0 among them: not set) */
+HkProblem hk_check_all(uint32_t m, const uint32_t *others, int n);
+/* the replay hotkey's default, or the next one that overlaps neither the recording nor the
+   screenshot hotkey (0: none) */
+uint32_t hk_replay_default(uint32_t rec, uint32_t shot);
+/* the same for the screenshot hotkey */
+uint32_t hk_shot_default(uint32_t rec, uint32_t replay);
 
 #endif

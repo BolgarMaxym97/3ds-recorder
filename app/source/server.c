@@ -68,6 +68,7 @@ static char g_info[160];           /* "lang":..,"version":..,"console":.. (into 
 static char g_token[SRV_TOKEN_LEN + 1];   /* the key in the QR address (srvtoken.h), new each app start */
 static u32 g_refused;                     /* requests without it, this start */
 static char g_offer[32];           /* the one recording served */
+static char g_shot[2][96];         /* or a screenshot's files (2.1): SD paths, "" none */
 /* speed: bytes sent per 250 ms slot, over the last 3 s */
 static u32 g_slots[12];
 static u64 g_slotAt;
@@ -204,6 +205,71 @@ static char *rec_json(void)
     return out;
 }
 
+/* A screenshot's details: its files and their sizes (the page shows them, and joins Rosalina's two). */
+static char *shot_json(void)
+{
+    u64 size[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        Handle f = 0;
+        if (g_shot[i][0] &&
+            R_SUCCEEDED(FSUSER_OpenFile(&f, recorder_archive(), fsMakePath(PATH_ASCII, g_shot[i]), FS_OPEN_READ, 0))) {
+            FSFILE_GetSize(f, &size[i]);
+            FSFILE_Close(f);
+        }
+    }
+    char *out = malloc(512);
+    if (out)
+        snprintf(out, 512, "{\"kind\":\"shot\",\"name\":\"%s\",\"files\":%d,\"size\":%llu,\"size1\":%llu,\"ok\":%s,%s}", g_offer,
+                 size[1] ? 2 : 1, (unsigned long long)size[0], (unsigned long long)size[1], size[0] ? "true" : "false", g_info);
+    return out;
+}
+
+/* /shot/0 or /shot/1: the offered screenshot's file, whole */
+static void serve_shot(Client *c, const char *which)
+{
+    const int i = strcmp(which, "0") == 0 ? 0 : strcmp(which, "1") == 0 ? 1 : -1;
+    u64 size = 0;
+    if (i < 0 || !g_shot[i][0] ||
+        R_FAILED(FSUSER_OpenFile(&c->file, recorder_archive(), fsMakePath(PATH_ASCII, g_shot[i]), FS_OPEN_READ, 0))) {
+        c->file = 0;
+        send_text(c, "404 Not Found", "text/plain", strdup("not found"));
+        return;
+    }
+    FSFILE_GetSize(c->file, &size);
+    c->off = 0;
+    c->left = size;
+    c->bufLen = c->bufPos = 0;
+    c->sent = 0;
+    c->err = 0;
+    c->t0 = c->lastSend = osGetTime();
+    const char *file = strrchr(g_shot[i], '/');
+    file = file ? file + 1 : g_shot[i];
+    /* the progress on the console's screen: both files as one (Rosalina's come as two), under the
+       offered name; "ready" once all its bytes went */
+    snprintf(c->name, sizeof(c->name), "%.31s", g_offer);
+    u64 total = 0;
+    for (int k = 0; k < 2; k++) {
+        Handle h = 0;
+        u64 n = 0;
+        if (g_shot[k][0] && R_SUCCEEDED(FSUSER_OpenFile(&h, recorder_archive(), fsMakePath(PATH_ASCII, g_shot[k]), FS_OPEN_READ, 0))) {
+            FSFILE_GetSize(h, &n);
+            FSFILE_Close(h);
+        }
+        total += n;
+    }
+    LightLock_Lock(&g_lock);
+    if (strcmp(g_stats.file, g_offer) != 0) {
+        snprintf(g_stats.file, sizeof(g_stats.file), "%.31s", g_offer);
+        g_stats.fileDone = 0;
+    }
+    g_stats.fileSize = total;
+    LightLock_Unlock(&g_lock);
+    app_log("srv: GET screenshot %s (%llu bytes)", file, (unsigned long long)size);
+    char extra[160];
+    snprintf(extra, sizeof(extra), "Content-Disposition: inline; filename=\"%.60s\"\r\n", file);
+    set_head(c, "200 OK", "image/bmp", size, extra);
+}
+
 /* The value of a request header (name in lower case), or NULL. */
 static const char *header_value(const char *req, const char *name)
 {
@@ -337,9 +403,11 @@ static void start_request(Client *c)
         c->body = g_page;
         c->left = g_pageLen;
         set_head(c, "200 OK", "text/html; charset=utf-8", g_pageLen, "Content-Encoding: gzip\r\n");
+    } else if (strncmp(path, "/shot/", 6) == 0) {
+        serve_shot(c, path + 6);
     } else if (strcmp(path, "/api/rec") == 0) {
         g_statusAsks++;
-        char *json = rec_json();
+        char *json = g_shot[0][0] ? shot_json() : rec_json();
         send_text(c, json ? "200 OK" : "500 Internal Server Error", "application/json", json ? json : strdup("{}"));
     } else if (strcmp(path, "/api/log") == 0) {
         page_log(q);
@@ -676,11 +744,13 @@ static bool load_page(void)
     return ok;
 }
 
-ServerState server_start(const char *name, const char *lang, const char *version, bool new3ds)
+ServerState server_start(const char *name, const char *const *shot, const char *lang, const char *version, bool new3ds)
 {
     if (g_thread)
         return g_stats.state;
     snprintf(g_offer, sizeof(g_offer), "%.31s", name);
+    for (int i = 0; i < 2; i++)
+        snprintf(g_shot[i], sizeof(g_shot[i]), "%s", shot && shot[i] ? shot[i] : "");
     if (!g_token[0]) {   /* a new key each time the app starts (the pattern of stats.c's id): a phone
                             page keeps working when Download is left and opened again (a lid closed) */
         u8 bytes[SRV_TOKEN_BYTES];

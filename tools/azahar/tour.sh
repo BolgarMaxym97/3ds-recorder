@@ -12,6 +12,7 @@ SD="$HOME/Library/Application Support/Azahar/sdmc/3ds/recorder"
 
 "$REPO/tools/dkp.sh" app make TOUR=1 >/dev/null
 mkdir -p "$SD" "$OUT"
+python3 "$REPO/tools/azahar/shots.py" "$SD/../.."   # screenshots, ours and Rosalina's (2.1)
 rm -rf "$SD/tour"
 if [ $# -gt 0 ]; then echo "$*" >"$SD/tour.txt"; else rm -f "$SD/tour.txt"; fi
 [ -f "$SD/config.ini" ] && cp "$SD/config.ini" "$OUT/.config.ini.bak"

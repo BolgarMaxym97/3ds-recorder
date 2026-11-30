@@ -15,6 +15,7 @@
 #include "hotkey_core.h"
 #include "qrcodegen.h"
 #include "server.h"
+#include "shots_core.h"
 #include "stats.h"
 #include "ui.h"
 #include "support.h"
@@ -42,11 +43,12 @@ static void led_flush(App *a);
 static void open_led(App *a);
 static void focus_ring(Rect r, float radius) { ui_frame(r.x - 1, r.y - 1, r.w + 2, r.h + 2, radius + 1, 1.5f, COL_FOCUS); }
 
-/* Home, bottom screen: the two modes as cards (each with a gear to its page), three tiles, the bar
-   of an update to install */
-static const Rect HOME_REC = {10, 10, 300, 52}, HOME_REC_GEAR = {234, 23, 26, 26};
-static const Rect HOME_REPLAY = {10, 68, 300, 52}, HOME_REPLAY_GEAR = {234, 81, 26, 26};
-static const Rect HOME_TILE[3] = {{10, 126, 96, 72}, {112, 126, 96, 72}, {214, 126, 96, 72}};
+/* Home, bottom screen: the three modes as cards (each with a gear to its page; 2.1 added
+   Screenshots, the cards got lower), three tiles, the bar of an update to install */
+static const Rect HOME_REC = {10, 8, 300, 40}, HOME_REC_GEAR = {234, 15, 26, 26};
+static const Rect HOME_REPLAY = {10, 52, 300, 40}, HOME_REPLAY_GEAR = {234, 59, 26, 26};
+static const Rect HOME_SHOT = {10, 96, 300, 40}, HOME_SHOT_GEAR = {234, 103, 26, 26};
+static const Rect HOME_TILE[3] = {{10, 142, 96, 64}, {112, 142, 96, 64}, {214, 142, 96, 64}};
 static const Rect HOME_FOOT = {10, 212, 300, 20};
 /* Replay: the two files the module keeps for replay_sec (sysmod ReplayBytesFor: replay_sec x 8.5 MB/s in 16 MB
    steps, at least 128 MB, plus a 512 KB header each) and the recorder's reserve: 30 s, 700 MB, as before */
@@ -66,20 +68,21 @@ static const Rect FR_START = {116, 200, 192, 28};
 /* Settings: the groups (SCR_SETTINGS), each one's rows (SCR_SETGROUP), the language list (SCR_LANG) */
 enum { ROW_FPS, ROW_SCREENS, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_HOTKEY, ROW_LED, ROW_AUTOSTART, ROW_CONVERT,
        ROW_LID, ROW_STATS, ROW_UNINSTALL, ROW_MAIN_SCREEN, ROW_REPLAY_LEN, ROW_INPUTS, ROW_MP4_INPUTS, ROW_SDTEST, ROW_UPDATES,
-       ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_COUNT };
+       ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS, ROW_GAL_DAYS, ROW_COUNT };
 /* Redesign 2.0: a page per mode (the gear on its Home card opens the same page), LED, App, Language */
-enum { GRP_RECORDING, GRP_REPLAY, GRP_LEDS, GRP_APP, GRP_LANG, GRP_COUNT };
+enum { GRP_RECORDING, GRP_REPLAY, GRP_SHOTS, GRP_LEDS, GRP_APP, GRP_LANG, GRP_COUNT };
 #define GROUP_MAX 9
 #define GROUP_VIEW 7   /* rows on the screen at once; a longer page scrolls with the focus */
 static const int GROUP_ROWS[GRP_LANG][GROUP_MAX] = {
     [GRP_RECORDING] = {ROW_HOTKEY, ROW_FPS, ROW_SCREENS, ROW_MAIN_SCREEN, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_INPUTS,
                        ROW_AUTOSTART},
     [GRP_REPLAY] = {ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_REPLAY_LEN},
+    [GRP_SHOTS] = {ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS},
     [GRP_LEDS] = {ROW_LED},
-    [GRP_APP] = {ROW_UPDATES, ROW_CONVERT, ROW_MP4_INPUTS, ROW_LID, ROW_STATS, ROW_SDTEST, ROW_UNINSTALL},
+    [GRP_APP] = {ROW_UPDATES, ROW_CONVERT, ROW_MP4_INPUTS, ROW_GAL_DAYS, ROW_LID, ROW_STATS, ROW_SDTEST, ROW_UNINSTALL},
 };
-static const int GROUP_N[GRP_LANG] = {9, 3, 0, 7};   /* (LED: its own screen, LED Studio) */
-static Rect grp_card(int i) { return (Rect){10, 34 + i * 39.0f, 300, 34}; }   /* down to y 224 */
+static const int GROUP_N[GRP_LANG] = {9, 3, 3, 0, 8};   /* (LED: its own screen, LED Studio) */
+static Rect grp_card(int i) { return (Rect){10, 33 + i * 34.0f, 300, 31}; }   /* 6 groups: down to y 234 */
 /* the first row on the screen of a page longer than GROUP_VIEW: the focus kept in view */
 static int group_top(int n, int focus)
 {
@@ -111,6 +114,8 @@ static void lang_scroll_to(int lang)
     g_langFirst = row > LANG_ROWS_SHOWN - 1 ? row - (LANG_ROWS_SHOWN - 1) : 0;
 }
 
+/* the hotkey screen's rows (App.hkStep) */
+enum { HK_STEP_REC, HK_STEP_REPLAY, HK_STEP_SHOT, HK_STEPS };
 /* Hotkey screen buttons */
 static const Rect HK_PRESET_Z = {196, 5, 112, 18};   /* New 3DS: ZL records, ZR saves a clip, in one tap */
 static const Rect HK_BTN[3] = {{12, 200, 92, 28}, {114, 200, 92, 28}, {216, 200, 92, 28}};
@@ -119,7 +124,7 @@ static const Rect UN_CHECK = {24, 128, 272, 24};
 static const Rect UN_BTN[2] = {{24, 168, 132, 28}, {164, 168, 132, 28}};
 /* Help topics: 10 fill the list (y 34-238). With more (the support topic) the rows get a little
    tighter so 10 and a half show: the cut row says there is more below. The list scrolls by pixels. */
-#define HELP_TOPICS 11
+#define HELP_TOPICS 12
 #define HELP_SUPPORT HELP_TOPICS   /* "Support the project": only with links (support.c) */
 #define HELP_TOP 34.0f
 #define HELP_VIEW (240.0f - HELP_TOP)
@@ -243,6 +248,9 @@ static void info_apply(App *a, const SdInfo *i)
 static void say(App *a, const char *text);
 static void say_important(App *a, const char *text);
 static void format_name(char *buf, size_t cap, const char *name);
+static void format_size(char *buf, size_t cap, u64 bytes);
+static void upload(C3D_Tex *tex, const u16 *px, size_t bytes);
+static const char *shot_screens(const GalItem *it, char *buf, size_t cap);
 static void apply_setting(App *a, const char *key, const char *value);
 
 /* Launch on startup: what the module made of the setting (it sets the override up, shared.h
@@ -312,6 +320,11 @@ static void refresh(App *a, bool files)
         } else
             say(a, T(S_MSG_REPLAY_WRITE));
     }
+    if (a->st.shots != a->shotsSeen) { /* the screenshot hotkey, while this app is open */
+        if (a->st.shots > a->shotsSeen && a->cfg.guideSeen)
+            say(a, T(S_MSG_SHOT_SAVED));
+        a->shotsSeen = a->st.shots;
+    }
     char rec[32];
     if (a->st.running && recorder_take_recovered(rec, sizeof(rec))) {
         char when[48], msg[512];
@@ -368,7 +381,7 @@ static void toast_tick(App *a)
 static void go(App *a, Screen s, int focus)
 {
     static const char *const names[] = {"panel", "firstrun", "help", "settings", "hotkey", "gallery", "player",
-                                        "download", "uninstall", "uninstalled", "guide", "lang", "settings group", "sd test", "update", "led"};
+                                        "download", "uninstall", "uninstalled", "guide", "lang", "settings group", "sd test", "update", "led", "screenshot"};
     if (s != a->screen || !a->frame)
         app_log("screen: %s", (unsigned)s < sizeof(names) / sizeof(names[0]) ? names[s] : "?");
     a->screen = s;
@@ -391,6 +404,29 @@ static void tell_system_stop(App *a)
 
 static void apply_language(App *a);
 
+/* 2.1's first start: config.ini has no screenshot_hotkey yet. Y + SELECT, unless one of the user's
+   own hotkeys holds it (or it holds one): then the next free one, said once. Written either way, so
+   the module and the app read the same. */
+static void shot_hotkey_migrate(App *a)
+{
+    if (a->cfg.shotHotkeySet)
+        return;
+    const u32 want = hk_mask(HK_SHOT_DEFAULT);
+    const u32 pick = hk_shot_default(hk_mask(a->cfg.hotkey), hk_mask(a->cfg.replayHotkey));
+    char cfg[48], label[48], was[48], msg[256];
+    hk_text(pick, cfg, sizeof(cfg));
+    app_log("setting: screenshot_hotkey=%s (first start with screenshots)", cfg);
+    config_set("screenshot_hotkey", cfg);
+    config_load(&a->cfg);
+    recorder_command(REC_CMD_RELOAD); /* a running module reads it now (an older one is restarted anyway) */
+    if (pick != want && a->cfg.guideSeen) {
+        hk_label(pick, label, sizeof(label));
+        hk_label(want, was, sizeof(was));
+        snprintf(msg, sizeof(msg), T(S_MSG_SHOT_MOVED), label, was);
+        say_important(a, msg);
+    }
+}
+
 void app_init(App *a, const char *selfPath)
 {
     memset(a, 0, sizeof(*a));
@@ -406,6 +442,8 @@ void app_init(App *a, const char *selfPath)
     g_infoSnap = first;
     info_apply(a, &first);
     recorder_status(&a->st);
+    a->shotsSeen = a->st.shots;
+    shot_hotkey_migrate(a);
     LightLock_Init(&g_infoLock);
     LightEvent_Init(&g_infoWake, RESET_ONESHOT);
     s32 prio = 0x30;
@@ -444,7 +482,10 @@ void app_init(App *a, const char *selfPath)
         /* The recorder was not running: the console has been turned on (or restarted) since it last
            did. The replay buffer starts each such session switched off: it is turned on for a play
            session, not left writing to the card for good. An update of a running recorder keeps it. */
-        if (!a->st.running && a->cfg.replay) {
+        const bool reboot = recorder_take_reboot(30ull * 60 * 1000); /* a game's reboot back to HOME, not a power-on */
+        if (!a->st.running && a->cfg.replay && reboot)
+            app_log("replay: kept on (the console rebooted for a game's memory, no power-off)");
+        else if (!a->st.running && a->cfg.replay) {
             app_log("setting: replay=off (the recorder starts after a power-on)");
             config_set("replay", "off");
             config_load(&a->cfg);
@@ -806,6 +847,9 @@ static bool row_seg(const App *a, int row, Seg *g)
     case ROW_MAIN_SCREEN:
         *g = (Seg){{T(S_TOP), T(S_BOTTOM), NULL}, 2, a->cfg.mainBottom ? 1 : 0, -1};
         return true;
+    case ROW_SHOT_SCREENS:
+        *g = (Seg){{T(S_BOTH), T(S_TOP), T(S_BOTTOM)}, 3, a->cfg.shotScreens, -1};
+        return true;
     }
     return false;
 }
@@ -824,6 +868,12 @@ static void choose(App *a, int row, int opt)
         if (opt != a->cfg.screens) {
             static const char *const V[3] = {"both", "top", "bottom"};
             apply_setting(a, "screens", V[opt]);
+        }
+        break;
+    case ROW_SHOT_SCREENS:
+        if (opt != a->cfg.shotScreens) {
+            static const char *const V[3] = {"both", "top", "bottom"};
+            apply_setting(a, "screenshot_screens", V[opt]);
         }
         break;
     case ROW_QUALITY:
@@ -875,6 +925,7 @@ static void set_mp4_inputs(App *a, bool on)
 
 static void open_sdtest(App *a);
 static void toggle_replay(App *a);
+static void toggle_shots(App *a);
 
 /* ◀ ▶ on Bottom Screen FPS (dir -1 / +1; A goes round) */
 static void step_bottom_fps(App *a, int dir, bool wrap)
@@ -896,7 +947,7 @@ static void step_bottom_fps(App *a, int dir, bool wrap)
     apply_setting(a, "bottom_fps", v);
 }
 
-static int g_hkFrom; /* the page the hotkey screen was opened from: 0 Recorder, 1 Replay */
+static int g_hkFrom; /* the page the hotkey screen was opened from: HK_STEP_* (Recorder, Replay, Screenshots) */
 
 /* Opens on the two hotkeys: the D-pad picks one (the top screen shows it on the console), A or a
    tap on its row listens for a new combination, B goes back. */
@@ -959,10 +1010,14 @@ static void settings_activate(App *a, int row)
         apply_setting(a, "lid_work", a->cfg.lidWork ? "off" : "on");
     else if (row == ROW_STATS)
         set_stats(a, !a->cfg.stats);
-    else if (row == ROW_HOTKEY || row == ROW_REPLAY_HOTKEY)
-        open_hotkey(a, row == ROW_REPLAY_HOTKEY);
+    else if (row == ROW_HOTKEY || row == ROW_REPLAY_HOTKEY || row == ROW_SHOT_HOTKEY)
+        open_hotkey(a, row == ROW_SHOT_HOTKEY ? HK_STEP_SHOT : row == ROW_REPLAY_HOTKEY ? HK_STEP_REPLAY : HK_STEP_REC);
     else if (row == ROW_REPLAY)
         toggle_replay(a);
+    else if (row == ROW_SHOTS)
+        toggle_shots(a);
+    else if (row == ROW_GAL_DAYS)
+        apply_setting(a, "gallery_days", a->cfg.galDays ? "off" : "on");
     else if (row == ROW_UNINSTALL) {
         a->deleteRecordings = false;
         go(a, SCR_UNINSTALL, 1);
@@ -1025,18 +1080,34 @@ static void open_help(App *a, Screen back)
 }
 
 /* Home focus: 0 the Recorder card (its switch, or Stop while recording), 5 the Replay card (its
-   switch), 6 / 7 their gears, 1-3 Gallery / Help / Settings, 8 the update bar. */
-enum { FOCUS_REPLAY = 5, FOCUS_REC_GEAR, FOCUS_REPLAY_GEAR, FOCUS_FOOT };
+   switch), 6 / 7 their gears, 1-3 Gallery / Help / Settings, 8 the update bar, 9 / 10 the
+   Screenshots card and its gear. */
+enum { FOCUS_REPLAY = 5, FOCUS_REC_GEAR, FOCUS_REPLAY_GEAR, FOCUS_FOOT, FOCUS_SHOT, FOCUS_SHOT_GEAR };
 static bool update_shown(void);
 
 /* The gear on a mode's card: that mode's page (Settings → Recorder / Replay). */
-static void open_mode_page(App *a, bool replay)
+static void open_mode_page(App *a, int group)
 {
     a->setFromHome = true;
-    if (replay)
+    if (group == GRP_REPLAY)
         open_group_at(a, GRP_REPLAY, ROW_REPLAY);
+    else if (group == GRP_SHOTS)
+        open_group_at(a, GRP_SHOTS, ROW_SHOTS);
     else
         open_group_at(a, GRP_RECORDING, ROW_HOTKEY);
+}
+
+/* Screenshots on / off: what the hotkey then does, said once */
+static void toggle_shots(App *a)
+{
+    apply_setting(a, "screenshots", a->cfg.shots ? "off" : "on");
+    if (a->cfg.shots) {
+        char hk[48], msg[256];
+        hk_label(hk_mask(a->cfg.shotHotkey), hk, sizeof(hk));
+        snprintf(msg, sizeof(msg), T(S_MSG_SHOTS_ON), hk);
+        say(a, msg);
+    } else
+        say(a, T(S_MSG_SHOTS_OFF));
 }
 
 static void toggle_replay(App *a)
@@ -1071,14 +1142,18 @@ static void update_panel(App *a, const Input *in)
         f = 0;
     if (d & KEY_DUP)
         f = f == FOCUS_REPLAY ? 0 : f == FOCUS_REPLAY_GEAR ? (recording ? 0 : FOCUS_REC_GEAR)
-            : f == 1 || f == 2 ? FOCUS_REPLAY : f == 3 ? FOCUS_REPLAY_GEAR : f == FOCUS_FOOT ? 2 : f;
+            : f == FOCUS_SHOT ? FOCUS_REPLAY : f == FOCUS_SHOT_GEAR ? FOCUS_REPLAY_GEAR
+            : f == 1 || f == 2 ? FOCUS_SHOT : f == 3 ? FOCUS_SHOT_GEAR : f == FOCUS_FOOT ? 2 : f;
     if (d & KEY_DDOWN)
-        f = f == 0 ? FOCUS_REPLAY : f == FOCUS_REC_GEAR ? FOCUS_REPLAY_GEAR : f == FOCUS_REPLAY ? 1
-            : f == FOCUS_REPLAY_GEAR ? 3 : f >= 1 && f <= 3 && foot ? FOCUS_FOOT : f;
+        f = f == 0 ? FOCUS_REPLAY : f == FOCUS_REC_GEAR ? FOCUS_REPLAY_GEAR : f == FOCUS_REPLAY ? FOCUS_SHOT
+            : f == FOCUS_REPLAY_GEAR ? FOCUS_SHOT_GEAR : f == FOCUS_SHOT ? 1 : f == FOCUS_SHOT_GEAR ? 3
+            : f >= 1 && f <= 3 && foot ? FOCUS_FOOT : f;
     if (d & KEY_DLEFT)
-        f = f == FOCUS_REC_GEAR ? 0 : f == FOCUS_REPLAY_GEAR ? FOCUS_REPLAY : f == 2 || f == 3 ? f - 1 : f;
+        f = f == FOCUS_REC_GEAR ? 0 : f == FOCUS_REPLAY_GEAR ? FOCUS_REPLAY : f == FOCUS_SHOT_GEAR ? FOCUS_SHOT
+            : f == 2 || f == 3 ? f - 1 : f;
     if (d & KEY_DRIGHT)
-        f = f == 0 && !recording ? FOCUS_REC_GEAR : f == FOCUS_REPLAY ? FOCUS_REPLAY_GEAR : f == 1 || f == 2 ? f + 1 : f;
+        f = f == 0 && !recording ? FOCUS_REC_GEAR : f == FOCUS_REPLAY ? FOCUS_REPLAY_GEAR : f == FOCUS_SHOT ? FOCUS_SHOT_GEAR
+            : f == 1 || f == 2 ? f + 1 : f;
     a->focus = f;
     int act = -1;
     if (d & KEY_A)
@@ -1088,10 +1163,14 @@ static void update_panel(App *a, const Input *in)
         act = FOCUS_REC_GEAR;
     else if (hit(HOME_REPLAY_GEAR, in))
         act = FOCUS_REPLAY_GEAR;
+    else if (hit(HOME_SHOT_GEAR, in))
+        act = FOCUS_SHOT_GEAR;
     else if (hit(HOME_REC, in))
         act = 0;
     else if (hit(HOME_REPLAY, in))
         act = FOCUS_REPLAY;
+    else if (hit(HOME_SHOT, in))
+        act = FOCUS_SHOT;
     else if (foot && hit(HOME_FOOT, in))
         act = FOCUS_FOOT;
     for (int i = 0; i < 3; i++)
@@ -1102,10 +1181,14 @@ static void update_panel(App *a, const Input *in)
     if (act == FOCUS_REPLAY) {
         if (!recording) /* the replay pauses while a recording runs */
             toggle_replay(a);
-    } else if (act == FOCUS_REC_GEAR)
-        open_mode_page(a, false);
+    } else if (act == FOCUS_SHOT)
+        toggle_shots(a);
+    else if (act == FOCUS_REC_GEAR)
+        open_mode_page(a, GRP_RECORDING);
     else if (act == FOCUS_REPLAY_GEAR)
-        open_mode_page(a, true);
+        open_mode_page(a, GRP_REPLAY);
+    else if (act == FOCUS_SHOT_GEAR)
+        open_mode_page(a, GRP_SHOTS);
     else if (act == FOCUS_FOOT)
         open_group_at(a, GRP_APP, ROW_UPDATES);
     else if (act >= 0 && act <= 3)
@@ -1353,6 +1436,10 @@ static void update_setgroup(App *a, const Input *in)
             set_stats(a, on);
         else if (row == ROW_REPLAY && on != a->cfg.replay)
             toggle_replay(a);
+        else if (row == ROW_SHOTS && on != a->cfg.shots)
+            toggle_shots(a);
+        else if (row == ROW_GAL_DAYS && on != a->cfg.galDays)
+            apply_setting(a, "gallery_days", on ? "on" : "off");
     }
     if (d & KEY_A)
         settings_activate(a, row);
@@ -1387,44 +1474,78 @@ static void update_setgroup(App *a, const Input *in)
     }
     if ((d & KEY_B) || hit(SET_BACK, in)) {
         if (a->setFromHome) /* back to the card whose gear opened it */
-            go(a, SCR_PANEL, a->setGroup == GRP_REPLAY ? FOCUS_REPLAY_GEAR : FOCUS_REC_GEAR);
+            go(a, SCR_PANEL, a->setGroup == GRP_REPLAY ? FOCUS_REPLAY_GEAR : a->setGroup == GRP_SHOTS ? FOCUS_SHOT_GEAR : FOCUS_REC_GEAR);
         else
             go(a, SCR_SETTINGS, a->setGroup);
     }
 }
 
-/* The hotkey screen's two steps: the recording hotkey, then the replay one. */
+/* The hotkey screen's three hotkeys (HK_STEP_*): recording, replay, screenshot (2.1). They rank
+   in that order: one may not hold a higher one's buttons (hk_step_problem); a lower one in the way
+   of a new higher one moves aside to its next default (hotkey_next). */
+static const char *const HK_CFG_KEY[HK_STEPS] = {"hotkey", "replay_hotkey", "screenshot_hotkey"};
 
-/* the rule a combination breaks for this screen's hotkey (the replay one must not hold the
-   recording one's buttons; the other way round the replay one moves aside, hotkey_next) */
+/* each hotkey's look: its colour, background, icon, chip style, title */
+static const struct {
+    u32 color, bg, soft;
+    Icon icon;
+    BtnStyle btn;
+    Str title;
+} HK_LOOK[HK_STEPS] = {
+    {COL_REC, COL_REC_BG, COL_ERR, ICON_REC, BTN_REC, S_HK_REC_TITLE},
+    {COL_REPLAY, COL_REPLAY_BG, COL_REPLAY_SOFT, ICON_REPLAY, BTN_REPLAY, S_HK_CLIP_TITLE},
+    {COL_SHOT, COL_SHOT_BG, COL_SHOT_SOFT, ICON_CAMERA, BTN_SHOT, S_HK_SHOT_TITLE},
+};
+
+static u32 hk_of(const App *a, int step)
+{
+    return hk_mask(step == HK_STEP_REC ? a->cfg.hotkey : step == HK_STEP_REPLAY ? a->cfg.replayHotkey : a->cfg.shotHotkey);
+}
+
 static HkProblem hk_step_problem(const App *a, u32 m)
 {
-    return hk_check(m, a->hkStep == 1 ? hk_mask(a->cfg.hotkey) : 0);
+    const u32 higher[2] = {hk_of(a, HK_STEP_REC), hk_of(a, HK_STEP_REPLAY)};
+    return hk_check_all(m, higher, a->hkStep < 2 ? a->hkStep : 2);
+}
+
+/* the default a hotkey goes back to (Reset), clear of the others */
+static u32 hk_step_default(const App *a, int step)
+{
+    if (step == HK_STEP_REC)
+        return hk_mask(HK_DEFAULT);
+    if (step == HK_STEP_REPLAY)
+        return hk_replay_default(hk_of(a, HK_STEP_REC), hk_of(a, HK_STEP_SHOT));
+    return hk_shot_default(hk_of(a, HK_STEP_REC), hk_of(a, HK_STEP_REPLAY));
 }
 
 static void hotkey_set(App *a, u32 m, bool tell)
 {
+    static const Str SAVED[HK_STEPS] = {S_HK_SAVED, S_HK_SAVED2, S_HK_SAVED3};
     char cfg[48], label[64], msg[160];
     hk_text(m, cfg, sizeof(cfg));
     hk_label(m, label, sizeof(label));
-    apply_setting(a, a->hkStep ? "replay_hotkey" : "hotkey", cfg);
+    apply_setting(a, HK_CFG_KEY[a->hkStep], cfg);
     if (tell) {
-        snprintf(msg, sizeof(msg), T(a->hkStep ? S_HK_SAVED2 : S_HK_SAVED), label);
+        snprintf(msg, sizeof(msg), T(SAVED[a->hkStep]), label);
         say(a, msg);
     }
 }
 
-/* The hotkey is saved or kept: back to its row. Each hotkey is set on its own page now (Recorder,
-   Replay); a recording hotkey that holds the replay one (or the other way) moves the replay one to
-   its default, as the second step did before. */
+/* The hotkey is saved or kept: back to its row. Each hotkey is set on its own page (Recorder,
+   Replay, Screenshots); a lower one that now shares its buttons with a higher one moves to its
+   next default, as the second step did before. */
 static void hotkey_next(App *a)
 {
-    const bool replay = a->hkStep == 1;
-    if (!replay && hk_overlap(hk_mask(a->cfg.replayHotkey), hk_mask(a->cfg.hotkey))) {
-        a->hkStep = 1;
-        hotkey_set(a, hk_replay_default(hk_mask(a->cfg.hotkey)), true);
-        a->hkStep = 0;
+    const int step = a->hkStep;
+    if (hk_overlap(hk_of(a, HK_STEP_REPLAY), hk_of(a, HK_STEP_REC))) {
+        a->hkStep = HK_STEP_REPLAY;
+        hotkey_set(a, hk_step_default(a, HK_STEP_REPLAY), true);
     }
+    if (hk_overlap(hk_of(a, HK_STEP_SHOT), hk_of(a, HK_STEP_REC)) || hk_overlap(hk_of(a, HK_STEP_SHOT), hk_of(a, HK_STEP_REPLAY))) {
+        a->hkStep = HK_STEP_SHOT;
+        hotkey_set(a, hk_step_default(a, HK_STEP_SHOT), true);
+    }
+    a->hkStep = step;
     a->hkCapture = a->hkReview = false;
     a->hkHeld = a->hkCand = 0;
     a->hkWaitRelease = true; /* the buttons of the combination are still down: not the D-pad's */
@@ -1432,13 +1553,15 @@ static void hotkey_next(App *a)
 
 static void hotkey_leave(App *a)
 {
-    if (g_hkFrom)
+    if (g_hkFrom == HK_STEP_SHOT)
+        open_group_at(a, GRP_SHOTS, ROW_SHOT_HOTKEY);
+    else if (g_hkFrom == HK_STEP_REPLAY)
         open_group_at(a, GRP_REPLAY, ROW_REPLAY_HOTKEY);
     else
         open_group_at(a, GRP_RECORDING, ROW_HOTKEY);
 }
 
-static Rect hk_row(int k) { return (Rect){12, 28 + k * 38.0f, 296, 32}; }
+static Rect hk_row(int k) { return (Rect){12, 26 + k * 30.0f, 296, 27}; }
 
 static void hotkey_listen(App *a, int step)
 {
@@ -1465,7 +1588,7 @@ static void update_hotkey(App *a, const Input *in)
         return;
 #endif
     const u32 held = in->held & hk_allowed(g_zlzr);
-    for (int k = 0; k < 2; k++)
+    for (int k = 0; k < HK_STEPS; k++)
         if (hit(hk_row(k), in) && (!a->hkCapture || k != a->hkStep)) {
             hotkey_listen(a, k);
             return;
@@ -1477,10 +1600,10 @@ static void update_hotkey(App *a, const Input *in)
                 a->hkWaitRelease = false;
             return;
         }
-        if (d & KEY_DUP)
-            a->hkStep = 0;
-        if (d & KEY_DDOWN)
-            a->hkStep = 1;
+        if ((d & KEY_DUP) && a->hkStep > 0)
+            a->hkStep--;
+        if ((d & KEY_DDOWN) && a->hkStep < HK_STEPS - 1)
+            a->hkStep++;
         if ((d & KEY_A) || hit(HK_BTN[2], in)) {
             hotkey_listen(a, a->hkStep);
             return;
@@ -1505,7 +1628,7 @@ static void update_hotkey(App *a, const Input *in)
         return;
     }
     if (hit(HK_BTN[0], in)) {
-        hotkey_save(a, a->hkStep ? hk_replay_default(hk_mask(a->cfg.hotkey)) : hk_mask(HK_DEFAULT));
+        hotkey_save(a, hk_step_default(a, a->hkStep));
         return;
     }
     if (!a->hkCapture)
@@ -1760,7 +1883,6 @@ static void update_uninstall(App *a, const Input *in)
 /* ------------------------------------------------------------------ gallery */
 
 #define GAL_ROWS 5
-static Rect gal_row(int i) { return (Rect){10, 36 + i * 40, 300, 36}; }
 static const Rect DEL_BTN[2] = {{30, 150, 124, 30}, {166, 150, 124, 30}}; /* cancel, delete */
 
 static C3D_Tex g_galTex[2];                 /* the selected recording: top, bottom */
@@ -1769,6 +1891,8 @@ static const u16 *g_thumbSrc[GAL_ROWS];     /* which thumbnail each row's textur
 static bool g_galTexOk;
 
 static void open_player(App *a, const GalItem *it);
+static void open_shot(App *a);
+static void open_phone_shot(App *a, const GalItem *it);
 static void open_phone(App *a, const char *name);
 
 static void open_gallery(App *a, const char *select)
@@ -1788,6 +1912,7 @@ static void open_gallery(App *a, const char *select)
     snprintf(a->galOpen, sizeof(a->galOpen), "%s", select ? select : "");
     a->galAutoPlay = false;
     a->galClipsDone = prepare_clips_done();
+    a->galShotsSeen = a->st.shots;
     gal_start();
     go(a, SCR_GALLERY, 0);
 }
@@ -1818,17 +1943,129 @@ static bool update_gallery_confirm(App *a, const Input *in)
     return del;
 }
 
-/* The Gallery's filter (◀ ▶, or a tap on its chips): all, the recordings, the Replay clips. The rows
-   show the items it lets through; a->galSel stays an index into the whole list, a->galTop is a
-   position among the shown ones. Items not read yet count as recordings. */
-enum { GF_ALL, GF_REC, GF_CLIPS, GF_COUNT };
+/* The Gallery's filter (◀ ▶, or a tap on its chips): all, the recordings, the Replay clips, the
+   screenshots (ours and Rosalina's, 2.1). The rows show the items it lets through; a->galSel stays an
+   index into the whole list. Items not read yet count as recordings. */
+enum { GF_ALL, GF_REC, GF_CLIPS, GF_SHOTS, GF_COUNT };
 static int *g_vis, g_visCap;
-static const Rect GAL_FILTER[GF_COUNT] = {{168, 11, 52, 20}, {222, 11, 42, 20}, {266, 11, 42, 20}};
+static const Rect GAL_FILTER[GF_COUNT] = {{136, 11, 50, 20}, {188, 11, 39, 20}, {229, 11, 39, 20}, {270, 11, 39, 20}};
 
 static bool gal_pass(const GalItem *it, int filter)
 {
+    if (filter == GF_ALL)
+        return true;
+    if (gal_is_shot(it))
+        return filter == GF_SHOTS;
     const bool clip = it->info && it->clip;
-    return filter == GF_ALL || (filter == GF_CLIPS) == clip;
+    return filter == GF_CLIPS ? clip : filter == GF_REC && !clip;
+}
+
+/* The list's rows (2.1): the shown items under a heading for each day (gallery_days=on), or the
+   items alone. a->galTop is the first row on the screen; a day whose heading has scrolled away
+   keeps it pinned at the top. */
+#define GAL_LIST_Y 36
+#define GAL_HEAD_H 16
+#define GAL_ITEM_H 40   /* a 36 px card and the gap under it */
+static GalRow *g_rows;
+static int g_rowsCap, g_nrows, *g_days;
+
+typedef struct {
+    int row;        /* into g_rows */
+    bool heading;
+    Rect r;
+} GalSlot;
+#define GAL_SLOTS 9
+
+/* g_rows for the nv shown items (g_vis, under gal_lock) */
+static int gal_rows(const App *a, const GalList *l, int nv)
+{
+    if (2 * nv > g_rowsCap) {
+        GalRow *r = realloc(g_rows, (size_t)(2 * nv) * sizeof(GalRow));
+        int *d = realloc(g_days, (size_t)nv * sizeof(int));
+        if (r)
+            g_rows = r;
+        if (d)
+            g_days = d;
+        if (!r || !d)
+            return g_nrows = 0;
+        g_rowsCap = 2 * nv;
+    }
+    for (int i = 0; i < nv; i++)
+        g_days[i] = shot_day(l->items[g_vis[i]].stamp);
+    return g_nrows = gal_rows_build(g_days, nv, a->cfg.galDays, g_rows);
+}
+
+/* the row of shown item `pos` */
+static int gal_row_of(int pos)
+{
+    for (int i = 0; i < g_nrows; i++)
+        if (!g_rows[i].heading && g_rows[i].item == pos)
+            return i;
+    return 0;
+}
+
+/* What is on the screen from a->galTop down: headings and item cards. Returns how many. */
+static int gal_slots(const App *a, GalSlot *out)
+{
+    int k = 0;
+    float y = GAL_LIST_Y;
+    const int top = a->galTop < g_nrows ? a->galTop : 0;
+    if (top < g_nrows && !g_rows[top].heading && a->cfg.galDays) /* its day's heading, pinned */
+        for (int h = top - 1; h >= 0; h--)
+            if (g_rows[h].heading) {
+                out[k++] = (GalSlot){h, true, {10, y, 300, GAL_HEAD_H}};
+                y += GAL_HEAD_H;
+                break;
+            }
+    for (int i = top; i < g_nrows && k < GAL_SLOTS; i++) {
+        const bool head = g_rows[i].heading;
+        /* a heading only with its first card under it */
+        if (y + (head ? GAL_HEAD_H + GAL_ITEM_H - 4 : GAL_ITEM_H - 4) > SCREEN_H)
+            break;
+        out[k++] = (GalSlot){i, head, {10, y, 300, head ? GAL_HEAD_H : GAL_ITEM_H - 4}};
+        y += head ? GAL_HEAD_H : GAL_ITEM_H;
+    }
+    return k;
+}
+
+/* a->galTop moved so shown item `pos` is on the screen (its heading too when it is the day's first) */
+static void gal_scroll_to(App *a, int pos)
+{
+    const int r = gal_row_of(pos);
+    if (r <= a->galTop || a->galTop >= g_nrows)
+        a->galTop = r > 0 && g_rows[r - 1].heading ? r - 1 : r;
+    GalSlot sl[GAL_SLOTS];
+    for (int guard = 0; guard < g_nrows; guard++) {
+        const int n = gal_slots(a, sl);
+        bool seen = false;
+        for (int i = 0; i < n && !seen; i++)
+            seen = sl[i].row == r;
+        if (seen)
+            break;
+        a->galTop++;
+    }
+}
+
+/* today's yyyymmdd on the console's clock */
+static int today_day(void)
+{
+    char st[16];
+    shot_stamp_from_unix(osGetTime() / 1000u - 2208988800ull, st, sizeof(st)); /* 1900 -> 1970 */
+    return shot_day(st);
+}
+
+/* a day's heading: Today, Yesterday, or its date; and how many */
+static void day_heading(int day, int count, char *buf, size_t cap)
+{
+    if (!day) { /* an older Luma's name, the card gave no time */
+        snprintf(buf, cap, "%s · %d", T(S_GAL_NO_DATE), count);
+        return;
+    }
+    const long ago = shot_day_number(today_day()) - shot_day_number(day);
+    char date[32];
+    const char *name = ago == 0 ? T(S_GAL_TODAY) : ago == 1 ? T(S_GAL_YESTERDAY)
+                                                  : i18n_date(day / 10000, day / 100 % 100, day % 100, ago > 300, date, sizeof(date));
+    snprintf(buf, cap, "%s · %d", name, count);
 }
 
 /* fills g_vis with the indices the filter shows; returns how many (under gal_lock) */
@@ -1873,8 +2110,9 @@ static void update_gallery(App *a, const Input *in)
         refresh(a, true);
     }
     /* a replay clip became a recording: the list is read again, the selection stays on its recording */
-    if (prepare_clips_done() != a->galClipsDone && !a->galConfirm && !a->galDeleting) {
+    if ((prepare_clips_done() != a->galClipsDone || a->st.shots != a->galShotsSeen) && !a->galConfirm && !a->galDeleting) {
         a->galClipsDone = prepare_clips_done();
+        a->galShotsSeen = a->st.shots;
         gal_lock();
         const GalList *old = gal_list();
         if (old->loaded && a->galSel < old->count)
@@ -1922,31 +2160,38 @@ static void update_gallery(App *a, const Input *in)
             a->galFilter = filter;
             a->galTop = 0;
         }
+        gal_rows(a, l, nv);
         if (d & KEY_DUP)
             pos--;
         if (d & KEY_DDOWN)
             pos++;
         if (d & KEY_L)
-            pos -= GAL_ROWS;
+            pos -= GAL_ROWS - 1;
         if (d & KEY_R)
-            pos += GAL_ROWS;
+            pos += GAL_ROWS - 1;
         bool play = (d & KEY_A) != 0;
-        for (int i = 0; i < GAL_ROWS && a->galTop + i < nv; i++)
-            if (hit(gal_row(i), in)) {
-                play = play || g_vis[a->galTop + i] == a->galSel; /* a second tap opens it */
-                pos = a->galTop + i;
+        GalSlot sl[GAL_SLOTS];
+        const int ns = gal_slots(a, sl);
+        for (int i = 0; i < ns; i++)
+            if (!sl[i].heading && hit(sl[i].r, in)) {
+                const int p = g_rows[sl[i].row].item;
+                play = play || g_vis[p] == a->galSel; /* a second tap opens it */
+                pos = p;
             }
         pos = pos < 0 ? 0 : pos >= nv ? (nv ? nv - 1 : 0) : pos;
         a->galSel = nv ? g_vis[pos] : 0;
         it = nv ? &l->items[a->galSel] : NULL;
-        if (it && it->info && a->galAutoPlay && !a->galOpen[0]) { /* Y on the panel */
+        if (it && it->info && a->galAutoPlay && !a->galOpen[0]) { /* Y on the panel: the last recording only */
             a->galAutoPlay = false;
-            play = it->readable;
+            play = it->readable && !gal_is_shot(it);
         }
         if (play && it && it->info && it->readable) {
             GalItem copy = *it;
             gal_unlock();
-            open_player(a, &copy);
+            if (gal_is_shot(&copy))
+                open_shot(a);
+            else
+                open_player(a, &copy);
             return;
         }
         if ((d & KEY_X) && it && !a->galDeleting) { /* one deletion at a time: it can take seconds */
@@ -1954,10 +2199,12 @@ static void update_gallery(App *a, const Input *in)
             a->galConfirmFocus = 0;
         }
         if ((d & KEY_Y) && it && it->info && it->readable) {
-            char name[32];
-            snprintf(name, sizeof(name), "%s", it->name);
+            GalItem copy = *it;
             gal_unlock();
-            open_phone(a, name);
+            if (gal_is_shot(&copy))
+                open_phone_shot(a, &copy);
+            else
+                open_phone(a, copy.name);
             return;
         }
         if ((d & KEY_B) || hit(BACK_BTN, in)) {
@@ -1967,10 +2214,9 @@ static void update_gallery(App *a, const Input *in)
         }
     }
     const int nv = gal_vis(l, a->galFilter), pos = vis_pos(nv, a->galSel);
-    if (pos < a->galTop)
-        a->galTop = pos;
-    if (pos >= a->galTop + GAL_ROWS)
-        a->galTop = pos - GAL_ROWS + 1;
+    gal_rows(a, l, nv);
+    if (nv)
+        gal_scroll_to(a, pos);
     if (n && nv && a->galSel < n)   /* (a filter that shows nothing: no preview of a hidden one) */
         snprintf(want, sizeof(want), "%s", l->items[a->galSel].name);
     gal_unlock();
@@ -2060,6 +2306,149 @@ static void draw_inputs_bottom(const InputState *st)
     ui_circle(x, y, 2, COL_WHITE);
 }
 
+/* ------------------------------------------------------------------ screenshot viewer (2.1) */
+
+/* The selected screenshot at full size: the top screen on the top one, the bottom on the bottom,
+   nothing drawn over them once the keys have faded (2 s). It shows the Gallery's preview (the same
+   textures, gallery.c decodes both screens); ◀ ▶ or a tap on a side: the next screenshot of the list. */
+#define SHOT_HINT_FRAMES 120
+
+static void open_shot(App *a)
+{
+    a->shotHintUntil = a->frame + SHOT_HINT_FRAMES;
+    go(a, SCR_SHOT, 0);
+}
+
+/* the next screenshot in the shown list, `dir` 1 or -1; false: none that way */
+static bool shot_step(App *a, int dir)
+{
+    gal_lock();
+    const GalList *l = gal_list();
+    const int nv = gal_vis(l, a->galFilter);
+    char want[32] = "";
+    for (int p = vis_pos(nv, a->galSel) + dir; p >= 0 && p < nv && !want[0]; p += dir)
+        if (gal_is_shot(&l->items[g_vis[p]]) && l->items[g_vis[p]].readable) {
+            a->galSel = g_vis[p];
+            snprintf(want, sizeof(want), "%s", l->items[a->galSel].name);
+        }
+    gal_unlock();
+    if (want[0])
+        gal_want_preview(want); /* (it takes the gallery's lock itself) */
+    return want[0] != 0;
+}
+
+static void update_shot(App *a, const Input *in)
+{
+    const u32 d = in->down;
+    if (d || in->tapped)
+        a->shotHintUntil = a->frame + SHOT_HINT_FRAMES;
+    int dir = (d & (KEY_DRIGHT | KEY_R)) ? 1 : (d & (KEY_DLEFT | KEY_L)) ? -1 : 0;
+    if (in->tapped && in->tap_y < 200) /* a side of the bottom screen */
+        dir = in->tap_x < 100 ? -1 : in->tap_x >= 220 ? 1 : 0;
+    if (dir)
+        shot_step(a, dir);
+    gal_lock();
+    const GalList *l = gal_list();
+    GalItem it = {0};
+    const bool have = l->loaded && a->galSel < l->count;
+    if (have)
+        it = l->items[a->galSel];
+    gal_unlock();
+    if ((d & KEY_B) || !have) {
+        go(a, SCR_GALLERY, 0);
+        return;
+    }
+    if (d & KEY_Y) {
+        open_phone_shot(a, &it);
+        a->phoneFromShot = true;
+        return;
+    }
+    if ((d & KEY_X) && !a->galDeleting) { /* asked in the Gallery, on this one */
+        go(a, SCR_GALLERY, 0);
+        a->galConfirm = true;
+        a->galConfirmFocus = 0;
+    }
+}
+
+/* the keys, a slim bar at the foot of the bottom screen while they show */
+static void shot_keys(App *a, int pos, int n)
+{
+    if (a->frame >= a->shotHintUntil)
+        return;
+    char buf[24];
+    ui_rect(0, 214, BOTTOM_W, 26, RGBA(0x0A, 0x0C, 0x10, 0xD8));
+    float x = 8;
+    ui_icon(ICON_BACK, x + 5, 227, 9, COL_SOFT);
+    ui_icon(ICON_NEXT, x + 17, 227, 9, COL_SOFT);
+    snprintf(buf, sizeof(buf), "%d / %d", pos, n);
+    x += 26 + ui_text(x + 26, 221, 8.5f, FONT_BOLD, COL_TEXT, buf) + 10;
+    x += ui_key_hint(x, 220, "Y", T(S_PH_HINT)) + 8;
+    x += ui_key_hint(x, 220, "X", T(S_DELETE)) + 8;
+    ui_key_hint(x, 220, "B", T(S_BACK));
+}
+
+/* a screen the screenshot does not have: what it is instead */
+static void shot_info_card(App *a, const GalItem *it, float cx, float w)
+{
+    char buf[96], size[24], scr[48];
+    const float x = cx - w / 2;
+    ui_card(x, 60, w, 96, 10, COL_SURFACE);
+    ui_rrect(x + 12, 72, 26, 26, 7, it->kind == GAL_SHOT ? COL_SHOT_BG : COL_SURFACE2);
+    ui_icon(ICON_CAMERA, x + 25, 85, 13, it->kind == GAL_SHOT ? COL_SHOT : COL_SOFT);
+    format_name(buf, sizeof(buf), it->stamp);
+    ui_text_fit(x + 46, 74, w - 56, 10.5f, FONT_BOLD, COL_TEXT, buf);
+    ui_text_fit(x + 46, 89, w - 56, 8.5f, FONT_REG, COL_MUTED, T(it->kind == GAL_SHOT ? S_TILE_RECORDER : S_GAL_ROSALINA));
+    format_size(size, sizeof(size), it->bytes);
+    snprintf(buf, sizeof(buf), "%s · %s", shot_screens(it, scr, sizeof(scr)), size);
+    ui_text_fit(x + 12, 112, w - 24, 9, FONT_REG, COL_SOFT, buf);
+    (void)a;
+}
+
+static void draw_shot_screen(App *a, int screen)
+{
+    ui_rect(0, 0, screen ? BOTTOM_W : TOP_W, SCREEN_H, RGBA(0, 0, 0, 0xFF));
+    gal_lock();
+    const GalList *l = gal_list();
+    const GalPreview *p = gal_preview();
+    if (!l->loaded || a->galSel >= l->count) {
+        gal_unlock();
+        return;
+    }
+    const GalItem it = l->items[a->galSel];
+    if (screen == 0 && g_galTexOk && p->version != a->galPreviewVersion) {
+        a->galPreviewVersion = p->version;
+        upload(&g_galTex[0], p->top, GAL_TEX_W * GAL_TEX_H * 2);
+        upload(&g_galTex[1], p->bottom, GAL_TEX_W * GAL_TEX_H * 2);
+    }
+    const bool mine = g_galTexOk && strcmp(p->name, it.name) == 0;
+    const bool hasTop = mine && p->ok && !it.bottomOnly, hasBottom = mine && p->hasBottom;
+    const int nv = gal_vis(l, a->galFilter);
+    int pos = 0, n = 0;
+    for (int i = 0; i < nv; i++)
+        if (gal_is_shot(&l->items[g_vis[i]])) {
+            n++;
+            if (g_vis[i] == a->galSel)
+                pos = n;
+        }
+    gal_unlock();
+    if (screen == 0) {
+        if (hasTop)
+            ui_tex(&g_galTex[0], 400, 240, 0, 0, 1);
+        else if (!mine)
+            ui_spinner(200, 120, 14, COL_FAINT);
+        else
+            shot_info_card(a, &it, 200, 300);
+        return;
+    }
+    if (hasBottom)
+        ui_tex(&g_galTex[1], 320, 240, 0, 0, 1);
+    else if (mine) {
+        shot_info_card(a, &it, 160, 280);
+        a->shotHintUntil = a->frame + SHOT_HINT_FRAMES; /* nothing to cover: the keys stay */
+    }
+    shot_keys(a, pos, n);
+}
+
 static void open_player(App *a, const GalItem *it)
 {
     gal_hold(true);
@@ -2138,7 +2527,8 @@ static int g_prepSeen;
 
 static void phone_start(App *a)
 {
-    const ServerState st = server_start(a->phoneName, LANGS[a->cfg.lang].code, APP_VERSION, a->new3ds);
+    const char *shot[2] = {a->phoneShot[0], a->phoneShot[1]};
+    const ServerState st = server_start(a->phoneName, a->phoneShot[0][0] ? shot : NULL, LANGS[a->cfg.lang].code, APP_VERSION, a->new3ds);
     g_qrOk = false;
     ServerStats ss;
     server_stats(&ss);
@@ -2155,10 +2545,28 @@ static void phone_start(App *a)
 /* From the gallery: offer this recording (the gallery stays open underneath). */
 static void open_phone(App *a, const char *name)
 {
+    a->phoneShot[0][0] = a->phoneShot[1][0] = 0;
     snprintf(a->phoneName, sizeof(a->phoneName), "%.31s", name);
     prepare_first(name); /* the MP4 for the phone: this recording next */
     g_prepSeen = -1;
     gal_hold(true); /* the SD card is the server's meanwhile */
+    go(a, SCR_PHONE, 0);
+    phone_start(a);
+}
+
+/* From the gallery or the viewer: a screenshot (its files: Rosalina's two, ours one). */
+static void open_phone_shot(App *a, const GalItem *it)
+{
+    snprintf(a->phoneName, sizeof(a->phoneName), "%.31s", it->name);
+    for (int sc = 0; sc < 2; sc++)
+        if (!((sc == 0 || it->kind != GAL_SHOT) && gal_shot_path(it, sc, a->phoneShot[sc], sizeof(a->phoneShot[sc]))))
+            a->phoneShot[sc][0] = 0;
+    if (!a->phoneShot[0][0]) { /* Rosalina's bottom screen alone */
+        snprintf(a->phoneShot[0], sizeof(a->phoneShot[0]), "%s", a->phoneShot[1]);
+        a->phoneShot[1][0] = 0;
+    }
+    a->phoneFromShot = false;
+    gal_hold(true);
     go(a, SCR_PHONE, 0);
     phone_start(a);
 }
@@ -2168,7 +2576,10 @@ static void close_phone(App *a)
     prepare_hold(PREP_HOLD_SEND, false);
     server_stop();
     gal_hold(false);
-    go(a, SCR_GALLERY, 0);
+    go(a, a->phoneFromShot ? SCR_SHOT : SCR_GALLERY, 0);
+    a->phoneFromShot = false;
+    if (a->screen == SCR_SHOT)
+        a->shotHintUntil = a->frame + SHOT_HINT_FRAMES;
 }
 
 /* With the lid closed the Wi-Fi may have gone and come back: the server's socket can be dead
@@ -2205,8 +2616,36 @@ static void update_phone(App *a, const Input *in)
         close_phone(a);
 }
 
-void app_update(App *a, const Input *in)
+/* The hotkeys hold SELECT (R + SELECT, X + SELECT, Y + SELECT by default): pressed while this app is
+   open they reach it too. While SELECT is held the other buttons do nothing here, and SELECT itself
+   acts when it is let go without another button in between (the hotkey screen gets every button). */
+static Input chord_filter(const App *a, const Input *in)
 {
+    static bool chord;
+    Input f = *in;
+    if (a->screen == SCR_HOTKEY)
+        return f;
+    const u32 others = in->down & ~(u32)KEY_SELECT & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR |
+                                                       KEY_START | KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT);
+    static bool wasHeld;
+    const bool held = in->held & KEY_SELECT;
+    if (held && !wasHeld)
+        chord = false;
+    if (held && (others || (in->held & ~(u32)KEY_SELECT & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR))))
+        chord = true;
+    f.down &= ~(u32)KEY_SELECT;
+    if (held)
+        f.down &= ~others;
+    else if (wasHeld && !chord)
+        f.down |= KEY_SELECT; /* SELECT alone, on release */
+    wasHeld = held;
+    return f;
+}
+
+void app_update(App *a, const Input *raw)
+{
+    const Input filtered = chord_filter(a, raw);
+    const Input *in = &filtered;
     a->frame++;
     toast_tick(a);
     if (a->pending) { /* the worker runs; screens keep drawing with the spinner */
@@ -2226,6 +2665,7 @@ void app_update(App *a, const Input *in)
     case SCR_HOTKEY: update_hotkey(a, in); break;
     case SCR_GALLERY: update_gallery(a, in); break;
     case SCR_PLAYER: update_player(a, in); break;
+    case SCR_SHOT: update_shot(a, in); break;
     case SCR_PHONE: update_phone(a, in); break;
     case SCR_UNINSTALL: update_uninstall(a, in); break;
     case SCR_SDTEST: update_sdtest(a, in); break;
@@ -2293,7 +2733,9 @@ static void format_name(char *buf, size_t cap, const char *name)
 {
     int y = 0, mo = 0, d = 0, h = 0, mi = 0;
     char date[24];
-    if (sscanf(name, "%4d%2d%2d_%2d%2d", &y, &mo, &d, &h, &mi) != 5 || mo < 1 || mo > 12)
+    if (strncmp(name, "00000000_", 9) == 0) /* an older Luma screenshot the card gave no time for */
+        snprintf(buf, cap, "%s", T(S_GAL_NO_DATE));
+    else if (sscanf(name, "%4d%2d%2d_%2d%2d", &y, &mo, &d, &h, &mi) != 5 || mo < 1 || mo > 12)
         snprintf(buf, cap, "%s", name);
     else
         snprintf(buf, cap, "%s · %02d:%02d", i18n_date(y, mo, d, true, date, sizeof(date)), h, mi);
@@ -2544,8 +2986,8 @@ static void draw_firstrun_top(App *a)
     check_row(182, a->sdFreeMb > 256, a->sdFreeMb <= 256, T(S_FR_SD), val);
 }
 
-static const Str HELP_TITLE[HELP_TOPICS] = {S_H1, S_H2, S_H3, S_H4, S_H5, S_H6, S_H7, S_H8, S_H9, S_H10, S_H11};
-static const Str HELP_BODY[HELP_TOPICS] = {S_H1_BODY, S_H2_BODY, S_H3_BODY, S_H4_BODY, S_H5_BODY, S_H6_BODY, S_H7_BODY, S_H8_BODY, S_H9_BODY, S_H10_BODY, S_H11_BODY};
+static const Str HELP_TITLE[HELP_TOPICS] = {S_H1, S_H2, S_H3, S_H4, S_H5, S_H6, S_H7, S_H8, S_H9, S_H10, S_H11, S_H12};
+static const Str HELP_BODY[HELP_TOPICS] = {S_H1_BODY, S_H2_BODY, S_H3_BODY, S_H4_BODY, S_H5_BODY, S_H6_BODY, S_H7_BODY, S_H8_BODY, S_H9_BODY, S_H10_BODY, S_H11_BODY, S_H12_BODY};
 #define HELP_COMPUTER 10   /* "On a computer": the converter's address as a code to scan */
 
 /* The author's Telegram channel (news, questions), opposite "Y How to use". */
@@ -2647,14 +3089,14 @@ static void draw_help_top(App *a)
     ui_text(14, 25, 15, FONT_BOLD, COL_TEXT, T(HELP_TITLE[a->helpTopic]));
     if (a->helpTopic == 1) { /* the LED: coloured lamps next to the lines */
         /* the lamps in the colours LED Studio has (1.7's by default); an event switched off: empty */
-        u32 lamp[5];
-        for (int i = 0; i < 5; i++) {
+        u32 lamp[LED_EV_COUNT];   /* the lines' order: the events' (ledcfg.h), the screenshot's last */
+        for (int i = 0; i < LED_EV_COUNT; i++) {
             const LedEvent *o = &a->cfg.ledEv[i];
             lamp[i] = o->on ? RGBA(o->r, o->g, o->b, 0xFF) : COL_SURFACE2;
         }
         const char *p = T(S_H2_BODY);
         float y = 50;
-        for (int i = 0; i < 6 && *p; i++) {
+        for (int i = 0; i < LED_EV_COUNT + 1 && *p; i++) {
             const char *e = strchr(p, '\n');
             char line[200];
             size_t n = e ? (size_t)(e - p) : strlen(p);
@@ -2662,7 +3104,7 @@ static void draw_help_top(App *a)
                 n = sizeof(line) - 1;
             memcpy(line, p, n);
             line[n] = 0;
-            if (i < 5)
+            if (i < LED_EV_COUNT)
                 ui_circle(22, y + 7, 5, lamp[i]);
             else
                 ui_circle(22, y + 7, 5, COL_SURFACE2);
@@ -2682,11 +3124,19 @@ static void draw_help_top(App *a)
         help_channel();
         return;
     }
-    /* the "how to record" topic names the configured hotkey */
-    char hk[48], body[2048];
-    /* (the replay topic: the hotkey that saves a clip) */
-    hk_label(hk_mask(HELP_BODY[a->helpTopic] == S_H8_BODY ? a->cfg.replayHotkey : a->cfg.hotkey), hk, sizeof(hk));
-    snprintf(body, sizeof(body), T(HELP_BODY[a->helpTopic]), hk, hk);
+    /* the hotkeys as they are set now: "how to record" the recording one (twice), Replay its clip
+       one, Screenshots theirs, "Hotkeys and limits" all three (recording, clip, screenshot) */
+    char rec[48], clip[48], shot[48], body[2048];
+    hk_label(hk_mask(a->cfg.hotkey), rec, sizeof(rec));
+    hk_label(hk_mask(a->cfg.replayHotkey), clip, sizeof(clip));
+    hk_label(hk_mask(a->cfg.shotHotkey), shot, sizeof(shot));
+    const Str topic = HELP_BODY[a->helpTopic];
+    if (topic == S_H5_BODY)
+        snprintf(body, sizeof(body), T(topic), rec, clip, shot);
+    else {
+        const char *hk = topic == S_H8_BODY ? clip : topic == S_H12_BODY ? shot : rec;
+        snprintf(body, sizeof(body), T(topic), hk, hk);
+    }
     /* a long topic (a long language) gets a smaller size rather than running into the footer */
     float px = 10;
     while (px > 8.5f && ui_text_wrap_height(372, px, FONT_REG, body) > 212 - 54)
@@ -2748,7 +3198,7 @@ static void draw_lang_bottom(App *a)
 static const Str GUIDE_TITLE[GUIDE_PAGES] = {S_G1_TITLE, S_G2_TITLE, S_G3_TITLE, S_G4_TITLE};
 
 static u32 led_now(const LedEvent *e, u32 frame);
-static const Str LED_EV_NAME[LED_EV_COUNT] = {S_LED_EV_READY, S_LED_EV_REC, S_LED_EV_REPLAY, S_LED_EV_SAVED, S_LED_EV_ERROR};
+static const Str LED_EV_NAME[LED_EV_COUNT] = {S_LED_EV_READY, S_LED_EV_REC, S_LED_EV_REPLAY, S_LED_EV_SAVED, S_LED_EV_ERROR, S_LED_EV_SHOT};
 static const Str GUIDE_SHORT[GUIDE_PAGES] = {S_G1_SHORT, S_G2_SHORT, S_G3_SHORT, S_G4_SHORT};
 
 /* a small game picture (the top screen of the console), for the guide's pages */
@@ -2850,9 +3300,47 @@ static void draw_guide_bottom(App *a)
 }
 
 
+/* Settings → Screenshots, top screen: the picture a screenshot holds, its size, how many fit */
+static void draw_shots_top(App *a)
+{
+    char v[48];
+    const int sc = a->cfg.shotScreens % 3;
+    const bool both = sc == SCREENS_BOTH;
+    ui_text(14, 13, 9, FONT_REG, COL_MUTED, T(S_FRAME_IN_FILE));
+    ui_frame(14, 28, 104, both ? 122 : 64, 6, 1, COL_FAINT);
+    if (sc != SCREENS_BOTTOM) {
+        ui_rrect(19, 33, 94, 54, 4, COL_SHOT_BG);
+        ui_text_center(66, 53, 8, FONT_BOLD, COL_SHOT_SOFT, T(S_TOP_BOX));
+    }
+    if (sc != SCREENS_TOP) {
+        const float y = both ? 91 : 33;
+        ui_rrect(28, y, 76, 54, 4, COL_SHOT_BG);
+        ui_text_center(66, y + 20, 8, FONT_BOLD, COL_SHOT_SOFT, T(S_BOTTOM_BOX));
+    }
+    const u32 w = sc == SCREENS_BOTTOM ? 320 : 400, h = both ? 480 : 240, kb = (54 + w * 3 * h + 1023) / 1024;
+    snprintf(v, sizeof(v), "BMP · %lu × %lu", (unsigned long)w, (unsigned long)h);
+    ui_text_center(66, both ? 156 : 98, 9, FONT_BOLD, COL_TEXT, v);
+    ui_text(132, 13, 15, FONT_BOLD, COL_TEXT, T(S_SHOTS));
+    const float cw = (254 - 6) / 2.0f;
+    char size[24], fits[24];
+    snprintf(size, sizeof(size), "%lu %s", (unsigned long)kb, T(S_KB));
+    snprintf(fits, sizeof(fits), "≈ %lu", (unsigned long)((u64)a->sdFreeMb * 1024 / kb));
+    stat_card(132, 40, cw, T(S_SIZE), size, NULL);
+    stat_card(138 + cw, 40, cw, T(S_FITS), fits, NULL);
+    const int row = set_focus_row(a);
+    const char *note = T(row == ROW_SHOT_HOTKEY ? S_HK_RULES : S_SHOTS_NOTE);
+    const float nh = ui_text_wrap_height(234, 9, FONT_REG, note) + 14;
+    ui_card(132, 96, 254, nh < 136 ? nh : 136, 8, COL_SURFACE);
+    ui_text_wrap_lines(142, 103, 234, 9, FONT_REG, COL_SOFT, note, 9);
+}
+
 static void draw_settings_top(App *a)
 {
     char v[48], note[640], s1[32], s2[32], s3[32];
+    if (a->screen == SCR_SETGROUP && a->setGroup == GRP_SHOTS) {
+        draw_shots_top(a);
+        return;
+    }
     ui_text(14, 13, 9, FONT_REG, COL_MUTED, T(S_FRAME_IN_FILE));
     const bool both = a->cfg.screens == SCREENS_BOTH;
     ui_frame(14, 28, 104, both ? 122 : 64, 6, 1, COL_FAINT);
@@ -2989,28 +3477,29 @@ static void draw_console(float x, float y, bool n3ds, u32 lit, u32 color)
 
 static void draw_hotkey_top(App *a)
 {
-    const bool replay = a->hkStep == 1, cap = a->hkCapture;
-    const u32 m = !cap ? hk_mask(replay ? a->cfg.replayHotkey : a->cfg.hotkey) : a->hkReview ? a->hkCand : a->hkHeld;
+    const bool cap = a->hkCapture;
+    const int step = a->hkStep;
+    const u32 m = !cap ? hk_of(a, step) : a->hkReview ? a->hkCand : a->hkHeld;
     const HkProblem problem = a->hkReview ? hk_step_problem(a, a->hkCand) : HK_OK;
     const bool bad = a->hkReview && problem != HK_OK;
-    const u32 color = bad ? COL_WARN_FILL : replay ? COL_REPLAY : COL_REC;
+    const u32 color = bad ? COL_WARN_FILL : HK_LOOK[step].color;
     draw_console(70, 8, a->new3ds, m, color);
     /* the combination: the mode, its name, then the buttons in their shapes ("?" for one more) */
-    const char *title = T(replay ? S_HK_CLIP_TITLE : S_HK_REC_TITLE);
+    const char *title = T(HK_LOOK[step].title);
     const char *labels[3] = {NULL, NULL, NULL};
     int n = 0;
     for (int i = 0; i < HK_COUNT && n < 3; i++)
         if (m & HK_KEYS[i].key)
             labels[n++] = HK_KEYS[i].label;
-    const BtnStyle st = bad ? BTN_WARN : replay ? BTN_REPLAY : BTN_REC;
+    const BtnStyle st = bad ? BTN_WARN : HK_LOOK[step].btn;
     float w = 18 + 6 + ui_text_width(10, FONT_BOLD, title) + 8;
     const int shown = n < 3 && cap && !a->hkReview ? n + 1 : n;
     for (int i = 0; i < shown; i++)
         w += (i ? 12 : 0) + (labels[i] ? ui_btn_width(labels[i]) : 14);
     float x = 200 - w / 2;
     const float y = 152;
-    ui_rrect(x, y, 18, 14, 4, replay ? COL_REPLAY : COL_REC);
-    ui_icon(replay ? ICON_REPLAY : ICON_REC, x + 9, y + 7, 10, COL_BG);
+    ui_rrect(x, y, 18, 14, 4, HK_LOOK[step].color);
+    ui_icon(HK_LOOK[step].icon, x + 9, y + 7, 10, COL_BG);
     x += 24;
     x += ui_text(x, y + 1, 10, FONT_BOLD, COL_TEXT, title) + 8;
     for (int i = 0; i < shown; i++) {
@@ -3224,7 +3713,9 @@ static void format_short(char *buf, size_t cap, const char *name)
 {
     int y = 0, mo = 0, d = 0, h = 0, mi = 0;
     char date[24];
-    if (sscanf(name, "%4d%2d%2d_%2d%2d", &y, &mo, &d, &h, &mi) != 5 || mo < 1 || mo > 12)
+    if (strncmp(name, "00000000_", 9) == 0)
+        snprintf(buf, cap, "%s", T(S_GAL_NO_DATE));
+    else if (sscanf(name, "%4d%2d%2d_%2d%2d", &y, &mo, &d, &h, &mi) != 5 || mo < 1 || mo > 12)
         snprintf(buf, cap, "%s", name);
     else
         snprintf(buf, cap, "%s · %02d:%02d", i18n_date(y, mo, d, false, date, sizeof(date)), h, mi);
@@ -3304,7 +3795,8 @@ static void draw_gallery_top(App *a)
     {   /* "Recording 2 of 6 · 445 MB in all" (the filter's), or the clips being saved */
         const int nv = gal_vis(l, a->galFilter);
         char nth[64], tot[48];
-        snprintf(nth, sizeof(nth), T(S_GAL_NTH), vis_pos(nv, a->galSel) + 1, nv);
+        snprintf(nth, sizeof(nth), T(a->galFilter == GF_ALL ? S_GAL_NTH_ALL : a->galFilter == GF_SHOTS ? S_GAL_NTH_SHOT : S_GAL_NTH),
+                 vis_pos(nv, a->galSel) + 1, nv);
         format_gb(v, sizeof(v), (u32)(l->bytes >> 20));
         snprintf(tot, sizeof(tot), T(S_GAL_TOTAL), v);
         char line[192];
@@ -3312,10 +3804,25 @@ static void draw_gallery_top(App *a)
             snprintf(line, sizeof(line), "%s · %s", nth, tot);
         ui_text_fit(x, 13, 388 - x, 9, FONT_REG, COL_MUTED, line);
     }
-    format_name(buf, sizeof(buf), it->name);
+    format_name(buf, sizeof(buf), it->stamp);
     ui_text(x, 26, 13, FONT_BOLD, COL_TEXT, buf);
-    ui_text(x, 45, 8, FONT_REG, COL_FAINT, it->name);
+    ui_text(x, 45, 8, FONT_REG, COL_FAINT, it->kind == GAL_REC || it->kind == GAL_SHOT ? it->name : LUMA_SHOTS_FS);
     format_gb(v, sizeof(v), (u32)(it->bytes >> 20));
+    if (gal_is_shot(it)) { /* a screenshot: whose, how big, which screens */
+        char size[24], scr[48];
+        format_size(size, sizeof(size), it->bytes);
+        stat_card(x, 62, w, T(S_SHOT_SOURCE), T(it->kind == GAL_SHOT ? S_TILE_RECORDER : S_GAL_ROSALINA), NULL);
+        stat_card(x + w + 6, 62, w, T(S_SIZE), size, NULL);
+        stat_card(x, 118, w * 2 + 6, T(S_SCREENS), it->info && it->readable ? shot_screens(it, scr, sizeof(scr)) : "—", NULL);
+        if (it->info && !it->readable)
+            ui_text_wrap(x, 176, 212, 9, FONT_REG, COL_WARN, T(S_UNREADABLE));
+        float hx = x;
+        hx += ui_key_hint(hx, 216, "A", T(S_SHOT_VIEW)) + 10;
+        hx += ui_key_hint(hx, 216, "Y", T(S_PH_HINT)) + 10;
+        ui_key_hint(hx, 216, "X", T(S_DELETE));
+        gal_unlock();
+        return;
+    }
     if (it->info && it->readable) {
         char dur[24], prof[32], drop[16];
         format_duration(dur, sizeof(dur), it);
@@ -3450,6 +3957,15 @@ static void draw_phone_top(App *a)
     const float x = 188, w = 198;
     ui_text_fit(x, 16, w, 8, FONT_BOLD, COL_DIM, T(S_PH_EYEBROW));
     const float h = ui_text_wrap_lines(x, 28, w, 12, FONT_BOLD, COL_TEXT, T(S_PH_TITLE), 2);
+    if (a->phoneShot[0][0]) { /* a screenshot: no MP4 to wait for; the phone, then the picture */
+        const bool live = ss.connections > 0 || (u32)osGetTime() - ss.lastActivityMs < 5000;
+        const bool sent = ss.file[0] && ss.fileSize && ss.fileDone >= ss.fileSize;
+        const float y = 28 + h + 8;
+        phone_step(x, y, w, 1, live || sent ? 2 : 1, T(live || sent ? S_PH_CONNECTED : S_PH_WAITING), NULL);
+        phone_step(x, y + 28, w, 2, sent ? 2 : live ? 1 : 0, T(sent ? S_PH_READY : S_PH_SENDING), NULL);
+        ui_text_wrap_lines(x, y + 60, w, 8.5f, FONT_REG, COL_MUTED, T(S_PH_SHOT_BODY), 5);
+        return;
+    }
     /* the three steps: the console's MP4, the phone, the sending */
     int pm = -1;
     const PrepareState ps = prepare_state(a->phoneName, &pm);
@@ -3493,6 +4009,7 @@ void app_draw_top(App *a)
     case SCR_HOTKEY: draw_hotkey_top(a); break;
     case SCR_GALLERY: draw_gallery_top(a); break;
     case SCR_PLAYER: draw_player_top(a); break;
+    case SCR_SHOT: draw_shot_screen(a, 0); break;
     case SCR_PHONE: draw_phone_top(a); break;
     case SCR_UNINSTALL: draw_uninstall_top(a); break;
     case SCR_SDTEST: draw_sdtest_top(a); break;
@@ -3510,22 +4027,26 @@ void app_draw_top(App *a)
 static void mode_card(Rect r, Rect gear, bool focused, bool gearFocused, u32 tint, u32 tintBg, Icon icon,
                       const char *title, const char *tag, bool on, u32 toggleColor, bool showToggle, bool dim)
 {
-    ui_card(r.x, r.y, r.w, r.h, 10, COL_SURFACE);
+    ui_card(r.x, r.y, r.w, r.h, 9, COL_SURFACE);
     const u32 ink = dim ? COL_MUTED : COL_TEXT;
-    ui_rrect(r.x + 8, r.y + 12, 28, 28, 7, on ? tintBg : COL_SURFACE2);
-    ui_icon(icon, r.x + 22, r.y + 26, 14, on ? tint : COL_MUTED);
-    const float tw = ui_text(r.x + 44, r.y + 9, 11, FONT_BOLD, ink, title);
+    const float my = r.y + r.h / 2;
+    ui_rrect(r.x + 7, my - 13, 26, 26, 7, on ? tintBg : COL_SURFACE2);
+    ui_icon(icon, r.x + 20, my, 13, on ? tint : COL_MUTED);
+    const float tw = ui_text(r.x + 41, r.y + 4, 10.5f, FONT_BOLD, ink, title);
     if (tag)
-        ui_text(r.x + 44 + tw + 6, r.y + 11, 8, FONT_BOLD, COL_MUTED, tag);
+        ui_text(r.x + 41 + tw + 6, r.y + 6, 8, FONT_BOLD, COL_MUTED, tag);
     ui_rrect(gear.x, gear.y, gear.w, gear.h, 7, COL_SURFACE2);
     ui_icon(ICON_GEAR, gear.x + gear.w / 2, gear.y + gear.h / 2, 14, COL_SOFT);
     if (showToggle)
-        ui_toggle_c(r.x + r.w - 42, r.y + 17, on, toggleColor);
+        ui_toggle_c(r.x + r.w - 42, my - 9, on, toggleColor);
     if (focused)
-        focus_ring(r, 10);
+        focus_ring(r, 9);
     if (gearFocused)
         focus_ring(gear, 7);
 }
+
+/* a mode card's second line: under the title */
+#define CARD_SUB_Y(r) ((r).y + 22)
 
 static void draw_panel_bottom(App *a)
 {
@@ -3537,23 +4058,24 @@ static void draw_panel_bottom(App *a)
     /* Recorder, or the Stop button while recording */
     const Rect rc = HOME_REC;
     if (recording) {
-        ui_card(rc.x, rc.y, rc.w, rc.h, 10, COL_REC_BG);
-        ui_rrect(rc.x + 8, rc.y + 12, 28, 28, 7, COL_REC);
-        ui_icon(ICON_STOP, rc.x + 22, rc.y + 26, 14, COL_BG);
-        ui_text_fit(rc.x + 44, rc.y + 9, rc.w - 110, 11, FONT_BOLD, COL_TEXT, T(S_TILE_STOP));
-        ui_text_fit(rc.x + 44, rc.y + 29, rc.w - 110, 8.5f, FONT_REG, COL_ERR, T(S_TILE_STOP_SUB));
+        const float my = rc.y + rc.h / 2;
+        ui_card(rc.x, rc.y, rc.w, rc.h, 9, COL_REC_BG);
+        ui_rrect(rc.x + 7, my - 13, 26, 26, 7, COL_REC);
+        ui_icon(ICON_STOP, rc.x + 20, my, 13, COL_BG);
+        ui_text_fit(rc.x + 41, rc.y + 4, rc.w - 110, 10.5f, FONT_BOLD, COL_TEXT, T(S_TILE_STOP));
+        ui_text_fit(rc.x + 41, CARD_SUB_Y(rc), rc.w - 110, 8.5f, FONT_REG, COL_ERR, T(S_TILE_STOP_SUB));
         snprintf(buf, sizeof(buf), "%02lu:%02lu", (unsigned long)(a->st.recSeconds / 60), (unsigned long)(a->st.recSeconds % 60));
-        ui_text_right(rc.x + rc.w - 12, rc.y + 17, 13, FONT_BOLD, COL_ERR, buf);
+        ui_text_right(rc.x + rc.w - 12, my - 8, 13, FONT_BOLD, COL_ERR, buf);
         if (f == 0 || f == FOCUS_REC_GEAR)
-            focus_ring(rc, 10);
+            focus_ring(rc, 9);
     } else {
         snprintf(tag, sizeof(tag), "%d fps", a->cfg.fps);
         mode_card(rc, HOME_REC_GEAR, f == 0, f == FOCUS_REC_GEAR, COL_REC, COL_REC_BG, ICON_REC, T(S_TILE_RECORDER), tag,
                   running, COL_REC, true, false);
         if (running)
-            hk_chips(rc.x + 44, rc.y + 27, hk_mask(a->cfg.hotkey), COL_MUTED);
+            hk_chips(rc.x + 41, CARD_SUB_Y(rc) - 1, hk_mask(a->cfg.hotkey), COL_MUTED);
         else
-            ui_text_fit(rc.x + 44, rc.y + 29, rc.w - 130, 8.5f, FONT_REG, COL_MUTED, T(S_TILE_RECORDER_OFF_SHORT));
+            ui_text_fit(rc.x + 41, CARD_SUB_Y(rc), rc.w - 130, 8.5f, FONT_REG, COL_MUTED, T(S_TILE_RECORDER_OFF_SHORT));
     }
 
     /* Replay */
@@ -3564,16 +4086,32 @@ static void draw_panel_bottom(App *a)
               T(S_GAL_CLIP), len, a->cfg.replay, COL_REPLAY, true, recording);
     const u32 clipKey = hk_mask(a->cfg.replayHotkey);
     if (recording)
-        ui_text_fit(rr.x + 44, rr.y + 29, rr.w - 130, 8.5f, FONT_REG, COL_MUTED, T(S_REPLAY_PAUSED));
+        ui_text_fit(rr.x + 41, CARD_SUB_Y(rr), rr.w - 130, 8.5f, FONT_REG, COL_MUTED, T(S_REPLAY_PAUSED));
     else if (!a->cfg.replay) {
         char hk[48];
         hk_label(clipKey, hk, sizeof(hk));
         snprintf(buf, sizeof(buf), T(S_TILE_REPLAY_OFF), hk); /* the clip key does nothing while it is off */
-        ui_text_fit(rr.x + 44, rr.y + 29, rr.w - 130, 8.5f, FONT_REG, COL_MUTED, buf);
+        ui_text_fit(rr.x + 41, CARD_SUB_Y(rr), rr.w - 130, 8.5f, FONT_REG, COL_MUTED, buf);
     } else if (!running)
-        ui_text_fit(rr.x + 44, rr.y + 29, rr.w - 130, 8.5f, FONT_REG, COL_MUTED, T(S_REPLAY_STARTS));
+        ui_text_fit(rr.x + 41, CARD_SUB_Y(rr), rr.w - 130, 8.5f, FONT_REG, COL_MUTED, T(S_REPLAY_STARTS));
     else
-        hk_chips(rr.x + 44, rr.y + 27, clipKey, COL_MUTED);
+        hk_chips(rr.x + 41, CARD_SUB_Y(rr) - 1, clipKey, COL_MUTED);
+
+    /* Screenshots (2.1): its switch; any time, recording or not */
+    const Rect rs = HOME_SHOT;
+    static const Str SHOT_SCR[3] = {S_BOTH, S_TOP, S_BOTTOM};
+    mode_card(rs, HOME_SHOT_GEAR, f == FOCUS_SHOT, f == FOCUS_SHOT_GEAR, COL_SHOT, COL_SHOT_BG, ICON_CAMERA, T(S_SHOTS),
+              T(SHOT_SCR[a->cfg.shotScreens % 3]), a->cfg.shots, COL_SHOT, true, false);
+    const u32 shotKey = hk_mask(a->cfg.shotHotkey);
+    if (!a->cfg.shots) {
+        char hk[48];
+        hk_label(shotKey, hk, sizeof(hk));
+        snprintf(buf, sizeof(buf), T(S_TILE_SHOTS_OFF), hk);
+        ui_text_fit(rs.x + 41, CARD_SUB_Y(rs), rs.w - 130, 8.5f, FONT_REG, COL_MUTED, buf);
+    } else if (!running)
+        ui_text_fit(rs.x + 41, CARD_SUB_Y(rs), rs.w - 130, 8.5f, FONT_REG, COL_MUTED, T(S_REPLAY_STARTS));
+    else
+        hk_chips(rs.x + 41, CARD_SUB_Y(rs) - 1, shotKey, COL_MUTED);
 
     /* Gallery, Help, Settings */
     static const Icon icon[3] = {ICON_GRID, ICON_HELP, ICON_SLIDERS};
@@ -3581,7 +4119,7 @@ static void draw_panel_bottom(App *a)
     for (int i = 0; i < 3; i++) {
         const Rect t = HOME_TILE[i];
         ui_card(t.x, t.y, t.w, t.h, 10, COL_SURFACE);
-        ui_icon(icon[i], t.x + 15, t.y + 15, 15, COL_TEXT);
+        ui_icon(icon[i], t.x + 14, t.y + 13, 14, COL_TEXT);
         ui_text_fit(t.x + 8, t.y + t.h - 27, t.w - 14, 9.5f, FONT_BOLD, COL_TEXT, T(title[i]));
         const char *sub = i == 0 ? (a->files.count ? i18n_recordings(a->files.count, buf, sizeof(buf)) : T(S_NO_RECORDINGS))
                           : i == 1 ? T(S_TILE_HELP_SUB)
@@ -3708,7 +4246,7 @@ static void settings_header(const char *title)
     ui_text(38, 8, 11, FONT_BOLD, COL_TEXT, title);
 }
 
-static const Str GROUP_NAME[GRP_COUNT] = {S_TILE_RECORDER, S_GAL_CLIP, S_LED, S_GRP_APP, S_LANGUAGE};
+static const Str GROUP_NAME[GRP_COUNT] = {S_TILE_RECORDER, S_GAL_CLIP, S_SHOTS, S_LED, S_GRP_APP, S_LANGUAGE};
 
 static const char *group_name(int group)
 {
@@ -3734,13 +4272,17 @@ static void group_summary(const App *a, int grp, char *buf, size_t cap)
                  replay_len_label(a->cfg.replaySec, len, sizeof(len)), hk);
         break;
     }
+    case GRP_SHOTS:
+        hk_label(hk_mask(a->cfg.shotHotkey), hk, sizeof(hk));
+        snprintf(buf, cap, "%s · %s · %s", T(a->cfg.shots ? S_FR_ON : S_FR_OFF), T(SCREENS[a->cfg.shotScreens % 3]), hk);
+        break;
     case GRP_LEDS: { /* the preset, or "Custom" */
         static const Str PRESET[3] = {S_LED_DEFAULT, S_LED_SUBTLE, S_LED_OFF};
         int lit = 0;
         for (int i = 0; i < LED_EV_COUNT; i++)
             lit += a->cfg.ledEv[i].on;
         const int k = led_preset_now(a);
-        snprintf(buf, cap, T(S_LED_SUMMARY), T(k >= 0 ? PRESET[k] : S_LED_CUSTOM), lit);
+        snprintf(buf, cap, T(S_LED_SUMMARY), T(k >= 0 ? PRESET[k] : S_LED_CUSTOM), lit, LED_EV_COUNT);
         break;
     }
     case GRP_APP:
@@ -3755,25 +4297,27 @@ static void draw_settings_bottom(App *a)
 {
     char sum[128];
     settings_header(T(S_SETTINGS));
-    static const Icon ICON[GRP_LANG] = {ICON_REC, ICON_REPLAY, ICON_LED, ICON_PHONE};
-    const u32 tint[GRP_LANG] = {COL_REC, COL_REPLAY, COL_TEXT, COL_TEXT}, tintBg[GRP_LANG] = {COL_REC_BG, COL_REPLAY_BG, COL_SURFACE2, COL_SURFACE2};
+    static const Icon ICON[GRP_LANG] = {ICON_REC, ICON_REPLAY, ICON_CAMERA, ICON_LED, ICON_PHONE};
+    const u32 tint[GRP_LANG] = {COL_REC, COL_REPLAY, COL_SHOT, COL_TEXT, COL_TEXT},
+              tintBg[GRP_LANG] = {COL_REC_BG, COL_REPLAY_BG, COL_SHOT_BG, COL_SURFACE2, COL_SURFACE2};
     for (int i = 0; i < GRP_COUNT; i++) {
         const Rect c = grp_card(i);
         ui_card(c.x, c.y, c.w, c.h, 8, COL_SURFACE);
         const float x = c.x + 36;
-        ui_rrect(c.x + 8, c.y + 7, 20, 20, 6, i == GRP_LANG ? COL_SURFACE2 : tintBg[i]);
+        const float my = c.y + c.h / 2;
+        ui_rrect(c.x + 8, my - 10, 20, 20, 6, i == GRP_LANG ? COL_SURFACE2 : tintBg[i]);
         if (i == GRP_LANG)
-            ui_flag_sized(c.x + 10, c.y + 17 - 16 * 13 / 21.0f / 2, 16, a->cfg.lang);
+            ui_flag_sized(c.x + 10, my - 16 * 13 / 21.0f / 2, 16, a->cfg.lang);
         else
-            ui_icon(ICON[i], c.x + 18, c.y + 17, 12, tint[i]);
-        ui_text(x, c.y + 3, 10, FONT_BOLD, COL_TEXT, group_name(i));
+            ui_icon(ICON[i], c.x + 18, my, 12, tint[i]);
+        ui_text(x, c.y + 2, 10, FONT_BOLD, COL_TEXT, group_name(i));
         group_summary(a, i, sum, sizeof(sum));
         if (i == GRP_APP && update_shown()) {   /* an update waits in here */
             snprintf(sum, sizeof(sum), T(S_UPD_TILE), update_info()->version);
-            ui_circle(x + 3, c.y + 23.5f, 3, COL_OK_FILL);
-            ui_text_fit(x + 10, c.y + 18, c.w - 66, 8.5f, FONT_BOLD, COL_OK, sum);
+            ui_circle(x + 3, c.y + 21.5f, 3, COL_OK_FILL);
+            ui_text_fit(x + 10, c.y + 16, c.w - 66, 8.5f, FONT_BOLD, COL_OK, sum);
         } else
-            ui_text_fit(x, c.y + 18, c.w - 56, 8.5f, FONT_REG, COL_MUTED, sum);
+            ui_text_fit(x, c.y + 16, c.w - 56, 8.5f, FONT_REG, COL_MUTED, sum);
         ui_icon(ICON_NEXT, c.x + c.w - 12, c.y + c.h / 2, 11, COL_MUTED);
         if (a->focus == i)
             focus_ring(c, 8);
@@ -3789,6 +4333,8 @@ static void draw_setgroup_bottom(App *a)
         [ROW_MAIN_SCREEN] = S_MAIN_SCREEN, [ROW_REPLAY_LEN] = S_REPLAY_LEN, [ROW_INPUTS] = S_INPUTS,
         [ROW_MP4_INPUTS] = S_MP4_INPUTS,   [ROW_SDTEST] = S_SDTEST, [ROW_UPDATES] = S_UPDATES,
         [ROW_REPLAY] = S_GAL_CLIP,         [ROW_REPLAY_HOTKEY] = S_HK_CLIP_ROW,
+        [ROW_SHOTS] = S_SHOTS,             [ROW_SHOT_HOTKEY] = S_HK_SHOT_ROW, [ROW_SHOT_SCREENS] = S_SCREENS,
+        [ROW_GAL_DAYS] = S_GAL_DAYS,
     };
     settings_header(group_name(a->setGroup));
     /* the page's mode on the right of the title: its switch (Recorder: the module, Replay) */
@@ -3796,7 +4342,9 @@ static void draw_setgroup_bottom(App *a)
         ui_toggle_c(SET_MODE.x, SET_MODE.y, a->st.running && a->st.state != REC_STATE_EXITED, COL_REC);
     const int n = GROUP_N[a->setGroup], top = group_top(n, a->focus), shown = n < GROUP_VIEW ? n : GROUP_VIEW;
     /* a switch's colour: the page's role (red recording, teal Replay), green elsewhere */
-    const u32 onColor = a->setGroup == GRP_RECORDING ? COL_REC : a->setGroup == GRP_REPLAY ? COL_REPLAY : COL_OK_FILL;
+    const u32 onColor = a->setGroup == GRP_RECORDING ? COL_REC : a->setGroup == GRP_REPLAY ? COL_REPLAY
+                        : a->setGroup == GRP_SHOTS                                   ? COL_SHOT
+                                                                                     : COL_OK_FILL;
     if (n > GROUP_VIEW) { /* a scroll bar on the right */
         const float h = GROUP_VIEW * 28.0f - 3, thumb = h * GROUP_VIEW / n;
         ui_rrect(313, 34, 3, h, 1.5f, COL_SURFACE);
@@ -3831,17 +4379,19 @@ static void draw_setgroup_bottom(App *a)
             ui_icon(ICON_BACK, rx - ui_text_width(9.5f, FONT_BOLD, label) - 10, row.y + row.h / 2, 9, off ? COL_FAINT : COL_MUTED);
             ui_icon(ICON_NEXT, row.x + row.w - 11, row.y + row.h / 2, 9, off ? COL_FAINT : COL_MUTED);
         } else if (r == ROW_SOUND || r == ROW_AUTOSTART || r == ROW_LID || r == ROW_STATS || r == ROW_INPUTS ||
-                   r == ROW_MP4_INPUTS || r == ROW_REPLAY)
+                   r == ROW_MP4_INPUTS || r == ROW_REPLAY || r == ROW_SHOTS || r == ROW_GAL_DAYS)
             ui_toggle_c(row.x + row.w - 38, row.y + (row.h - 18) / 2,
                         r == ROW_SOUND ? a->cfg.audio : r == ROW_AUTOSTART ? a->cfg.autostart
                                                      : r == ROW_LID      ? a->cfg.lidWork
                                                      : r == ROW_INPUTS   ? a->cfg.inputs
                                                      : r == ROW_MP4_INPUTS ? a->cfg.mp4Inputs
                                                      : r == ROW_REPLAY   ? a->cfg.replay
+                                                     : r == ROW_SHOTS    ? a->cfg.shots
+                                                     : r == ROW_GAL_DAYS ? a->cfg.galDays
                                                                          : a->cfg.stats,
                         onColor);
-        else if (r == ROW_HOTKEY || r == ROW_REPLAY_HOTKEY) {
-            const u32 m = hk_mask(r == ROW_HOTKEY ? a->cfg.hotkey : a->cfg.replayHotkey);
+        else if (r == ROW_HOTKEY || r == ROW_REPLAY_HOTKEY || r == ROW_SHOT_HOTKEY) {
+            const u32 m = hk_mask(r == ROW_HOTKEY ? a->cfg.hotkey : r == ROW_REPLAY_HOTKEY ? a->cfg.replayHotkey : a->cfg.shotHotkey);
             hk_chips(row.x + row.w - 20 - hk_chips_width(m), row.y + (row.h - 14) / 2, m, COL_MUTED);
             ui_icon(ICON_NEXT, row.x + row.w - 9, row.y + row.h / 2, 10, COL_MUTED);
         } else if (r == ROW_UPDATES) {
@@ -3867,11 +4417,16 @@ static void draw_setgroup_bottom(App *a)
         ui_card(10, last.y + 4, 300, 34, 6, COL_SURFACE);
         ui_text_wrap_lines(19, last.y + 9, 282, 8.5f, FONT_REG, COL_MUTED, line, 2);
     }
+    if (a->setGroup == GRP_SHOTS) { /* where they go, and Rosalina's beside them */
+        const Rect last = set_row_n(n, n);
+        ui_card(10, last.y + 4, 300, 46, 6, COL_SURFACE);
+        ui_text_wrap_lines(19, last.y + 9, 282, 8.5f, FONT_REG, COL_MUTED, T(S_SHOTS_NOTE), 3);
+    }
 }
 
 static void draw_hotkey_bottom(App *a)
 {
-    const bool review = a->hkReview, replayStep = a->hkStep == 1, cap = a->hkCapture;
+    const bool review = a->hkReview, cap = a->hkCapture;
     const HkProblem problem = review ? hk_step_problem(a, a->hkCand) : HK_OK;
     ui_text(12, 8, 11, FONT_BOLD, COL_TEXT, T(S_HOTKEY));
     if (g_zlzr) { /* the ZL / ZR preset, a tap (every button is the capture's) */
@@ -3883,15 +4438,16 @@ static void draw_hotkey_bottom(App *a)
         ui_text_fit(zx, z.y + 4, z.x + z.w - zx - 4, 8, FONT_BOLD, COL_SOFT, T(S_HK_ZLZR_PRESET));
     } else
         ui_text_right(308, 10, 8, FONT_BOLD, COL_DIM, a->new3ds ? "New 3DS" : "Old 3DS");
-    /* the two hotkeys; the one being set in a frame, with what it is doing */
-    for (int k = 0; k < 2; k++) {
-        const bool rep = k == 1, active = rep == replayStep;
+    /* the three hotkeys; the one being set in a frame, with what it is doing */
+    for (int k = 0; k < HK_STEPS; k++) {
+        const bool active = k == a->hkStep;
         const Rect r = hk_row(k);
-        ui_card(r.x, r.y, r.w, r.h, 8, active && cap ? (rep ? COL_REPLAY_BG : COL_REC_BG) : COL_SURFACE);
-        ui_rrect(r.x + 7, r.y + 7, 18, 18, 5, rep ? COL_REPLAY_BG : COL_REC_BG);
-        ui_icon(rep ? ICON_REPLAY : ICON_REC, r.x + 16, r.y + 16, 10, rep ? COL_REPLAY : COL_REC);
-        const u32 now = hk_mask(rep ? a->cfg.replayHotkey : a->cfg.hotkey);
-        const char *title = T(rep ? S_HK_CLIP_TITLE : S_HK_REC_TITLE);
+        const float my = r.y + r.h / 2;
+        ui_card(r.x, r.y, r.w, r.h, 8, active && cap ? HK_LOOK[k].bg : COL_SURFACE);
+        ui_rrect(r.x + 7, my - 9, 18, 18, 5, HK_LOOK[k].bg);
+        ui_icon(HK_LOOK[k].icon, r.x + 16, my, 10, HK_LOOK[k].color);
+        const u32 now = hk_of(a, k);
+        const char *title = T(HK_LOOK[k].title);
         if (active && cap) {
             char sub[96], was[48];
             hk_label(now, was, sizeof(was));
@@ -3901,14 +4457,14 @@ static void draw_hotkey_bottom(App *a)
                 snprintf(sub, sizeof(sub), "%s", T(S_HK_CANT));
             else
                 snprintf(sub, sizeof(sub), T(S_HK_WAS), was);
-            ui_text_fit(r.x + 32, r.y + 4, 160, 9, FONT_BOLD, COL_TEXT, title);
-            ui_text_fit(r.x + 32, r.y + 17, 170, 8, FONT_REG, review && problem != HK_OK ? COL_WARN : rep ? COL_REPLAY_SOFT : COL_ERR, sub);
+            ui_text_fit(r.x + 32, r.y + 3, 160, 9, FONT_BOLD, COL_TEXT, title);
+            ui_text_fit(r.x + 32, r.y + 15.5f, 170, 8, FONT_REG, review && problem != HK_OK ? COL_WARN : HK_LOOK[k].soft, sub);
             const u32 shownKeys = review ? a->hkCand : now;
-            hk_chips(r.x + r.w - 8 - hk_chips_width(shownKeys), r.y + 9, shownKeys, COL_MUTED);
+            hk_chips(r.x + r.w - 8 - hk_chips_width(shownKeys), my - 7, shownKeys, COL_MUTED);
             focus_ring(r, 8);
         } else {
-            ui_text_fit(r.x + 32, r.y + 10, 170, 9, FONT_BOLD, COL_TEXT, title);
-            hk_chips(r.x + r.w - 8 - hk_chips_width(now), r.y + 9, now, COL_MUTED);
+            ui_text_fit(r.x + 32, my - 6, 170, 9, FONT_BOLD, k == HK_STEP_SHOT && !a->cfg.shots ? COL_MUTED : COL_TEXT, title);
+            hk_chips(r.x + r.w - 8 - hk_chips_width(now), my - 7, now, COL_MUTED);
             if (active)
                 focus_ring(r, 8);
         }
@@ -3916,11 +4472,11 @@ static void draw_hotkey_bottom(App *a)
     /* the rules, the one this combination breaks lit */
     const int hitLine = !review ? -1 : problem == HK_ERR_LR ? 0 : problem == HK_ERR_ROSALINA ? 1
                         : problem == HK_ERR_FACE || problem == HK_ERR_OTHER ? 2 : -1;
-    ui_rrect(12, 106, 296, 70, 8, COL_SURFACE);
-    ui_icon(ICON_BLOCK, 23, 115, 10, COL_SOFT);
-    ui_text(32, 109, 8, FONT_BOLD, COL_SOFT, T(S_HK_NOT_ALLOWED));
+    ui_rrect(12, 117, 296, 71, 8, COL_SURFACE);
+    ui_icon(ICON_BLOCK, 23, 125, 10, COL_SOFT);
+    ui_text(32, 119, 8, FONT_BOLD, COL_SOFT, T(S_HK_NOT_ALLOWED));
     for (int i = 0; i < 3; i++) {
-        const float ly = 124 + i * 16.0f;
+        const float ly = 133 + i * 17.5f;
         if (i == hitLine)
             ui_rrect(16, ly - 1, 288, 16, 4, COL_WARN_BG);
         float x = 21;
@@ -3933,7 +4489,7 @@ static void draw_hotkey_bottom(App *a)
             x += ui_btn(x, ly, "START", BTN_NORMAL);
         ui_text_fit(x + 5, ly + 1.5f, 300 - x - 5, 8.5f, FONT_REG, c, T(i == 0 ? S_HK_RULE_LR : i == 1 ? S_HK_RULE_ROSA : S_HK_RULE_MORE));
     }
-    ui_text_fit(12, 182, 296, 8.5f, FONT_REG, COL_MUTED,
+    ui_text_fit(12, 189, 296, 8, FONT_REG, COL_MUTED,
                 T(!cap ? S_HK_KEYS_BROWSE : !review ? S_HK_KEYS_CAPTURE : problem == HK_OK ? S_HK_KEYS_REVIEW : S_HK_KEYS_RETRY));
     button(HK_BTN[0], T(S_RESET), 0, false);
     if (!cap) {
@@ -4059,14 +4615,143 @@ static void draw_uninstalled_bottom(App *a)
     button((Rect){12, 200, 296, 28}, T(S_EXIT), 1, true);
 }
 
+/* an item's title: its time under a day's heading, else its date and time */
+static void gal_when(const App *a, const GalItem *it, char *buf, size_t cap)
+{
+    int h = 0, mi = 0;
+    if (!shot_day(it->stamp)) /* no date: its number (top_0001) */
+        snprintf(buf, cap, "Rosalina %s", it->name);
+    else if (a->cfg.galDays && sscanf(it->stamp + 9, "%2d%2d", &h, &mi) == 2)
+        snprintf(buf, cap, "%02d:%02d", h, mi);
+    else
+        format_short(buf, cap, it->stamp);
+}
+
+/* the list thumbnail into its texture (when it changed) and on the card */
+static void gal_thumb(const GalItem *it, Rect r, int slot)
+{
+    if (it->thumb && g_galTexOk) {
+        if (g_thumbSrc[slot] != it->thumb) {
+            upload(&g_thumbTex[slot], it->thumb, GAL_THUMB_W * GAL_THUMB_H * 2);
+            g_thumbSrc[slot] = it->thumb;
+        }
+        ui_tex(&g_thumbTex[slot], GAL_THUMB_DRAWN_W, GAL_THUMB_DRAWN_H, r.x + 4, r.y + 3, 1);
+    } else
+        ui_rrect(r.x + 4, r.y + 3, GAL_THUMB_DRAWN_W, GAL_THUMB_DRAWN_H, 3, COL_BG);
+}
+
+/* a screenshot's screens: "Top + Bottom", "Top", "Bottom" */
+static const char *shot_screens(const GalItem *it, char *buf, size_t cap)
+{
+    const int p = it->parts & 3;
+    if (p == 3)
+        snprintf(buf, cap, "%s + %s", T(S_TOP), T(S_BOTTOM));
+    else
+        snprintf(buf, cap, "%s", T(p == 2 ? S_BOTTOM : S_TOP));
+    return buf;
+}
+
+/* a size in KB under 1 MB (a screenshot: 0.3-0.5 MB) */
+static void format_size(char *buf, size_t cap, u64 bytes)
+{
+    if (bytes < (1u << 20))
+        snprintf(buf, cap, "%lu %s", (unsigned long)((bytes + 1023) >> 10), T(S_KB));
+    else
+        snprintf(buf, cap, "%lu%c%lu %s", (unsigned long)(bytes >> 20), i18n_decimal(), (unsigned long)((bytes >> 20) ? (bytes % (1u << 20)) * 10 >> 20 : 0), T(S_MB));
+}
+
+/* A screenshot's card: its tag (ours in violet, Rosalina's grey), screens and size. */
+static void draw_shot_item(App *a, const GalItem *it, Rect r, int slot, bool sel)
+{
+    char buf[96], scr[48], size[24];
+    ui_card(r.x, r.y, r.w, r.h, 7, sel ? COL_SURFACE2 : COL_SURFACE);
+    gal_thumb(it, r, slot);
+    gal_when(a, it, buf, sizeof(buf));
+    ui_text(r.x + 62, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
+    const bool ours = it->kind == GAL_SHOT;
+    const char *tag = T(ours ? S_GAL_SHOT : S_GAL_ROSALINA);
+    const float tw = ui_text_width(8, FONT_BOLD, tag) + (ours ? 12 : 0);
+    ui_rrect(r.x + 62, r.y + 19.5f, tw + 10, 13, 4, ours ? COL_SHOT_BG : COL_SURFACE2);
+    if (ours)
+        ui_icon(ICON_CAMERA, r.x + 72, r.y + 26, 9, COL_SHOT_SOFT);
+    ui_text(r.x + 67 + (ours ? 12 : 0), r.y + 21, 8, FONT_BOLD, ours ? COL_SHOT_SOFT : COL_SOFT, tag);
+    format_size(size, sizeof(size), it->bytes);
+    if (it->info && !it->readable)
+        snprintf(buf, sizeof(buf), "%s · %s", T(S_UNREADABLE), size);
+    else if (it->info)
+        snprintf(buf, sizeof(buf), "%s · %s", shot_screens(it, scr, sizeof(scr)), size);
+    else
+        snprintf(buf, sizeof(buf), "%s", size);
+    const float lx = r.x + 62 + tw + 15;
+    ui_text_fit(lx, r.y + 20, r.x + r.w - 8 - lx, 9, FONT_REG, COL_MUTED, buf);
+    if (sel)
+        focus_ring(r, 7);
+}
+
+/* One card of the Gallery's list: thumbnail, when, what it is; `slot` its thumbnail texture. */
+static void draw_gal_item(App *a, const GalItem *it, Rect r, int slot, bool sel)
+{
+    char buf[192], gb[24];
+    if (slot >= GAL_ROWS)
+        return;
+    if (gal_is_shot(it)) {
+        draw_shot_item(a, it, r, slot, sel);
+        return;
+    }
+    ui_card(r.x, r.y, r.w, r.h, 7, sel ? COL_SURFACE2 : COL_SURFACE);
+    gal_thumb(it, r, slot);
+    gal_when(a, it, buf, sizeof(buf));
+    ui_text(r.x + 62, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
+    format_gb(gb, sizeof(gb), (u32)(it->bytes >> 20));
+    const bool cut = it->info && it->readable && !it->ended;
+    if (it->info && !it->readable)
+        snprintf(buf, sizeof(buf), "%s · %s", T(S_UNREADABLE), gb);
+    else
+        snprintf(buf, sizeof(buf), "%s · %s", T(cut ? S_GAL_CUT : S_PROFILE_STD), gb);
+    /* the MP4 for the phone, on the right; the line on the left gets what is left of the row */
+    int pm = -1;
+    const PrepareState ps = prepare_state(it->name, &pm);
+    char st[48] = "";
+    u32 stCol = COL_SOFT;
+    if (ps == PS_READY)
+        snprintf(st, sizeof(st), "%s", T(S_GAL_PREP_READY)), stCol = COL_OK;
+    else if (ps == PS_FAILED)
+        snprintf(st, sizeof(st), "%s", T(S_GAL_PREP_FAILED)), stCol = COL_FAINT;
+    else if (ps == PS_WORKING || (ps == PS_QUEUED && pm > 0 && a->cfg.convertAuto)) { /* manual: a paused job waits for a Download */
+        snprintf(st, sizeof(st), T(S_GAL_PREP_PCT), pm / 10);
+        stCol = ps == PS_WORKING ? COL_WARN : COL_FAINT;
+    }
+    const float right = r.x + r.w - 8, stW = st[0] ? ui_text_width(9, FONT_REG, st) + 6 : 0;
+    if (st[0])
+        ui_text_right(right, r.y + 20, 9, FONT_REG, stCol, st);
+    if (cut)
+        ui_icon(ICON_WARN, r.x + 67, r.y + 26, 10, COL_WARN);
+    if (it->info && it->readable && it->clip && !cut) {
+        /* a replay clip: a tag in the replay LED's blue instead of the profile's name */
+        const float tw = ui_text_width(8, FONT_BOLD, T(S_GAL_CLIP));
+        ui_rrect(r.x + 62, r.y + 19.5f, tw + 10, 13, 4, COL_REPLAY_BG);
+        ui_text(r.x + 67, r.y + 21, 8, FONT_BOLD, COL_REPLAY_SOFT, T(S_GAL_CLIP));
+        ui_text_fit(r.x + 62 + tw + 15, r.y + 20, right - stW - (r.x + 62 + tw + 15), 9, FONT_REG, COL_MUTED, gb);
+    } else {
+        const float lx = r.x + (cut ? 76 : 62);
+        ui_text_fit(lx, r.y + 20, right - stW - lx, 9, cut ? FONT_BOLD : FONT_REG, cut ? COL_WARN : COL_MUTED, buf);
+    }
+    if (it->info && it->readable) {
+        format_duration(buf, sizeof(buf), it);
+        ui_text_right(right, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
+    }
+    if (sel)
+        focus_ring(r, 7);
+}
+
 static void draw_gallery_bottom(App *a)
 {
     char buf[192], gb[24]; /* UTF-8 Ukrainian: two bytes a letter */
     gal_lock();
     const GalList *l = gal_list();
     navbar(T(S_TILE_GALLERY));
-    if (l->loaded) { /* the filter: All n · ● recordings · ↺ clips */
-        ui_rrect(GAL_FILTER[0].x - 2, GAL_FILTER[0].y - 2, GAL_FILTER[2].x + GAL_FILTER[2].w - GAL_FILTER[0].x + 4,
+    if (l->loaded) { /* the filter: All n · ● recordings · ↺ clips · camera screenshots */
+        ui_rrect(GAL_FILTER[0].x - 2, GAL_FILTER[0].y - 2, GAL_FILTER[GF_COUNT - 1].x + GAL_FILTER[GF_COUNT - 1].w - GAL_FILTER[0].x + 4,
                  GAL_FILTER[0].h + 4, 7, COL_SURFACE);
         for (int f = 0; f < GF_COUNT; f++) {
             const Rect c = GAL_FILTER[f];
@@ -4086,80 +4771,55 @@ static void draw_gallery_bottom(App *a)
                 if (f == GF_REC)
                     ui_circle(x0 + 4, c.y + c.h / 2, 3, on ? COL_BG : COL_REC);
                 else
-                    ui_icon(ICON_REPLAY, x0 + 4, c.y + c.h / 2, 9, on ? COL_BG : COL_REPLAY);
+                    ui_icon(f == GF_SHOTS ? ICON_CAMERA : ICON_REPLAY, x0 + 4, c.y + c.h / 2, 9,
+                            on ? COL_BG : f == GF_SHOTS ? COL_SHOT : COL_REPLAY);
                 ui_text(x0 + 12, c.y + 4, 8.5f, FONT_BOLD, ink, buf);
             }
         }
     } else
         ui_spinner(296, 21, 7, COL_FAINT);
     const int nv = gal_vis(l, a->galFilter);
-    if (l->loaded && !nv)
-        ui_text_center(160, 110, 10, FONT_REG, COL_MUTED, T(S_NO_RECORDINGS));
-    for (int i = 0; i < GAL_ROWS && a->galTop + i < nv; i++) {
-        const int idx = g_vis[a->galTop + i];
-        const GalItem *it = &l->items[idx];
-        const Rect r = gal_row(i);
-        ui_card(r.x, r.y, r.w, r.h, 7, idx == a->galSel ? COL_SURFACE2 : COL_SURFACE);
-        if (it->thumb && g_galTexOk) {
-            if (g_thumbSrc[i] != it->thumb) {
-                upload(&g_thumbTex[i], it->thumb, GAL_THUMB_W * GAL_THUMB_H * 2);
-                g_thumbSrc[i] = it->thumb;
-            }
-            ui_tex(&g_thumbTex[i], GAL_THUMB_DRAWN_W, GAL_THUMB_DRAWN_H, r.x + 4, r.y + 3, 1);
+    if (l->loaded && !nv) {
+        if (a->galFilter == GF_SHOTS) { /* how to take one */
+            char hk[48];
+            hk_label(hk_mask(a->cfg.shotHotkey), hk, sizeof(hk));
+            snprintf(buf, sizeof(buf), T(S_NO_SHOTS_HINT), hk);
+            ui_icon(ICON_CAMERA, 160, 92, 22, COL_SHOT);
+            ui_text_center(160, 110, 10, FONT_BOLD, COL_TEXT, T(S_NO_SHOTS));
+            ui_text_center(160, 128, 8.5f, FONT_REG, COL_MUTED, buf);
         } else
-            ui_rrect(r.x + 4, r.y + 3, GAL_THUMB_DRAWN_W, GAL_THUMB_DRAWN_H, 3, COL_BG);
-        format_short(buf, sizeof(buf), it->name);
-        ui_text(r.x + 62, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
-        format_gb(gb, sizeof(gb), (u32)(it->bytes >> 20));
-        const bool cut = it->info && it->readable && !it->ended;
-        if (it->info && !it->readable)
-            snprintf(buf, sizeof(buf), "%s · %s", T(S_UNREADABLE), gb);
-        else
-            snprintf(buf, sizeof(buf), "%s · %s", T(cut ? S_GAL_CUT : S_PROFILE_STD), gb);
-        /* the MP4 for the phone, on the right; the line on the left gets what is left of the row */
-        int pm = -1;
-        const PrepareState ps = prepare_state(it->name, &pm);
-        char st[48] = "";
-        u32 stCol = COL_SOFT;
-        if (ps == PS_READY)
-            snprintf(st, sizeof(st), "%s", T(S_GAL_PREP_READY)), stCol = COL_OK;
-        else if (ps == PS_FAILED)
-            snprintf(st, sizeof(st), "%s", T(S_GAL_PREP_FAILED)), stCol = COL_FAINT;
-        else if (ps == PS_WORKING || (ps == PS_QUEUED && pm > 0 && a->cfg.convertAuto)) { /* manual: a paused job waits for a Download */
-            snprintf(st, sizeof(st), T(S_GAL_PREP_PCT), pm / 10);
-            stCol = ps == PS_WORKING ? COL_WARN : COL_FAINT;
+            ui_text_center(160, 110, 10, FONT_REG, COL_MUTED, T(S_NO_RECORDINGS));
+    }
+    gal_rows(a, l, nv);
+    GalSlot sl[GAL_SLOTS];
+    const int ns = gal_slots(a, sl);
+    int thumbSlot = 0;
+    for (int s = 0; s < ns; s++) {
+        const GalRow *row = &g_rows[sl[s].row];
+        const Rect r = sl[s].r;
+        if (sl[s].heading) {
+            day_heading(row->day, row->count, buf, sizeof(buf));
+            ui_text(r.x + 2, r.y + 2, 8.5f, FONT_BOLD, COL_SOFT, buf);
+            continue;
         }
-        const float right = r.x + r.w - 8, stW = st[0] ? ui_text_width(9, FONT_REG, st) + 6 : 0;
-        if (st[0])
-            ui_text_right(right, r.y + 20, 9, FONT_REG, stCol, st);
-        if (cut)
-            ui_icon(ICON_WARN, r.x + 67, r.y + 26, 10, COL_WARN);
-        if (it->info && it->readable && it->clip && !cut) {
-            /* a replay clip: a tag in the replay LED's blue instead of the profile's name */
-            const float tw = ui_text_width(8, FONT_BOLD, T(S_GAL_CLIP));
-            ui_rrect(r.x + 62, r.y + 19.5f, tw + 10, 13, 4, COL_REPLAY_BG);
-            ui_text(r.x + 67, r.y + 21, 8, FONT_BOLD, COL_REPLAY_SOFT, T(S_GAL_CLIP));
-            ui_text_fit(r.x + 62 + tw + 15, r.y + 20, right - stW - (r.x + 62 + tw + 15), 9, FONT_REG, COL_MUTED, gb);
-        } else {
-            const float lx = r.x + (cut ? 76 : 62);
-            ui_text_fit(lx, r.y + 20, right - stW - lx, 9, cut ? FONT_BOLD : FONT_REG, cut ? COL_WARN : COL_MUTED, buf);
-        }
-        if (it->info && it->readable) {
-            format_duration(buf, sizeof(buf), it);
-            ui_text_right(right, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
-        }
-        if (idx == a->galSel)
-            focus_ring(r, 7);
+        const int idx = g_vis[row->item];
+        const GalItem *it = &l->items[idx];
+        draw_gal_item(a, it, r, thumbSlot++, idx == a->galSel);
     }
     if (a->galConfirm && l->count) {
         const GalItem *it = &l->items[a->galSel];
         char when[48];
-        format_name(when, sizeof(when), it->name);
-        format_gb(gb, sizeof(gb), (u32)(it->bytes >> 20));
-        snprintf(buf, sizeof(buf), T(S_DEL_BODY), when, gb);
+        const bool shot = gal_is_shot(it);
+        format_name(when, sizeof(when), it->stamp);
+        if (shot)
+            format_size(gb, sizeof(gb), it->bytes);
+        else
+            format_gb(gb, sizeof(gb), (u32)(it->bytes >> 20));
+        /* Rosalina's: its files in /luma/screenshots go, both screens (and 3D's right eye) */
+        snprintf(buf, sizeof(buf), T(!shot ? S_DEL_BODY : it->kind == GAL_SHOT ? S_DEL_SHOT_BODY : S_DEL_LUMA_BODY), when, gb);
         ui_rect(0, 0, BOTTOM_W, SCREEN_H, COL_SCRIM);
         ui_card(20, 60, 280, 132, 10, COL_SURFACE);
-        ui_text(34, 72, 12, FONT_BOLD, COL_TEXT, T(S_DEL_TITLE));
+        ui_text(34, 72, 12, FONT_BOLD, COL_TEXT, T(shot ? S_DEL_SHOT_TITLE : S_DEL_TITLE));
         ui_text_wrap(34, 94, 252, 9, FONT_REG, COL_SOFT, buf);
         button(DEL_BTN[0], T(S_CANCEL), 0, a->galConfirmFocus == 0);
         button(DEL_BTN[1], T(S_DEL_BTN), 2, a->galConfirmFocus == 1);
@@ -4232,6 +4892,22 @@ static void draw_phone_bottom(App *a)
     (void)live;
     char buf[96], t[48];
     ui_card(12, 40, 296, 62, 8, COL_SURFACE);
+    if (a->phoneShot[0][0]) { /* a screenshot: what it is, and whether the phone has it */
+        gal_lock();
+        const GalList *l = gal_list();
+        const GalItem *it = l->loaded && a->galSel < l->count ? &l->items[a->galSel] : NULL;
+        if (it)
+            format_short(t, sizeof(t), it->stamp);
+        else
+            snprintf(t, sizeof(t), "%s", a->phoneName);
+        gal_unlock();
+        ui_icon(ICON_CAMERA, 30, 55, 14, COL_SHOT);
+        ui_text(42, 48, 11, FONT_BOLD, COL_TEXT, t);
+        const bool all = ss.file[0] && ss.fileSize && ss.fileDone >= ss.fileSize;
+        ui_text_right(298, 49, 9, FONT_REG, all ? COL_OK : COL_MUTED, T(all ? S_PH_READY : S_PH_WAITING));
+        ui_text_wrap_lines(22, 70, 276, 8.5f, FONT_REG, COL_MUTED, T(S_PH_SHOT_HINT), 2);
+        return;
+    }
     format_short(t, sizeof(t), a->phoneName);
     ui_text(22, 48, 11, FONT_BOLD, COL_TEXT, t);
     int pm = -1;
@@ -4309,7 +4985,8 @@ static const Rect LED_ROW[LF_COUNT] = {
 };
 static const Rect LED_BTN[2] = {{10, 200, 196, 28}, {212, 200, 98, 28}};   /* Preview on console, Reset this */
 static const u32 LED_SWATCH[9] = {0xFF0000, 0xFF8000, 0xFFD000, 0x00FF00, 0x00E0FF, 0x0000FF, 0xA040FF, 0xFF40C0, 0xFFFFFF};
-static const Str LED_EV_WHEN[LED_EV_COUNT] = {S_LED_WHEN_READY, S_LED_WHEN_REC, S_LED_WHEN_REPLAY, S_LED_WHEN_SAVED, S_LED_WHEN_ERROR};
+static const Str LED_EV_WHEN[LED_EV_COUNT] = {S_LED_WHEN_READY, S_LED_WHEN_REC, S_LED_WHEN_REPLAY, S_LED_WHEN_SAVED, S_LED_WHEN_ERROR,
+                                             S_LED_WHEN_SHOT};
 static const Str LED_PAT_NAME[LED_PAT_COUNT] = {S_LED_SOLID, S_LED_PULSE, S_LED_GLOW, S_LED_BLINK2, S_LED_BLINK3};
 static const Str LED_SPEED_NAME[3] = {S_LED_SLOW, S_LED_NORMAL, S_LED_FAST};
 
@@ -4323,6 +5000,7 @@ static void led_preset(int k, LedEvent ev[LED_EV_COUNT])
         ev[LED_EV_REC].speed = LED_SPEED_SLOW;
         ev[LED_EV_SAVED].bright = 2;
         ev[LED_EV_ERROR].bright = 3;
+        ev[LED_EV_SHOT].bright = 2;
     } else if (k == 2)
         for (int i = 0; i < LED_EV_COUNT; i++)
             ev[i].on = false;
@@ -4407,6 +5085,8 @@ static int led_swatch_index(const LedEvent *e)
     return -1;
 }
 
+/* an event's chip in the row (six since 2.1: 300 px shared) */
+static Rect led_ev_rect(int i) { return (Rect){10 + i * (302.0f / LED_EV_COUNT), LED_ROW[LF_EVENT].y, 302.0f / LED_EV_COUNT - 2, 28}; }
 static Rect led_swatch_rect(int i) { return (Rect){82 + i * 25.0f, LED_ROW[LF_COLOR].y + 3, 18, 18}; }
 
 static void led_preview(App *a)
@@ -4461,7 +5141,7 @@ static void led_change(App *a, int row, int dir)
         e.bright = (u8)(dir ? (e.bright + dir < 1 ? 1 : e.bright + dir > 5 ? 5 : e.bright + dir) : e.bright % 5 + 1);
         break;
     case LF_SPEED:
-        if (e.pattern != LED_PAT_BREATHE)
+        if (!ledcfg_speed_applies(evi, e.pattern))
             return;
         e.speed = (u8)((e.speed + step + 3) % 3);
         break;
@@ -4503,7 +5183,7 @@ static void update_led(App *a, const Input *in)
             led_apply_preset(a, k);
         }
     for (int i = 0; i < LED_EV_COUNT; i++)
-        if (hit((Rect){10 + i * 60.0f, LED_ROW[LF_EVENT].y, 58, 28}, in))
+        if (hit(led_ev_rect(i), in))
             a->ledEvent = i, a->focus = LF_EVENT;
     if (hit(LED_ROW[LF_ON], in))
         a->focus = LF_ON, led_change(a, LF_ON, 0);
@@ -4540,8 +5220,10 @@ static float led_level(const LedEvent *e, float t)
     if (!e->on)
         return 0;
     float k = 1;
+    const float per = e->speed == LED_SPEED_SLOW ? 2 : e->speed == LED_SPEED_FAST ? 0.5f : 1;
+    if (e->pattern != LED_PAT_BREATHE && e->pattern != LED_PAT_SOLID)
+        t /= per; /* a signal played slower or faster (ledcfg_signal) */
     if (e->pattern == LED_PAT_BREATHE) {
-        const float per = e->speed == LED_SPEED_SLOW ? 2 : e->speed == LED_SPEED_FAST ? 0.5f : 1;
         const float u = fmodf(t / per, 1);
         k = 0.15f + 0.85f * (u < 0.5f ? u * 2 : 2 - u * 2);
     } else if (e->pattern == LED_PAT_BLINK2)
@@ -4614,7 +5296,7 @@ static void draw_led_top(App *a)
         led_chip(&cx, 144, T(LED_PAT_NAME[e->pattern]));
         snprintf(buf, sizeof(buf), "%d / 5", e->bright);
         led_chip(&cx, 144, buf);
-        if (e->pattern == LED_PAT_BREATHE)
+        if (ledcfg_speed_applies(a->ledEvent, e->pattern))
             led_chip(&cx, 144, T(LED_SPEED_NAME[e->speed]));
     }
     if (!a->cfg.ledEv[LED_EV_ERROR].on) { /* nothing would tell a recording did not start */
@@ -4664,13 +5346,13 @@ static void draw_led_bottom(App *a)
     ui_text_right(p0.x - 7, p0.y + 5, 8, FONT_BOLD, COL_DIM, T(S_HK_ZLZR_PRESET));
     if (f == LF_PRESET)
         ui_focus(p0.x - 2, p0.y - 2, pw, p0.h + 4, 7);
-    /* the five events */
+    /* the events */
     for (int i = 0; i < LED_EV_COUNT; i++) {
-        const Rect r = {10 + i * 60.0f, LED_ROW[LF_EVENT].y, 58, 28};
+        const Rect r = led_ev_rect(i);
         const LedEvent *o = &a->cfg.ledEv[i];
         ui_rrect(r.x, r.y, r.w, r.h, 6, i == evi ? COL_SURFACE2 : COL_SURFACE);
         ui_circle(r.x + r.w / 2, r.y + 8, 3.5f, o->on ? led_rgb((u32)o->r << 16 | (u32)o->g << 8 | o->b) : COL_TRACK);
-        ui_text_fit(r.x + 3, r.y + 14, r.w - 6, 8, FONT_BOLD, i == evi ? COL_TEXT : COL_MUTED, T(LED_EV_NAME[i]));
+        ui_text_fit(r.x + 2, r.y + 14, r.w - 4, 7.5f, FONT_BOLD, i == evi ? COL_TEXT : COL_MUTED, T(LED_EV_NAME[i]));
         if (i == evi)
             ui_frame(r.x, r.y, r.w, r.h, 6, 1.2f, f == LF_EVENT ? COL_FOCUS : COL_TRACK);
     }
@@ -4709,7 +5391,7 @@ static void draw_led_bottom(App *a)
     /* speed (the breath only) */
     led_row(LED_ROW[LF_SPEED], f == LF_SPEED, T(S_LED_SPEED));
     const char *sl[3] = {T(LED_SPEED_NAME[0]), T(LED_SPEED_NAME[1]), T(LED_SPEED_NAME[2])};
-    led_seg(LED_ROW[LF_SPEED], 82, sl, 3, e->speed, !e->on || e->pattern != LED_PAT_BREATHE);
+    led_seg(LED_ROW[LF_SPEED], 82, sl, 3, e->speed, !e->on || !ledcfg_speed_applies(a->ledEvent, e->pattern));
     button(LED_BTN[0], T(S_LED_PREVIEW), 1, false);
     ui_btn(LED_BTN[0].x + 8, LED_BTN[0].y + 7, "A", BTN_MUTED);
     button(LED_BTN[1], T(S_LED_RESET), 0, false);
@@ -4730,6 +5412,7 @@ void app_draw_bottom(App *a)
     case SCR_HOTKEY: draw_hotkey_bottom(a); break;
     case SCR_GALLERY: draw_gallery_bottom(a); break;
     case SCR_PLAYER: draw_player_bottom(a); break;
+    case SCR_SHOT: draw_shot_screen(a, 1); break;
     case SCR_PHONE: draw_phone_bottom(a); break;
     case SCR_UNINSTALL: draw_uninstall_bottom(a); break;
     case SCR_SDTEST: draw_sdtest_bottom(a); break;
@@ -4778,7 +5461,8 @@ static const struct { const char *name; UpdPhase phase; UpdCheck check; UpdError
 enum {
     TS_LANG_FIRST, TS_GUIDE, TS_PANEL = TS_GUIDE + GUIDE_PAGES, TS_PANEL_REPLAY, TS_PANEL_READY, TS_PANEL_REC, TS_FIRSTRUN, TS_SETTINGS, TS_GROUP,
     TS_LANG = TS_GROUP + TOUR_ROWS, TS_HELP, TS_HOTKEY = TS_HELP + HELP_TOPICS + 1, TS_HOTKEY2, TS_HK_HOLD, TS_HK_BAD, TS_HK_OK, TS_GALLERY, TS_GAL_DELETE,
-    TS_PLAYER, TS_PHONE, TS_LED, TS_LED_EV, TS_SDTEST, TS_UPDATE = TS_SDTEST + TS_SDT_N, TS_UNINSTALL = TS_UPDATE + TS_UPD_N, TS_UNINSTALLED, TS_UN_PARTIAL, TS_MSG,
+    TS_PLAYER, TS_PHONE, TS_GAL_SHOTS, TS_GAL_FLAT, TS_SHOT_VIEW, TS_SHOT_LUMA, TS_PHONE_SHOT, TS_HOTKEY3, TS_LED, TS_LED_EV,
+    TS_LED_SHOT, TS_SDTEST, TS_UPDATE = TS_SDTEST + TS_SDT_N, TS_UNINSTALL = TS_UPDATE + TS_UPD_N, TS_UNINSTALLED, TS_UN_PARTIAL, TS_MSG,
     TS_PER_LANG = TS_MSG + TOUR_N_MSG
 };
 
@@ -4882,9 +5566,13 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
         gal_lock();
         const GalList *l = gal_list();
         GalItem it;
-        const bool have = l->loaded && l->count > 0;
+        int first = -1;   /* the newest recording (screenshots come first in the list now) */
+        for (int i = 0; l->loaded && i < l->count && first < 0; i++)
+            if (!gal_is_shot(&l->items[i]))
+                first = i;
+        const bool have = first >= 0;
         if (have)
-            it = l->items[0];
+            it = l->items[first];
         gal_unlock();
         if (have) {
             g_plInputs = true;
@@ -4894,16 +5582,55 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
         }
         wait = 150;
         snprintf(name, cap, "player-buttons");
-    } else if (step == TS_LED || step == TS_LED_EV) {   /* LED Studio: Recording, then Saved */
+    } else if (step >= TS_GAL_SHOTS && step <= TS_PHONE_SHOT) {
+        /* screenshots (2.1; tools/azahar/shots.py put ours and Rosalina's on the card): the list in
+           days, the same flat, the viewer (ours, then Rosalina's), Download */
+        if (a->screen == SCR_PHONE)
+            close_phone(a);
+        if (a->screen != SCR_GALLERY && a->screen != SCR_SHOT)
+            open_gallery(a, NULL);
+        a->cfg.galDays = step != TS_GAL_FLAT;
+        a->galFilter = step == TS_GAL_FLAT ? GF_ALL : GF_SHOTS;
+        a->galTop = 0;
+        gal_lock();
+        const GalList *l = gal_list();
+        const int want = step == TS_SHOT_LUMA ? GAL_LUMA : GAL_SHOT;
+        GalItem it = {0};
+        for (int i = 0; l->loaded && i < l->count; i++)
+            if (l->items[i].kind == want || (step == TS_GAL_FLAT && i == 0)) {
+                a->galSel = i;
+                it = l->items[i];
+                break;
+            }
+        gal_unlock();
+        if (it.name[0])
+            gal_want_preview(it.name);
+        if (step == TS_SHOT_VIEW || step == TS_SHOT_LUMA) {
+            open_shot(a);
+            a->shotHintUntil = a->frame + 100000;
+        } else if (step == TS_PHONE_SHOT && it.name[0])
+            open_phone_shot(a, &it);
+        else
+            go(a, SCR_GALLERY, 0);
+        wait = step == TS_GAL_SHOTS ? 120 : 60;
+        static const char *const N[] = {"gallery-shots", "gallery-flat", "shot-view", "shot-rosalina", "phone-shot"};
+        snprintf(name, cap, "%s", N[step - TS_GAL_SHOTS]);
+    } else if (step == TS_HOTKEY3) {
+        if (a->screen == SCR_PHONE)
+            close_phone(a);
+        a->cfg.galDays = true;
+        open_hotkey(a, HK_STEP_SHOT);
+        snprintf(name, cap, "hotkey-3");
+    } else if (step == TS_LED || step == TS_LED_EV || step == TS_LED_SHOT) {   /* LED Studio: Recording, Saved, Screenshot */
         if (a->screen == SCR_PHONE)
             close_phone(a);
         open_led(a);
-        if (step == TS_LED_EV) {
-            a->ledEvent = LED_EV_SAVED;
+        if (step != TS_LED) {
+            a->ledEvent = step == TS_LED_EV ? LED_EV_SAVED : LED_EV_SHOT;
             a->focus = LF_COLOR;
         }
         wait = 20;
-        snprintf(name, cap, step == TS_LED ? "led" : "led-saved");
+        snprintf(name, cap, step == TS_LED ? "led" : step == TS_LED_EV ? "led-saved" : "led-shot");
     } else if (step == TS_PHONE) {   /* the Download screen (Azahar: no Wi-Fi, or the code when it has one) */
         if (a->screen == SCR_PLAYER)
             close_player(a);

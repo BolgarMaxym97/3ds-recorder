@@ -5,10 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bmp.h"
 #include "codec.h"
 #include "huff.h"
 #include "r3d_format.h"
 #include "recorder.h"
+#include "shots_core.h"
 
 #define MAX_ITEMS 1000
 #define SCAN_LIMIT (8u << 20)      /* bytes read from the start looking for the first keyframes */
@@ -242,9 +244,170 @@ bool gal_last_thumb(const char *name, u16 *thumb)
     return ok;
 }
 
+/* ------------------------------------------------------------------ screenshots */
+
+bool gal_shot_path(const GalItem *it, int screen, char *path, size_t cap)
+{
+    if (it->kind == GAL_SHOT) {
+        snprintf(path, cap, SHOT_FILES_FS "/%s", it->name);
+        return true;
+    }
+    if (!(it->parts & (1 << screen)))
+        return false;
+    char file[48];
+    shot_luma_file(it->kind == GAL_LUMA ? SHOT_LUMA : SHOT_LUMA_OLD, it->name, screen ? SHOT_PART_BOTTOM : SHOT_PART_TOP, file,
+                   sizeof(file));
+    snprintf(path, cap, LUMA_SHOTS_FS "/%s", file);
+    return true;
+}
+
+static Handle open_path(const char *path)
+{
+    Handle f = 0;
+    if (R_FAILED(FSUSER_OpenFile(&f, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0)))
+        return 0;
+    return f;
+}
+
+/* A BMP's header: which screens it holds (bmp_layout), 0 when it is not a screenshot. */
+static int shot_header(Handle f, BmpInfo *bi, BmpRegion reg[2])
+{
+    u8 h[BMP_HEADER];
+    return read_at(f, 0, h, sizeof(h)) && bmp_parse(h, sizeof(h), bi) ? bmp_layout(bi, reg) : 0;
+}
+
+#define SHOT_CHUNK 24   /* rows read at a time */
+
+/* One screen of a screenshot into `frame` (column-major, as a recording's: 240 words a column,
+   word 0 the bottom row; the columns past a 320-wide screen black). */
+static bool decode_shot(const GalItem *it, int screen, u16 *frame)
+{
+    char path[96];
+    if (!gal_shot_path(it, screen, path, sizeof(path)))
+        return false;
+    Handle f = open_path(path);
+    if (!f)
+        return false;
+    BmpInfo bi;
+    BmpRegion reg[2];
+    bool ok = (shot_header(f, &bi, reg) & (1 << screen)) != 0;
+    u8 *rows = ok ? malloc((size_t)bi.rowBytes * SHOT_CHUNK) : NULL;
+    ok = ok && rows;
+    if (ok) {
+        memset(frame, 0, 400 * 240 * 2);
+        u16 *fr[2] = {screen == 0 ? frame : NULL, screen == 1 ? frame : NULL};
+        const u32 y0 = reg[screen].y0;
+        for (u32 y = y0; ok && y < y0 + BMP_ROWS; y += SHOT_CHUNK) {
+            /* the chunk's rows y .. y + n - 1 (from the top) as stored: bottom-up, the last one first */
+            const u32 n = y0 + BMP_ROWS - y < SHOT_CHUNK ? y0 + BMP_ROWS - y : SHOT_CHUNK;
+            const u32 first = bi.topDown ? y : bi.h - (y + n);
+            ok = read_at(f, bi.offset + (u64)first * bi.rowBytes, rows, n * bi.rowBytes);
+            for (u32 i = 0; ok && i < n; i++)
+                bmp_row_to_frames(&bi, reg, y + i, rows + (size_t)(bi.topDown ? i : n - 1 - i) * bi.rowBytes, fr);
+        }
+    }
+    free(rows);
+    FSFILE_Close(f);
+    return ok;
+}
+
+/* scan_keys' counterpart: the screens in `want` a screenshot has, each handed to got() */
+static int scan_shot(const GalItem *it, int want, u16 *frame, void (*got)(int screen, const u16 *frame, void *ctx), void *ctx)
+{
+    int found = 0;
+    for (int sc = 0; sc < 2; sc++)
+        if ((want & (1 << sc)) && decode_shot(it, sc, frame)) {
+            got(sc, frame, ctx);
+            found |= 1 << sc;
+        }
+    return found;
+}
+
+/* a screenshot's details: its screens (ours: from the header), readable */
+static void read_shot_info(GalItem *it)
+{
+    if (it->kind != GAL_SHOT) {
+        it->readable = it->parts != 0;
+        it->both = (it->parts & 3) == 3;
+        it->bottomOnly = it->parts == 2;
+        return;
+    }
+    char path[96];
+    gal_shot_path(it, 0, path, sizeof(path));
+    Handle f = open_path(path);
+    if (!f)
+        return;
+    BmpInfo bi;
+    BmpRegion reg[2];
+    it->parts = (u8)shot_header(f, &bi, reg);
+    FSFILE_Close(f);
+    it->readable = it->parts != 0;
+    it->both = it->parts == 3;
+    it->bottomOnly = it->parts == 2;
+}
+
 static int cmp_newest(const void *a, const void *b)
 {
-    return strcmp(((const GalItem *)b)->name, ((const GalItem *)a)->name);
+    const GalItem *x = a, *y = b;
+    const int c = strcmp(y->stamp, x->stamp);
+    return c ? c : strcmp(y->name, x->name);
+}
+
+static void ascii_name(const FS_DirectoryEntry *e, char *out, size_t cap)
+{
+    size_t k = 0;
+    for (; k + 1 < cap && e->name[k]; k++)
+        out[k] = e->name[k] < 0x80 ? (char)e->name[k] : '?';
+    out[k] = 0;
+}
+
+/* The screenshots of one folder into items[n..]: ours one file each, Rosalina's one item a stem
+   (its _top / _bot files; the 3D right eye left out). Returns the new count. */
+static int read_shots(GalItem *items, int n, u64 *bytes, bool ours)
+{
+    Handle dir = 0;
+    const char *folder = ours ? SHOT_FILES_FS : LUMA_SHOTS_FS;
+    if (R_FAILED(FSUSER_OpenDirectory(&dir, recorder_archive(), fsMakePath(PATH_ASCII, folder))))
+        return n;
+    const int first = n;
+    static FS_DirectoryEntry e[16];
+    u32 got = 0;
+    while (n < MAX_ITEMS && R_SUCCEEDED(FSDIR_Read(dir, &got, 16, e)) && got > 0)
+        for (u32 i = 0; i < got && n < MAX_ITEMS; i++) {
+            if (e[i].attributes & FS_ATTRIBUTE_DIRECTORY)
+                continue;
+            char file[64];
+            ShotName sn;
+            ascii_name(&e[i], file, sizeof(file));
+            if (!shot_parse(file, ours, &sn) || sn.part == SHOT_PART_RIGHT)
+                continue;
+            *bytes += e[i].fileSize;
+            GalItem *it = NULL;
+            for (int j = first; j < n && !it && !ours; j++)
+                if (strcmp(items[j].name, sn.stem) == 0)
+                    it = &items[j];
+            if (!it) {
+                it = &items[n++];
+                snprintf(it->name, sizeof(it->name), "%s", sn.stem);
+                it->kind = ours ? GAL_SHOT : sn.kind == SHOT_LUMA ? GAL_LUMA : GAL_LUMA_OLD;
+                if (sn.stamp[0])
+                    snprintf(it->stamp, sizeof(it->stamp), "%s", sn.stamp);
+                else { /* the older Luma names have no date: the file's */
+                    char path[96];
+                    u64 mtime = 0;
+                    snprintf(path, sizeof(path), "sdmc:" LUMA_SHOTS_FS "/%s", file);
+                    if (archive_getmtime(path, &mtime) == 0 && mtime >= 1293840000ull) /* (2011: the 3DS) */
+                        shot_stamp_from_unix(mtime, it->stamp, sizeof(it->stamp));
+                    else
+                        snprintf(it->stamp, sizeof(it->stamp), "00000000_000000");
+                }
+            }
+            it->bytes += e[i].fileSize;
+            if (sn.part != SHOT_PART_ALL)
+                it->parts |= sn.part == SHOT_PART_TOP ? 1 : 2;
+        }
+    FSDIR_Close(dir);
+    return n;
 }
 
 static void read_list(void)
@@ -278,6 +441,7 @@ static void read_list(void)
                 for (; k + 1 < sizeof(it->name) && e[i].name[k]; k++)
                     it->name[k] = (char)e[i].name[k]; /* ASCII: yyyymmdd_hhmmss.r3d */
                 it->name[k] = 0;
+                snprintf(it->stamp, sizeof(it->stamp), "%.15s", it->name);
                 it->bytes = e[i].fileSize;
                 bytes += it->bytes;
             }
@@ -293,6 +457,10 @@ static void read_list(void)
         }
         bytes -= items[i].bytes;
         items[i] = items[--n];
+    }
+    if (items) {
+        n = read_shots(items, n, &bytes, true);
+        n = read_shots(items, n, &bytes, false);
     }
     if (n)
         qsort(items, n, sizeof(GalItem), cmp_newest);
@@ -324,15 +492,40 @@ static bool do_delete(void)
     LightLock_Unlock(&g_lock);
     if (!name[0])
         return false;
-    prepare_forget(name); /* the MP4 made from it (and a half-made one) goes too */
-    char path[96];
-    snprintf(path, sizeof(path), REC_FILES_FS "/%s", name);
-    Handle probe = 0;
-    bool ok = R_SUCCEEDED(FSUSER_DeleteFile(recorder_archive(), fsMakePath(PATH_ASCII, path)));
-    if (!ok && R_FAILED(FSUSER_OpenFile(&probe, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0)))
-        ok = true; /* already gone (deleted twice): that is what was asked */
-    else if (probe)
-        FSFILE_Close(probe);
+    LightLock_Lock(&g_lock);
+    const GalItem *was = find(name);
+    GalItem item = was ? *was : (GalItem){.kind = GAL_REC};
+    LightLock_Unlock(&g_lock);
+    bool ok;
+    if (gal_is_shot(&item)) { /* a screenshot: its files (Rosalina's: both screens and the 3D right eye) */
+        char path[96];
+        ok = true;
+        for (int sc = 0; sc < 2; sc++)
+            if ((sc == 0 || item.kind != GAL_SHOT) && gal_shot_path(&item, sc, path, sizeof(path)) &&
+                R_FAILED(FSUSER_DeleteFile(recorder_archive(), fsMakePath(PATH_ASCII, path)))) {
+                Handle probe = open_path(path);
+                if (probe) {
+                    FSFILE_Close(probe);
+                    ok = false;
+                }
+            }
+        if (item.kind != GAL_SHOT) {
+            char file[48];
+            shot_luma_file(item.kind == GAL_LUMA ? SHOT_LUMA : SHOT_LUMA_OLD, item.name, SHOT_PART_RIGHT, file, sizeof(file));
+            snprintf(path, sizeof(path), LUMA_SHOTS_FS "/%s", file);
+            FSUSER_DeleteFile(recorder_archive(), fsMakePath(PATH_ASCII, path));
+        }
+    } else {
+        prepare_forget(name); /* the MP4 made from it (and a half-made one) goes too */
+        char path[96];
+        snprintf(path, sizeof(path), REC_FILES_FS "/%s", name);
+        Handle probe = 0;
+        ok = R_SUCCEEDED(FSUSER_DeleteFile(recorder_archive(), fsMakePath(PATH_ASCII, path)));
+        if (!ok && R_FAILED(FSUSER_OpenFile(&probe, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0)))
+            ok = true; /* already gone (deleted twice): that is what was asked */
+        else if (probe)
+            FSFILE_Close(probe);
+    }
     LightLock_Lock(&g_lock);
     GalItem *it = ok ? find(name) : NULL;
     if (it) {
@@ -357,17 +550,26 @@ static bool do_preview(void)
     const bool need = g_want[0] && strcmp(g_want, g_preview.name) != 0;
     snprintf(name, sizeof(name), "%s", g_want);
     GalItem *it = need ? find(name) : NULL;
-    if (it)
+    GalItem copy = {0};
+    if (it) {
         want = !it->info || it->both ? 3 : it->bottomOnly ? 2 : 1;
+        copy = *it;
+    }
     LightLock_Unlock(&g_lock);
     if (!need)
         return false;
     u16 *thumb = malloc(GAL_THUMB_W * GAL_THUMB_H * 2);
-    const int got = it ? read_frames(name, want, thumb) : 0;
+    int got = 0;
+    if (it && gal_is_shot(&copy)) {
+        g_thumbScreen = want == 2 ? 1 : 0;
+        got = scan_shot(&copy, want, g_frame, got_preview, thumb);
+    } else if (it)
+        got = read_frames(name, want, thumb);
     const int primary = want == 2 ? 2 : 1;   /* the screen the thumbnail comes from */
     LightLock_Lock(&g_lock);
     snprintf(g_preview.name, sizeof(g_preview.name), "%s", name);
-    g_preview.ok = (got & primary) != 0;
+    /* (details not read yet: a screen it has is enough, a bottom-only one too) */
+    g_preview.ok = (got & primary) != 0 || (it && !copy.info && got);
     g_preview.hasBottom = (got & 2) != 0;
     for (int s = 0; s < 2; s++) { /* the decoded buffers become the shown ones */
         u16 *shown = s ? g_preview.bottom : g_preview.top;
@@ -400,12 +602,14 @@ static bool do_next_item(void)
             snprintf(name, sizeof(name), "%s", g_list.items[i].name);
             needInfo = true;
         }
+    GalItem copy = {0};
     for (int i = 0; i < g_list.count && !name[0]; i++) {
         const GalItem *it = &g_list.items[i];
-        if (!it->thumb && !it->thumbFailed && it->readable)
+        if (!it->thumb && !it->thumbFailed && it->readable) {
             snprintf(name, sizeof(name), "%s", it->name);
+            copy = *it;
+        }
     }
-    GalItem copy = {0};
     if (needInfo) {   /* found under the same lock (a NULL here would be a list changed underneath) */
         const GalItem *found = find(name);
         if (found)
@@ -417,7 +621,10 @@ static bool do_next_item(void)
     if (!name[0])
         return false;
     if (needInfo) {
-        read_info(&copy);
+        if (gal_is_shot(&copy))
+            read_shot_info(&copy);
+        else
+            read_info(&copy);
         LightLock_Lock(&g_lock);
         GalItem *it = find(name);
         if (it) {
@@ -431,6 +638,7 @@ static bool do_next_item(void)
             it->fps = copy.fps;
             it->durationMs = copy.durationMs;
             it->dropped = copy.dropped;
+            it->parts = copy.parts;
             it->info = true;
             g_list.version++;
         }
@@ -438,7 +646,9 @@ static bool do_next_item(void)
         return true;
     }
     u16 *thumb = malloc(GAL_THUMB_W * GAL_THUMB_H * 2);
-    const int got = thumb ? scan_keys(name, 1, g_frame, got_thumb, thumb) : 0;
+    const int shotWant = copy.parts & 1 ? 1 : 2;   /* a screenshot: its top screen, else its bottom one */
+    const int got = !thumb ? 0 : gal_is_shot(&copy) ? scan_shot(&copy, shotWant, g_frame, got_thumb, thumb) != 0
+                                                      : scan_keys(name, 1, g_frame, got_thumb, thumb);
     LightLock_Lock(&g_lock);
     GalItem *it = find(name);
     if (it) {

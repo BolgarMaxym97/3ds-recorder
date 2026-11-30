@@ -7,6 +7,8 @@
  *   GET /api/rec        that recording: name, size, length, screens, sound, closed properly,
  *                       plus the page's language, the app version and the console
  *   GET /rec/<name>     the recording, with Range (the page downloads 2-3 pieces at once)
+ *   GET /shot/<0|1>     a screenshot instead (2.1): its files, the top screen's (or the only one)
+ *                       and the bottom one's (Rosalina's come as two); /api/rec says "kind":"shot"
  *   GET /rec/<stem>.mp4 the MP4 the console prepared from it (prepare.c), once it is ready;
  *                       /api/rec says how far that is ("prep", "prepPct" in 1/1000, "mp4" bytes)
  *   GET /api/log?m=...  a line from the page into app.log (what the phone did: remote testing)
@@ -37,8 +39,10 @@ typedef struct {
     u32 lastActivityMs;   /* osGetTime() & 0xFFFFFFFF of the last request or byte sent */
 } ServerStats;
 
-/* name: the recording to offer; lang: "en" / "uk" for the page; version and console are shown on it. */
-ServerState server_start(const char *name, const char *lang, const char *version, bool new3ds);
+/* name: the recording to offer; lang: "en" / "uk" for the page; version and console are shown on it.
+   shot: a screenshot's files instead (SD paths, [1] NULL or "" when it has one), NULL for a recording;
+   `name` then is its Gallery name. */
+ServerState server_start(const char *name, const char *const *shot, const char *lang, const char *version, bool new3ds);
 void server_stop(void);
 void server_stats(ServerStats *out);
 

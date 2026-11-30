@@ -223,6 +223,21 @@ bool recorder_take_system_stop(char *name, size_t cap, bool *game)
     return got > 0;
 }
 
+bool recorder_take_reboot(u64 maxMs)
+{
+    const FS_Path p = fsMakePath(PATH_ASCII, "/3ds/recorder/.reboot");
+    Handle f = 0;
+    if (R_FAILED(FSUSER_OpenFile(&f, g_sd, p, FS_OPEN_READ, 0)))
+        return false;
+    char buf[24] = {0};
+    u32 got = 0;
+    FSFILE_Read(f, &got, 0, buf, sizeof(buf) - 1);
+    FSFILE_Close(f);
+    FSUSER_DeleteFile(g_sd, p);
+    const u64 at = strtoull(buf, NULL, 10), now = osGetTime();
+    return got && at && now >= at && now - at < maxMs;
+}
+
 int recorder_take_recovered(char *name, size_t cap)
 {
     int n = 0;
@@ -274,6 +289,10 @@ static void Status(RecStatus *out, bool beat)
         }
         if (s->version >= 4)
             out->autoState = s->autoState;
+        if (s->version >= 5) {
+            out->shots = s->shots;
+            snprintf(out->lastShot, sizeof(out->lastShot), "%.31s", (const char *)s->lastShot);
+        }
         UnmapShared();
     }
     svcCloseHandle(m);

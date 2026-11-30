@@ -58,6 +58,11 @@
       consoleMp4: 'the console\'s MP4', toPc: 'Long recordings? Faster on a computer: put the SD card in and open bolgarmaxym97.github.io/3ds-recorder',
       reconnect: 'Waiting for the console… Is its lid open and the Download screen on? The page goes on by itself.',
       anotherNow: 'YouTube, Editing or Discord? Pick it now: this phone makes it from the recording, the console’s MP4 is not waited for.',
+      saveImg: 'Save the image',
+      shotIos: 'Tap “Save the image”, or touch and hold the picture → Add to Photos.',
+      shotAndroid: 'Tap “Save the image”: it goes to Downloads and shows up in the Gallery.',
+      shotOther: 'Tap “Save the image”: it goes to your downloads folder.',
+      rawBmp: 'or the original BMP',
     },
     uk: {
       mb: 'МБ', gb: 'ГБ', length: 'Тривалість', size: 'Розмір', eta: 'Час передачі', s1: 'Завантаження з консолі', s2: 'Робимо відео',
@@ -104,6 +109,11 @@
       toPc: 'Довгі записи? На комп\'ютері швидше: вставте SD-карту й відкрийте bolgarmaxym97.github.io/3ds-recorder',
       reconnect: 'Чекаю на консоль… Кришка відкрита, екран «Завантажити» відкритий? Сторінка продовжить сама.',
       anotherNow: 'YouTube, монтаж чи Discord? Оберіть зараз: телефон зробить це з запису, без очікування MP4 з консолі.',
+      saveImg: 'Зберегти зображення',
+      shotIos: 'Натисніть «Зберегти зображення» або утримуйте палець на картинці → «Додати у Фото».',
+      shotAndroid: 'Натисніть «Зберегти зображення»: воно буде в Завантаженнях і з\'явиться в Галереї.',
+      shotOther: 'Натисніть «Зберегти зображення»: воно буде в папці завантажень.',
+      rawBmp: 'або оригінальний BMP',
     },
     es: {
       mb: 'MB', gb: 'GB', length: 'Duración', size: 'Tamaño', eta: 'Tiempo de transferencia', s1: 'Descarga desde la consola', s2: 'Creación del video',
@@ -150,6 +160,11 @@
       toPc: '¿Grabaciones largas? En un ordenador es más rápido: pon la tarjeta SD y abre bolgarmaxym97.github.io/3ds-recorder',
       reconnect: 'Esperando a la consola… ¿Está abierta y en la pantalla “Descargar”? La página sigue sola.',
       anotherNow: '¿YouTube, Edición o Discord? Elígelo ya: este móvil lo hace desde la grabación, sin esperar el MP4 de la consola.',
+      saveImg: 'Guardar la imagen',
+      shotIos: 'Toca «Guardar la imagen», o mantén pulsada la imagen → Añadir a Fotos.',
+      shotAndroid: 'Toca «Guardar la imagen»: va a Descargas y aparece en la Galería.',
+      shotOther: 'Toca «Guardar la imagen»: va a tu carpeta de descargas.',
+      rawBmp: 'o el BMP original',
     },
     pt: {
       mb: 'MB', gb: 'GB', length: 'Duração', size: 'Tamanho', eta: 'Tempo de transferência', s1: 'Download do console', s2: 'Criação do vídeo',
@@ -196,6 +211,11 @@
       toPc: 'Gravações longas? No computador é mais rápido: coloque o cartão SD e abra bolgarmaxym97.github.io/3ds-recorder',
       reconnect: 'Aguardando o console… Ele está aberto e na tela “Baixar”? A página continua sozinha.',
       anotherNow: 'YouTube, Edição ou Discord? Escolha agora: este celular faz a partir da gravação, sem esperar o MP4 do console.',
+      saveImg: 'Salvar a imagem',
+      shotIos: 'Toque em “Salvar a imagem” ou mantenha o dedo na imagem → Adicionar a Fotos.',
+      shotAndroid: 'Toque em “Salvar a imagem”: ela vai para Downloads e aparece na Galeria.',
+      shotOther: 'Toque em “Salvar a imagem”: ela vai para a pasta de downloads.',
+      rawBmp: 'ou o BMP original',
     },
     it: {
       mb: 'MB', gb: 'GB', length: 'Durata', size: 'Dimensione', eta: 'Tempo di trasferimento', s1: 'Download dalla console', s2: 'Creazione del video',
@@ -242,6 +262,11 @@
       toPc: 'Registrazioni lunghe? Su un computer è più veloce: inserisci la scheda SD e apri bolgarmaxym97.github.io/3ds-recorder',
       reconnect: 'In attesa della console… È aperta e sulla schermata “Scarica”? La pagina riprende da sola.',
       anotherNow: 'YouTube, Montaggio o Discord? Sceglilo ora: questo telefono lo crea dalla registrazione, senza aspettare l’MP4 della console.',
+      saveImg: 'Salva l\'immagine',
+      shotIos: 'Tocca «Salva l\'immagine», o tieni premuta l\'immagine → Aggiungi a Foto.',
+      shotAndroid: 'Tocca «Salva l\'immagine»: va in Download e compare nella Galleria.',
+      shotOther: 'Tocca «Salva l\'immagine»: va nella cartella dei download.',
+      rawBmp: 'o il BMP originale',
     },
     fr: {
       mb: 'Mo', gb: 'Go', length: 'Durée', size: 'Taille', eta: 'Durée du transfert', s1: 'Téléchargement depuis la console',
@@ -295,6 +320,11 @@
       toPc: 'De longs enregistrements ? Plus rapide sur un ordinateur : mettez la carte SD et ouvrez bolgarmaxym97.github.io/3ds-recorder',
       reconnect: 'En attente de la console… Est-elle ouverte, sur l’écran « Télécharger » ? La page reprend toute seule.',
       anotherNow: 'YouTube, Montage ou Discord ? Choisissez maintenant : ce téléphone le crée depuis l’enregistrement, sans attendre le MP4 de la console.',
+      saveImg: 'Enregistrer l\'image',
+      shotIos: 'Touchez « Enregistrer l\'image », ou maintenez le doigt sur l\'image → Ajouter à Photos.',
+      shotAndroid: 'Touchez « Enregistrer l\'image » : elle va dans Téléchargements et apparaît dans la Galerie.',
+      shotOther: 'Touchez « Enregistrer l\'image » : elle va dans votre dossier de téléchargements.',
+      rawBmp: 'ou le BMP d\'origine',
     },
     de: {
       mb: 'MB', gb: 'GB', length: 'Dauer', size: 'Größe', eta: 'Übertragungsdauer', s1: 'Download von der Konsole', s2: 'Video erstellen',
@@ -341,6 +371,11 @@
       toPc: 'Lange Aufnahmen? Am Computer geht es schneller: SD Card einstecken und bolgarmaxym97.github.io/3ds-recorder öffnen',
       reconnect: 'Warte auf die Konsole … Ist sie aufgeklappt und auf „Herunterladen“? Die Seite macht von selbst weiter.',
       anotherNow: 'YouTube, Schnitt oder Discord? Jetzt wählen: Dieses Handy erstellt es aus der Aufnahme, ohne auf das MP4 der Konsole zu warten.',
+      saveImg: 'Bild speichern',
+      shotIos: 'Tippe auf „Bild speichern“ oder halte das Bild gedrückt → Zu Fotos hinzufügen.',
+      shotAndroid: 'Tippe auf „Bild speichern“: Es landet in Downloads und erscheint in der Galerie.',
+      shotOther: 'Tippe auf „Bild speichern“: Es landet in deinem Download-Ordner.',
+      rawBmp: 'oder das Original-BMP',
     },
     'zh-Hans': {
       mb: 'MB', gb: 'GB', length: '时长', size: '大小', eta: '传输时间', s1: '从主机下载', s2: '生成视频',
@@ -387,6 +422,11 @@
       toPc: '录像很长？在电脑上更快：插入SD卡并打开bolgarmaxym97.github.io/3ds-recorder',
       reconnect: '正在等待主机……主机是否打开并停留在“下载”画面？页面会自动继续。',
       anotherNow: '需要 YouTube、剪辑或 Discord 版本？现在就选：手机直接从录像制作，无需等待主机的 MP4。',
+      saveImg: '保存图片',
+      shotIos: '点“保存图片”，或长按图片 → 添加到“照片”。',
+      shotAndroid: '点“保存图片”：图片会存到“下载”，并出现在相册中。',
+      shotOther: '点“保存图片”：图片会存到下载文件夹。',
+      rawBmp: '或原始BMP',
     },
     'zh-Hant': {
       mb: 'MB', gb: 'GB', length: '長度', size: '大小', eta: '傳輸時間', s1: '從主機下載', s2: '製作影片',
@@ -433,6 +473,11 @@
       toPc: '錄影很長？在電腦上更快：插入SD卡並開啟bolgarmaxym97.github.io/3ds-recorder',
       reconnect: '正在等待主機……主機是否打開並停留在「下載」畫面？頁面會自動繼續。',
       anotherNow: '需要 YouTube、剪輯或 Discord 版本？現在就選：手機直接從錄影製作，無需等待主機的 MP4。',
+      saveImg: '儲存圖片',
+      shotIos: '點「儲存圖片」，或長按圖片 → 加入「照片」。',
+      shotAndroid: '點「儲存圖片」：圖片會存到「下載」，並出現在相簿中。',
+      shotOther: '點「儲存圖片」：圖片會存到下載資料夾。',
+      rawBmp: '或原始 BMP',
     },
     ja: {
       mb: 'MB', gb: 'GB', length: '長さ', size: 'サイズ', eta: '転送時間', s1: '本体からダウンロード', s2: '動画を作成',
@@ -479,6 +524,11 @@
       toPc: '長い録画は？パソコンのほうが速い：SDカードを入れてbolgarmaxym97.github.io/3ds-recorderを開いてください',
       reconnect: '本体を待っています… 本体を開いて「ダウンロード」の画面にしていますか？ページは自動で続きます。',
       anotherNow: 'YouTube・編集用・Discord用が必要なら今選んでください：このスマートフォンが録画から作るので、本体のMP4を待ちません。',
+      saveImg: '画像を保存',
+      shotIos: '「画像を保存」をタップするか、画像を長押し →「写真に追加」。',
+      shotAndroid: '「画像を保存」をタップすると、ダウンロードに保存され、ギャラリーに表示されます。',
+      shotOther: '「画像を保存」をタップすると、ダウンロードフォルダに保存されます。',
+      rawBmp: 'または元のBMP',
     },
   };
   let L = TEXT.en;
@@ -1362,6 +1412,8 @@
     document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
     if (info.name !== name || !info.ok) { fail(t('notFound')); return; }
     $('console').textContent = info.console || '';
+    if (info.kind === 'shot') { shotMain(); return; }
+    $('steps').hidden = false; // (hidden until the page knows it is a recording, not a screenshot)
     $('when').textContent = when(name);
     $('fname').textContent = name;
     $('len').textContent = clock(info.ms / 1000);
@@ -1380,6 +1432,99 @@
       $('versions').querySelector('small').textContent = t('anotherNow');
       consoleVideo();
     } else browserVideo();
+  }
+
+  /* ------------------------------------------------------------ a screenshot (2.1) */
+
+  // The console offers a screenshot instead of a recording (/api/rec "kind":"shot"): its BMP files
+  // (/shot/0, and /shot/1 for Rosalina's bottom screen), shown and saved as one PNG made here.
+  function shotStamp(n) { // Rosalina's 2026-11-30_18-05-09.412 as ours, 20261130_180509
+    const m = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})/.exec(n || '');
+    return m ? `${m[1]}${m[2]}${m[3]}_${m[4]}${m[5]}${m[6]}` : n;
+  }
+  function loadImage(url) {
+    return new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('image')); im.src = url; });
+  }
+  async function shotMain() {
+    for (const id of ['stats', 'versions', 'toPc', 'preview', 'sd', 's2', 's3']) $(id).hidden = true;
+    $('steps').hidden = false; // one step: the download, with its bar
+    step(1, 'on', 0, '0%');
+    const stamp = shotStamp(name);
+    $('when').textContent = when(stamp);
+    $('fname').textContent = name;
+    report(`screenshot ${name}: ${info.files} file(s), ${info.size + info.size1} B`);
+    try {
+      const pics = [];
+      const total = (info.size || 0) + (info.size1 || 0);
+      let got = 0;
+      for (let i = 0; i < info.files; i++) {
+        const r = await fetch(keyed('/shot/' + i), { cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const parts = [];
+        if (r.body && r.body.getReader) { // the bar moves as the bytes come (the console's Wi-Fi is slow)
+          const rd = r.body.getReader();
+          for (;;) {
+            const { done, value } = await rd.read();
+            if (done) break;
+            parts.push(value);
+            got += value.length;
+            if (total) step(1, 'on', got * 100 / total, Math.floor(got * 100 / total) + '%');
+          }
+        } else parts.push(new Uint8Array(await r.arrayBuffer()));
+        pics.push(await loadImage(URL.createObjectURL(new Blob(parts, { type: 'image/bmp' }))));
+      }
+      step(1, 'done', 100, t('ready'));
+      // one picture: the top screen over the bottom one, centred (as the recorder's own)
+      const c = document.createElement('canvas');
+      const two = pics.length > 1;
+      c.width = Math.max(...pics.map((p) => p.naturalWidth));
+      c.height = pics.reduce((h, p) => h + p.naturalHeight, 0);
+      const g = c.getContext('2d');
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, c.width, c.height);
+      let y = 0;
+      for (const p of pics) { g.drawImage(p, (c.width - p.naturalWidth) / 2, y); y += p.naturalHeight; }
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      if (!blob) throw new Error('png');
+      offerShot(blob, stamp, two);
+    } catch (e) {
+      report('screenshot failed: ' + why(e));
+      fail(t('lost'), main);
+    }
+  }
+  function offerShot(blob, stamp, two) {
+    const href = URL.createObjectURL(blob);
+    const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(stamp) || [];
+    const fname = m[0] ? `3DS ${m[1]}-${m[2]}-${m[3]} ${m[4]}-${m[5]}-${m[6]}.png` : 'screenshot.png';
+    let img = $('shotImg');
+    if (!img) {
+      img = document.createElement('img');
+      img.id = 'shotImg';
+      img.style.cssText = 'width:100%;image-rendering:pixelated;border-radius:12px;background:#000;display:block';
+      $('preview').before(img);
+    }
+    img.src = href;
+    img.alt = fname;
+    const save = $('save');
+    save.href = href;
+    save.download = fname;
+    save.textContent = t('saveImg') + ' · ' + mb(blob.size);
+    $('howto').textContent = isIOS ? t('shotIos') : isAndroid ? t('shotAndroid') : t('shotOther');
+    $('result').hidden = false;
+    const raw = $('raw');
+    raw.href = keyed('/shot/0');
+    raw.download = fname.replace(/\.png$/, two ? ' top.bmp' : '.bmp'); // (Rosalina's two: the top one)
+    raw.textContent = t('rawBmp');
+    const file = typeof File !== 'undefined' ? new File([blob], fname, { type: 'image/png' }) : null;
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      const b = document.createElement('button');
+      b.className = 'secondary share';
+      b.textContent = t('share');
+      b.onclick = () => navigator.share({ files: [file] }).then(() => report('shared'), (e) => report('share: ' + why(e)));
+      save.after(b);
+    }
+    save.addEventListener('click', () => report('screenshot saved'));
+    report(`offer ${fname}: ${blob.size} B`);
   }
 
   /* ------------------------------------------------------------ local mode: a file on the computer */

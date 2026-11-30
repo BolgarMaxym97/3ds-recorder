@@ -40,6 +40,11 @@ typedef struct {
     bool lidWork;     /* lid_work=on (the default): this app's background work goes on with the lid closed (lid.h) */
     bool updates;     /* updates=on (the default): the app asks for a newer version when it starts (update.h) */
     bool stats;       /* stats=on (the default): new log lines go to the developer when the app starts (stats.h) */
+    bool shots;       /* screenshots=on (the default, 2.1): the screenshot hotkey works */
+    char shotHotkey[48]; /* screenshot_hotkey: takes a screenshot, e.g. Y+SELECT */
+    bool shotHotkeySet;  /* config.ini has screenshot_hotkey= (2.1's first start writes one: app.c shot_hotkey_migrate) */
+    int shotScreens;  /* screenshot_screens: SCREENS_* (both: one 400 x 480 picture) */
+    bool galDays;     /* gallery_days=on (the default): the Gallery's list in days, each under its heading */
     bool mp4Slices;   /* mp4_threads=1 (not in the app) turns it off: a New 3DS encodes MP4s on two cores (prepare.c) */
 } Config;
 

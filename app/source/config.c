@@ -60,6 +60,11 @@ void config_load(Config *c)
     c->mp4Inputs = false;
     c->prepProfile = false;
     snprintf(c->replayHotkey, sizeof(c->replayHotkey), "X+SELECT");   /* the module's default too */
+    c->shots = true;
+    snprintf(c->shotHotkey, sizeof(c->shotHotkey), "Y+SELECT");       /* the module's default too */
+    c->shotScreens = SCREENS_BOTH;
+    c->shotHotkeySet = false;
+    c->galDays = true;
     static char buf[MAX_FILE];
     bool ledSet[LED_EV_COUNT] = {false};
     LedEvent ledRead[LED_EV_COUNT];
@@ -116,6 +121,18 @@ void config_load(Config *c)
             c->mp4Slices = strcmp(v, "1") != 0;
         else if (strcasecmp(line, "replay_hotkey") == 0 && *v)
             snprintf(c->replayHotkey, sizeof(c->replayHotkey), "%s", v);
+        else if (strcasecmp(line, "screenshots") == 0)
+            c->shots = strcasecmp(v, "off") != 0;
+        else if (strcasecmp(line, "screenshot_hotkey") == 0 && *v) {
+            snprintf(c->shotHotkey, sizeof(c->shotHotkey), "%s", v);
+            c->shotHotkeySet = true;
+        }
+        else if (strcasecmp(line, "screenshot_screens") == 0)
+            c->shotScreens = strcasecmp(v, "top") == 0      ? SCREENS_TOP
+                             : strcasecmp(v, "bottom") == 0 ? SCREENS_BOTTOM
+                                                            : SCREENS_BOTH;
+        else if (strcasecmp(line, "gallery_days") == 0)
+            c->galDays = strcasecmp(v, "off") != 0;
         else if (strcasecmp(line, "replay_sec") == 0) {
             const int r = atoi(v);
             c->replaySec = r == 15 || r == 30 || r == 60 || r == 120 || r == 300 ? r : 30;
@@ -139,6 +156,7 @@ void config_load(Config *c)
     for (int i = 0; i < LED_EV_COUNT; i++)
         if (ledSet[i])
             c->ledEv[i] = ledRead[i];
+    ledcfg_shot_follows(c->ledEv, ledSet);
 }
 
 bool config_set_many(const char *const *keys, const char *const *values, int count)

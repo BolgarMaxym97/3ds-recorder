@@ -58,6 +58,10 @@
 #define COL_REPLAY      RGBA(0x4C, 0xC3, 0xFF, 0xFF)
 #define COL_REPLAY_BG   RGBA(0x14, 0x30, 0x3F, 0xFF)
 #define COL_REPLAY_SOFT RGBA(0x7F, 0xD4, 0xFF, 0xFF)
+/* screenshots (2.1): violet, apart from recording red, replay blue and the green / amber states */
+#define COL_SHOT        RGBA(0xB3, 0x8C, 0xFF, 0xFF)
+#define COL_SHOT_BG     RGBA(0x2A, 0x20, 0x40, 0xFF)
+#define COL_SHOT_SOFT   RGBA(0xCF, 0xB8, 0xFF, 0xFF)
 #define COL_FOCUS       COL_TEXT
 
 typedef enum { FONT_REG, FONT_BOLD } FontWeight;
@@ -68,11 +72,13 @@ typedef enum {
     /* Redesign 2.0 */
     ICON_REC, ICON_REPLAY, ICON_GEAR, ICON_LED, ICON_DOWNLOAD, ICON_UPDATE, ICON_GLOBE, ICON_CLOCK,
     ICON_BLOCK, ICON_STOP, ICON_SD, ICON_HELP, ICON_BOLT,
+    /* 2.1 */
+    ICON_CAMERA,
 } Icon;
 
 /* How a 3DS button glyph is drawn: as a key to press (light), greyed (a hotkey that does nothing
    now), or tinted (a hotkey that is not allowed, the buttons lit on the console picture). */
-typedef enum { BTN_NORMAL, BTN_MUTED, BTN_WARN, BTN_REC, BTN_REPLAY } BtnStyle;
+typedef enum { BTN_NORMAL, BTN_MUTED, BTN_WARN, BTN_REC, BTN_REPLAY, BTN_SHOT } BtnStyle;
 
 bool ui_init(void);
 void ui_exit(void);

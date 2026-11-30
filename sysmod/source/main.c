@@ -38,6 +38,7 @@
 #include "plgring.h"
 #include "appletguard.h"
 #include "ledcfg.h"
+#include "bmp.h"
 
 /* Luma custom SVCs (csvc.s) */
 Result svcControlMemoryUnsafe(u32 *out, u32 addr0, u32 size, MemOp op, MemPerm perm);
@@ -57,6 +58,7 @@ Result svcControlProcess(Handle process, u32 op, u32 varg2, u32 varg3);         
 #define INFO_MAGIC     0x49443352u                /* "R3DI" */
 #define INFO_EVERY_US  5000000u
 #define STOPPED_FS     DIR_FS "/.system_stop"     /* the recording the system's power-off / reboot stopped (the app tells) */
+#define REBOOT_FS      DIR_FS "/.reboot"          /* osGetTime() of a reboot that was no power-off (a game's memory mode): the app keeps Replay on */
 #define DIR_SD         "sdmc:/3ds/recorder"
 #define CONFIG_SD      DIR_SD "/config.ini"
 #define LOG_SD         DIR_SD "/recorder.log"
@@ -225,11 +227,15 @@ typedef struct {
     bool inputs;     /* inputs=on (the default): the buttons pressed go into the recording (R3DI, InputPoll) */
     u32 replaySec;   /* replay_sec: a clip's length, 15 / 30 / 60 / 120 / 300 (ReplayBytes) */
     bool mainBottom; /* main_screen=bottom: with both screens, the bottom one keeps its frames first (PollScreens) */
+    bool shots;      /* screenshots=on (the default, 2.1): shotKey takes a screenshot (Shot*) */
+    u32 shotKey;     /* screenshot_hotkey: KEY_* mask */
+    bool shotTop, shotBottom;   /* screenshot_screens: both (the default), top or bottom */
 } Config;
 
 static Config g_cfg = { .o3dsCore = -1, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
                         .audioDebug = false, .maxFileMb = REC_MAX_FILE_MB, .huff = false, .intra = false, .lossless = false, .c420 = -1, .codecArm = -1, .bench = false, .n3dsBoost = true, .abTest = false,
                         .replay = false, .saveKey = KEY_X | KEY_SELECT, .inputs = true, .replaySec = 30, .mainBottom = false,
+                        .shots = true, .shotKey = KEY_Y | KEY_SELECT, .shotTop = true, .shotBottom = true,
 #ifdef REC_TESTBUILD
                         .n3dsTest = true,
 #endif
@@ -249,7 +255,7 @@ static const char *ScreensName(void)
 
 volatile RecShared g_shared __attribute__((aligned(0x1000), used)) = {
     REC_SHARED_MAGIC, REC_SHARED_VERSION, REC_STATE_STARTING, REC_CMD_NONE,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF, 0, { 0 },
 };
 
 /* ------------------------------------------------------------------ init */
@@ -461,6 +467,7 @@ static void InitFs(void)
     FSUSER_CreateDirectory(g_sd, fsMakePath(PATH_ASCII, "/3ds"), 0);
     FSUSER_CreateDirectory(g_sd, fsMakePath(PATH_ASCII, DIR_FS), 0);
     FSUSER_CreateDirectory(g_sd, fsMakePath(PATH_ASCII, REC_DIR_FS), 0);
+    FSUSER_CreateDirectory(g_sd, fsMakePath(PATH_ASCII, DIR_FS "/screenshots"), 0);
     /* a log that only grows would fill the card over months: the previous part is kept once */
     Handle f = 0;
     u64 size = 0;
@@ -664,6 +671,7 @@ static void LedSequence(const LedStep *steps, u32 n)
 static bool g_ledReplay;   /* the replay buffer runs: what the LED goes back to after a signal */
 static u64 g_ledPreviewEnd;   /* osGetTime() ms: a preview from the app (LED Studio) ends then */
 static void LedReplay(void);
+static void LedRecording(void);
 
 /* Called from the main loop (every 2-50 ms). */
 static void LedTick(void)
@@ -685,6 +693,8 @@ static void LedTick(void)
     g_ledSeqLen = 0;
     if (g_ledReplay)
         LedReplay();
+    else if (g_recording && !g_ledPreviewEnd)   /* a screenshot's signal during a recording (2.1): its light again */
+        LedRecording();
     else
         LedOff();
 }
@@ -839,9 +849,9 @@ static void LoadConfig(void)
         v[strcspn(v, "\r\n;#")] = 0;
         for (size_t l = strlen(v); l && (v[l - 1] == ' ' || v[l - 1] == '\t'); l--)
             v[l - 1] = 0;
-        if (strcasecmp(p, "hotkey") == 0 || strcasecmp(p, "replay_hotkey") == 0)
+        if (strcasecmp(p, "hotkey") == 0 || strcasecmp(p, "replay_hotkey") == 0 || strcasecmp(p, "screenshot_hotkey") == 0)
         {
-            const bool save = strcasecmp(p, "replay_hotkey") == 0;
+            const bool save = strcasecmp(p, "replay_hotkey") == 0, shot = strcasecmp(p, "screenshot_hotkey") == 0;
             u32 mask = 0;
             for (char *tok = strtok(v, "+ \t"); tok; tok = strtok(NULL, "+ \t"))
                 mask |= KeyByName(tok);
@@ -849,13 +859,22 @@ static void LoadConfig(void)
                games hardly use them, issue #37) */
             if (__builtin_popcount(mask) < ((mask & (KEY_ZL | KEY_ZR)) ? 1 : 2))
                 mask = 0;
-            if (mask && save)
+            if (mask && shot)
+                g_cfg.shotKey = mask;
+            else if (mask && save)
                 g_cfg.saveKey = mask;
             else if (mask)
                 g_cfg.hotkey = mask;
         }
         else if (strcasecmp(p, "replay") == 0)
             g_cfg.replay = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(p, "screenshots") == 0)
+            g_cfg.shots = strcasecmp(v, "off") != 0;
+        else if (strcasecmp(p, "screenshot_screens") == 0)
+        {
+            g_cfg.shotTop = strcasecmp(v, "bottom") != 0;
+            g_cfg.shotBottom = strcasecmp(v, "top") != 0;
+        }
         else if (strcasecmp(p, "replay_sec") == 0)
         {
             const u32 r = (u32)atoi(v);
@@ -937,6 +956,7 @@ static void LoadConfig(void)
     for (int i = 0; i < LED_EV_COUNT; i++)
         if (ledSet[i])
             g_cfg.ledEv[i] = ledRead[i];
+    ledcfg_shot_follows(g_cfg.ledEv, ledSet);
 }
 
 /* ------------------------------------------------------------------ big buffers */
@@ -1010,8 +1030,13 @@ static void *BigAllocChunked(u32 size, u32 margin)
 
 static u32 g_bigLow = BIG_VA;   /* below it already given back (ReleaseEncoderMemory) */
 
+static u8 *g_shotRecBuf[2];   /* screenshots during a recording: a still screen's frame, DMA'd (kept to its end) */
+static u32 g_shotRecCap[2];
+
 static void BigFreeAll(void)
 {
+    g_shotRecBuf[0] = g_shotRecBuf[1] = NULL;   /* (that memory is given back here) */
+    g_shotRecCap[0] = g_shotRecCap[1] = 0;
     g_plgTop = 0;   /* the plugin's memory stays mapped until the game closes */
     u32 out = 0;
     if (g_bigTop > g_bigLow)
@@ -1030,6 +1055,7 @@ typedef struct {
     u32 fmt, stride, size, timeUs;
     u64 startTick;
     u32 pa;               /* the framebuffer it was read from (a game's new frame is usually in the other one) */
+    u8 packed;            /* EncodeSlot packed it to RGB565 in place (Q565): what a screenshot then reads (ShotKeep) */
 } Slot;
 
 /* Each frame's slot starts on a page (EnsureSlots: page-aligned DMA destinations), so the caps are
@@ -2087,6 +2113,7 @@ static void EncodeSlot(Slot *s, bool busy)
             return;
         stride = rows * 2;
         fmt = FB_RGB565;
+        s->packed = 1;
     }
     R3dRecHeader hd = { R3D_MAGIC_YFRAME, 0, s->timeUs, (u8)sc, (u8)s->fmt, (u16)cols };
     u32 magic = 0;
@@ -2723,7 +2750,7 @@ static void IrrstOpen(void)
         IrrstClose();
 }
 
-static bool IrrstWanted(void) { return ((g_cfg.hotkey | g_cfg.saveKey) & (KEY_ZL | KEY_ZR)) != 0; }
+static bool IrrstWanted(void) { return ((g_cfg.hotkey | g_cfg.saveKey | (g_cfg.shots ? g_cfg.shotKey : 0)) & (KEY_ZL | KEY_ZR)) != 0; }
 
 /* IRRST:Initialize (10 ms, no raw C-stick), as libctru irrstInit: the entries are updated then */
 static Result IrrstInitialize(void)
@@ -2951,6 +2978,8 @@ static void ReapDmas(void)
     }
 }
 
+static bool ShotKeep(Slot *s);
+
 /* One round of the converter: a wait, or one frame encoded. */
 static void ConverterStep(void)
 {
@@ -3044,7 +3073,8 @@ static void ConverterStep(void)
         g_encodeMaxUs[next->screen] = us;
     g_encodeSlow[next->screen] += us > 1000000u / 30u;
     g_encodeSumUs[next->screen] += us;
-    __atomic_store_n(&next->state, 0, __ATOMIC_RELEASE);
+    if (!ShotKeep(next))   /* a screenshot's frame, already encoded: held until it is written */
+        __atomic_store_n(&next->state, 0, __ATOMIC_RELEASE);
     g_convInSlot = false;
     /* only on the system core, where HOME Menu needs it: on core 2 (New 3DS) it cost ~30% of the
        converter's speed (5 ms frames), and on the game's core the converter is lowest anyway */
@@ -3437,6 +3467,7 @@ static CapResult Capture(int sc, u32 pa, u32 fmt, u32 stride, u32 timeUs, bool i
     slot->size = size;
     slot->timeUs = timeUs;
     slot->pa = pa;
+    slot->packed = 0;
     slot->startTick = Ticks();
     __atomic_store_n(&slot->state, 1, __ATOMIC_RELEASE);
     if (running + 1 > g_dmaMaxRunning)
@@ -4110,6 +4141,340 @@ static void FormatName(char *out, u32 size, u64 msSince1900)
     u32 y, m, d, sod;
     CivilTime(msSince1900, &y, &m, &d, &sod);
     snprintf(out, size, "%04lu%02lu%02lu_%02lu%02lu%02lu.r3d", y, m, d, sod / 3600, sod / 60 % 60, sod % 60);
+}
+
+/* ------------------------------------------------------------------ screenshots (2.1) */
+
+/* The screenshot hotkey: the screens as one BMP in /3ds/recorder/screenshots (codec/include/bmp.h).
+   Nothing may slow a game down for it:
+   - idle, nothing allocated until the hotkey; then one DMA a screen, as a recording takes its
+     frames (StartFrameDma), into SYSTEM memory given back once the file is written;
+   - recording (or the replay buffer): no DMA and no memory of its own; the converter keeps the next
+     frame it has encoded of each screen (its slot held, state 3) instead of freeing it;
+   - the file is written by a thread of the lowest priority on the system core, in 8 KB pieces at
+     8 KB offsets (Process9 takes unaligned writes slowly: the MP4 lesson, 2.0). */
+
+#define SHOT_DIR_FS DIR_FS "/screenshots"
+#define SHOT_WAIT_US 500000u   /* the frames a recording owes it: a still screen may give none */
+#define SHOT_IO 8192u
+
+static struct {
+    BmpScreen scr[2];
+    Slot *slot[2];             /* a recording's slots held for it */
+    u8 *own[2];                /* idle: its own buffers (BigAlloc), given back when written */
+    u64 ms1900;                /* when the hotkey was pressed */
+} g_shot;
+static Thread g_shotThread;
+static volatile bool g_shotWritten, g_shotAbort;
+static bool g_shotOk;
+/* recording: the screens (bit 0 top) whose next encoded frame the converter keeps (g_shotWant, a
+   bit cleared when one claims it) and has kept (g_shotGot, set once slot and scr are filled in):
+   the main thread uses a screen only when both say so */
+static volatile u32 g_shotWant, g_shotGot;
+static u32 g_shotAsked, g_shotClaimed;
+static bool g_shotClosing;
+static u64 g_shotAskTick;         /* recording: when they were asked for (0: not waiting) */
+static char g_shotName[32];
+static u32 g_shotMs;
+static u8 g_shotIo[SHOT_IO], g_shotRow[400u * 3u];
+
+/* the converter, after encoding a frame: keeps its slot when a screenshot wants this screen */
+static bool ShotKeep(Slot *s)
+{
+    const u32 sc = s->screen & 1u, bit = 1u << sc;
+    if (!(__atomic_load_n(&g_shotWant, __ATOMIC_ACQUIRE) & bit) ||
+        !(__atomic_fetch_and(&g_shotWant, ~bit, __ATOMIC_ACQ_REL) & bit))
+        return false;
+    /* packed in place for Q565 (EncodeSlot): RGB565 columns now; else as it was read */
+    const u32 fmt = s->packed ? FB_RGB565 : s->fmt, stride = s->packed ? 240u * 2u : s->stride;
+    __atomic_store_n(&s->state, 3, __ATOMIC_RELEASE);
+    g_shot.slot[sc] = s;
+    g_shot.scr[sc] = (BmpScreen){ s->buf, fmt, sc ? 320u : 400u, stride, s->wide };
+    __atomic_fetch_or(&g_shotGot, bit, __ATOMIC_RELEASE);
+    return true;
+}
+
+static bool ShotPut(Handle f, u64 *off, u32 *fill, const u8 *p, u32 n)
+{
+    while (n)
+    {
+        const u32 k = n < SHOT_IO - *fill ? n : SHOT_IO - *fill;
+        memcpy(g_shotIo + *fill, p, k);
+        *fill += k, p += k, n -= k;
+        if (*fill == SHOT_IO)
+        {
+            u32 done = 0;
+            if (R_FAILED(FSFILE_Write(f, &done, *off, g_shotIo, SHOT_IO, 0)) || done != SHOT_IO)
+                return false;
+            *off += SHOT_IO;
+            *fill = 0;
+        }
+    }
+    return true;
+}
+
+static void ShotMain(void *arg)
+{
+    (void)arg;
+    const u64 t0 = Ticks();
+    u32 w = 0, h = 0;
+    bmp_shot_size(&g_shot.scr[0], &g_shot.scr[1], &w, &h);
+    bool ok = w && h && g_sd;
+    char path[96] = "";
+    Result rc = -1;
+    if (ok)   /* (the folder taken away since the start: made again) */
+        FSUSER_CreateDirectory(g_sd, fsMakePath(PATH_ASCII, SHOT_DIR_FS), 0);
+    /* a free name: two in one second take the next one (as recordings do); its whole size at once */
+    const u64 size = BMP_HEADER + (u64)w * 3u * h;
+    for (u32 i = 0; ok && i < 10 && R_FAILED(rc); i++)
+    {
+        FormatName(g_shotName, sizeof(g_shotName), g_shot.ms1900 + 1000ull * i);
+        memcpy(g_shotName + 16, "bmp", 3);   /* yyyymmdd_hhmmss.bmp */
+        snprintf(path, sizeof(path), SHOT_DIR_FS "/%s", g_shotName);
+        rc = FSUSER_CreateFile(g_sd, fsMakePath(PATH_ASCII, path), 0, size);
+    }
+    Handle f = 0;
+    ok = ok && R_SUCCEEDED(rc) && R_SUCCEEDED(FSUSER_OpenFile(&f, g_sd, fsMakePath(PATH_ASCII, path), FS_OPEN_WRITE, 0));
+    u64 off = 0;
+    u32 fill = 0;
+    if (ok)
+    {
+        u8 hdr[BMP_HEADER];
+        bmp_header(hdr, w, h);
+        ok = ShotPut(f, &off, &fill, hdr, sizeof(hdr));
+    }
+    /* row by row; HOME, a recording's stop for HOME, a power-off or the exit stop it (g_shotAbort) */
+    for (u32 k = 0; ok && k < h; k++)
+        ok = !g_shotAbort && !g_powerOffQuiet && bmp_shot_row(g_shotRow, &g_shot.scr[0], &g_shot.scr[1], k) &&
+             ShotPut(f, &off, &fill, g_shotRow, w * 3u);
+    if (ok && fill)
+    {
+        u32 done = 0;
+        ok = R_SUCCEEDED(FSFILE_Write(f, &done, off, g_shotIo, fill, 0)) && done == fill;
+    }
+    if (f)
+        FSFILE_Close(f);
+    if (!ok && path[0] && R_SUCCEEDED(rc) && !g_powerOffQuiet)   /* (powering off: the card is left alone) */
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, path));
+    g_shotOk = ok;
+    g_shotMs = TicksToUs(Ticks() - t0) / 1000u;
+    __atomic_store_n(&g_shotWritten, true, __ATOMIC_RELEASE);
+}
+
+/* gives back what the screenshot held: the recording's slots, its own memory (idle only) */
+static void ShotRelease(void)
+{
+    __atomic_store_n(&g_shotWant, 0, __ATOMIC_RELEASE);
+    g_shotAskTick = 0;
+    g_shotClosing = false;
+    for (int sc = 0; sc < 2; sc++)
+    {
+        if (g_shot.slot[sc])
+            __atomic_store_n(&g_shot.slot[sc]->state, 0, __ATOMIC_RELEASE);
+        g_shot.slot[sc] = NULL;
+    }
+    if ((g_shot.own[0] || g_shot.own[1]) && !g_recording)
+        BigFreeAll();
+    g_shot.own[0] = g_shot.own[1] = NULL;
+    memset(g_shot.scr, 0, sizeof(g_shot.scr));
+}
+
+static bool ShotBusy(void) { return g_shotThread || g_shotAskTick; }
+
+static void ShotFail(const char *why)
+{
+    Log("screenshot: not taken (%s)", why);
+    ShotRelease();
+    LedSignal(LED_EV_ERROR);
+}
+
+static void ShotWrite(void)
+{
+    g_shotAskTick = 0;
+    g_shotClosing = false;
+    if (!g_shot.scr[0].px && !g_shot.scr[1].px)
+    {
+        ShotFail("no screen could be read");
+        return;
+    }
+    g_shotWritten = g_shotAbort = false;
+    g_shotThread = threadCreate(ShotMain, NULL, 8 * KB, 0x3F, 1, false);
+    if (!g_shotThread)
+        ShotFail("no thread");
+    else
+        LedSignal(LED_EV_SHOT);   /* the picture is taken now; the file follows (an error: red later) */
+}
+
+/* One screen's current frame by a DMA of its own, as a recording takes one (StartFrameDma), into
+   `buf` (cap bytes); false: not now (not readable, no room, the DMA failed or took too long). */
+static bool ShotDma(int sc, u8 *buf, u32 cap)
+{
+    const u32 base = PDC_VA(sc);
+    const u32 fmt = REG32(base + 0x70), stride = REG32(base + 0x90);
+    const u32 cur = (REG32(base + 0x78) & 1u) ? REG32(base + 0x6C) : REG32(base + 0x68);
+    if ((fmt & 7u) > FB_RGBA4 || stride < 240u * Bpp(fmt) || stride > 240u * 8u || (stride & 7u))
+        return false;   /* as Capture checks them */
+    const bool wide = sc == 0 && (fmt & 0x60u) == 0;
+    const u32 size = (sc == 0 ? (wide ? 800u : 400u) : 320u) * stride;
+    Handle dma = 0;
+    if (!buf || size > cap || R_FAILED(StartFrameDma(&dma, buf, sc, cur, fmt, stride, size)))
+        return false;
+    const u64 t0 = Ticks();
+    bool done = false;
+    for (;;)
+    {
+        DmaState st = DMASTATE_STARTING;
+        const Result rc = svcGetDmaState(&st, dma);
+        if ((done = R_SUCCEEDED(rc) && st == DMASTATE_DONE) || R_FAILED(rc) || TicksToUs(Ticks() - t0) > DMA_TIMEOUT_US)
+            break;
+        svcSleepThread(500 * 1000);
+    }
+    if (!done)
+        svcStopDma(dma);
+    svcCloseHandle(dma);
+    if (!done)
+        return false;
+    svcInvalidateProcessDataCache(CUR_PROCESS_HANDLE, (u32)buf, size);   /* the DMA wrote around the cache */
+    g_shot.scr[sc] = (BmpScreen){ buf, fmt, sc ? 320u : 400u, stride, wide };
+    return true;
+}
+
+/* the most a screen's frame takes (the top screen in 800 px mode at 4 bytes a pixel) */
+static u32 ShotFrameCap(int sc) { return PAGE_UP((sc ? 320u : 800u) * 240u * 4u); }
+
+typedef enum { SHOT_POLL, SHOT_FINISH, SHOT_ABORT } ShotWait;
+
+/* The main loop, each round (SHOT_POLL); before a recording starts or stops and takes its memory back
+   the screenshot is finished (SHOT_FINISH) or, for HOME and the exit, stopped (SHOT_ABORT: its
+   memory back at once, the file not kept). */
+static void ShotTick(ShotWait wait)
+{
+    if (g_shotAskTick && (wait != SHOT_POLL || !__atomic_load_n(&g_shotWant, __ATOMIC_ACQUIRE) ||
+                          TicksToUs(Ticks() - g_shotAskTick) > SHOT_WAIT_US))
+    {
+        if (!g_shotClosing)   /* what has not been claimed by now is left out */
+        {
+            const u32 left = __atomic_exchange_n(&g_shotWant, 0, __ATOMIC_ACQ_REL);
+            g_shotClaimed = g_shotAsked & ~left;
+            g_shotClosing = true;
+        }
+        /* a screen claimed is filled in a moment later (the converter, lowest priority, between two
+           stores): waited for; a poll comes back next round */
+        const u64 t0 = Ticks();
+        while ((__atomic_load_n(&g_shotGot, __ATOMIC_ACQUIRE) & g_shotClaimed) != g_shotClaimed)
+        {
+            if (wait == SHOT_POLL)
+                return;
+            if (TicksToUs(Ticks() - t0) > 2000000u)
+                break;   /* a starved converter: the recording's stop clears the slots anyway */
+            svcSleepThread(1000 * 1000);
+        }
+        if (wait != SHOT_POLL)
+        {
+            ShotRelease();
+            return;
+        }
+        /* a still screen gave no frame: one DMA of its own (not in the plugin's small memory) */
+        for (int sc = 0; sc < 2; sc++)
+        {
+            if (!(g_shotAsked & (1u << sc)) || g_shot.scr[sc].px || g_inPlg || DmasRunning() >= DMA_MAX_RUNNING)
+                continue;
+            if (!g_shotRecBuf[sc] && (g_shotRecBuf[sc] = BigAlloc(ShotFrameCap(sc))) != NULL)
+                g_shotRecCap[sc] = ShotFrameCap(sc);
+            ShotDma(sc, g_shotRecBuf[sc], g_shotRecCap[sc]);
+        }
+        ShotWrite();
+    }
+    if (!g_shotThread)
+        return;
+    if (wait == SHOT_ABORT)
+        g_shotAbort = true;
+    else if (wait == SHOT_POLL && !__atomic_load_n(&g_shotWritten, __ATOMIC_ACQUIRE))
+        return;
+    threadJoin(g_shotThread, U64_MAX);
+    threadFree(g_shotThread);
+    g_shotThread = NULL;
+    const bool top = g_shot.scr[0].px, bottom = g_shot.scr[1].px;
+    ShotRelease();
+    if (!g_shotOk)
+    {
+        Log(g_shotAbort ? "screenshot: stopped (HOME, a stop or the exit), not kept" : "screenshot: the card refused it");
+        if (!g_shotAbort)
+            LedSignal(LED_EV_ERROR);
+        return;
+    }
+    Log("screenshot %s: %s, written in %lu ms", g_shotName, top && bottom ? "both screens" : top ? "top screen" : "bottom screen",
+        g_shotMs);
+    snprintf((char *)g_shared.lastShot, sizeof(g_shared.lastShot), "%s", g_shotName);
+    g_shared.shots++;
+}
+
+/* idle: the screens' current frames, a DMA each, into SYSTEM memory of its own (never the launcher
+   plugin's, which goes when the game closes; at least KEEP_FREE left, as a recording leaves) */
+static void ShotGrabIdle(bool wantTop, bool wantBottom)
+{
+    const bool inPlg = g_inPlg;
+    const u32 keep = g_keepFree;
+    g_inPlg = false;
+    if (g_keepFree < KEEP_FREE)
+        g_keepFree = KEEP_FREE;
+    for (int sc = 0; sc < 2; sc++)
+    {
+        if (!(sc ? wantBottom : wantTop))
+            continue;
+        const u32 cap = ShotFrameCap(sc);
+        u8 *buf = BigAlloc(cap);
+        if (!buf)
+            continue;
+        g_shot.own[sc] = buf;
+        ShotDma(sc, buf, cap);
+    }
+    g_inPlg = inPlg;
+    g_keepFree = keep;
+    ShotWrite();
+}
+
+/* The hotkey. A recording's screenshot takes the frames it has just encoded (a still screen: one DMA
+   then); a screen not recorded right now is left out; none of the wanted ones recorded: the
+   recorded ones. Not once the system goes down. */
+static void ShotTake(void)
+{
+    if (g_shutdownSeen)
+        return;
+    if (ShotBusy())
+    {
+        Log("screenshot: the last one is still being written, this press is left out");
+        return;
+    }
+    memset(&g_shot, 0, sizeof(g_shot));
+    g_shot.ms1900 = osGetTime();
+    if (!g_recording)
+    {
+        ShotGrabIdle(g_cfg.shotTop, g_cfg.shotBottom);
+        return;
+    }
+    u32 want = (g_cfg.shotTop && g_cfg.top ? 1u : 0u) | (g_cfg.shotBottom && g_cfg.bottom ? 2u : 0u);
+    if (!want)
+        want = (g_cfg.top ? 1u : 0u) | (g_cfg.bottom ? 2u : 0u);
+    g_shotAsked = want;
+    g_shotClaimed = 0;
+    g_shotClosing = false;
+    __atomic_store_n(&g_shotGot, 0, __ATOMIC_RELEASE);
+    g_shotAskTick = Ticks();
+    __atomic_store_n(&g_shotWant, want, __ATOMIC_RELEASE);
+}
+
+/* the screenshot hotkey works: on, and it shares no press with the others (recording and replay
+   win: a 1.x hotkey that holds Y + SELECT keeps working as it did, the app moves this one aside) */
+static bool ShotKeyOk(void)
+{
+    const u32 k = g_cfg.shotKey, others[2] = { g_cfg.hotkey, g_cfg.saveKey };
+    if (!g_cfg.shots || !k)
+        return false;
+    for (int i = 0; i < 2; i++)
+        if (others[i] && ((k & others[i]) == k || (k & others[i]) == others[i]))
+            return false;
+    return true;
 }
 
 /* Memory regions and the application memory mode (kernel config page, APPMEMTYPE at 0x1FF80030):
@@ -5933,6 +6298,7 @@ static bool StartRecordingAs(bool replay)
 {
     if (g_shutdownSeen)   /* powering off / rebooting: nothing new */
         return false;
+    ShotTick(SHOT_FINISH);   /* a screenshot being written gives its memory back first */
     const u64 startTick = Ticks();
     const u32 growSteps0 = g_growSteps, grow0 = g_growing;
     const u32 sdFree = SdFreeMb();
@@ -6582,6 +6948,7 @@ static void PowerOffLeave(void)
 
 static void StopRecording(const char *why, bool releaseFirst)
 {
+    ShotTick(releaseFirst ? SHOT_ABORT : SHOT_FINISH);   /* the slots a screenshot holds are the recording's (HOME: at once) */
     g_savedOk = false;
     const bool replay = g_replay, saveClip = g_replay && g_saveClip;
     const u64 endUs = TicksToUs64(Ticks() - g_recStartTick);
@@ -7105,6 +7472,10 @@ int main(void)
     if (g_bootStart)   /* the console is starting (HOME Menu, or the game the launcher rebooted into) */
         CardQuietFor(30ull * 1000 * 1000);
     InitFs();
+    /* running again (the plugin after a game's reboot, launch on startup): the reboot note is not
+       needed; it stays only when nothing started the recorder and the app does it (2.1) */
+    if (g_sd)
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, REBOOT_FS));
     BootGuard();
     BootWaitServices();
     PluginTryCheck();   /* before EarlyLoader: it reads the no-plugin list */
@@ -7299,6 +7670,7 @@ int main(void)
 
     bool comboHeld = true;   /* a combo still held from the launch must not start a recording */
     bool saveHeld = true;
+    bool shotHeld = true;
     u64 replayAt = 0;        /* no try to start the replay buffer before this tick */
     u64 lastBattery = 0, lastAppCheck = 0, noAppSince = 0;
     bool homeResume = false, homeSeen = false;   /* a recording saved for HOME goes on after it */
@@ -7405,6 +7777,8 @@ int main(void)
            (2 while our launcher plugin is swapped out for HOME, 1 again in the game). */
         if (nid == 0x204)
         {
+            if (!g_recording && (g_shot.own[0] || g_shot.own[1]))   /* HOME Menu wants memory: an idle screenshot's goes now */
+                ShotTick(SHOT_ABORT);
             /* what runs at that moment: HOME in a replay buffer hung the console twice (N2DS XL and
                O3DS, 2026-11-22/23, ~5 MB SYSTEM free both times) and nothing in the log said more.
                No more memory queries than before here: svcGetSystemInfo's free memory while another
@@ -7593,6 +7967,12 @@ int main(void)
             if (gameReboot)
             {
                 WriteGameOrder(wasRecording);
+                {   /* not a power-on that follows: the app leaves Replay as it was (an extended-memory
+                       game closed and the console went back to HOME without the recorder) */
+                    char t[24];
+                    snprintf(t, sizeof(t), "%llu", (unsigned long long)osGetTime());
+                    WriteSmall(REBOOT_FS, t, strlen(t));
+                }
                 /* the plugin loader on before the recording's save, which can outlast pm's ~1.5 s */
                 LogGameOrder(wasRecording);
             }
@@ -7653,6 +8033,7 @@ int main(void)
 
         if (lidClosed && !g_recording)   /* asleep: no LED, no buttons, no screens until the lid opens */
         {
+            ShotTick(SHOT_POLL);   /* (a screenshot written as the lid closed gives its memory back)*/
             if (cmd == REC_CMD_EXIT)
                 break;
             svcSleepThread(POLL_IDLE_US * 1000ull);
@@ -7683,6 +8064,16 @@ int main(void)
         }
         else
             saveHeld = false;
+        /* the screenshot hotkey (2.1): at once too, whatever is running */
+        if ((pad & g_cfg.shotKey) == g_cfg.shotKey && g_cfg.shotKey)
+        {
+            if (!shotHeld && ShotKeyOk())
+                ShotTake();
+            shotHeld = true;
+        }
+        else
+            shotHeld = false;
+        ShotTick(SHOT_POLL);
 
         if (g_recording)
         {
@@ -7842,6 +8233,7 @@ int main(void)
         svcSleepThread(POLL_IDLE_US * 1000ull);
     }
 
+    ShotTick(SHOT_ABORT);   /* no screenshot half written at the exit */
     if (g_powerOffQuiet)   /* a power-off: the card is left as it is (a recording for RecoverCutOff) */
     {
         g_shared.state = REC_STATE_EXITED;
