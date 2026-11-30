@@ -71,11 +71,32 @@ HkProblem hk_check(uint32_t m, uint32_t other)
     return HK_OK;
 }
 
-uint32_t hk_replay_default(uint32_t rec)
+HkProblem hk_check_all(uint32_t m, const uint32_t *others, int n)
 {
-    static const char *const tries[] = {HK_REPLAY_DEFAULT, "Y+SELECT", "L+X", "R+Y"};
-    for (size_t i = 0; i < sizeof(tries) / sizeof(*tries); i++)
-        if (!hk_overlap(hk_mask(tries[i]), rec))
-            return hk_mask(tries[i]);
-    return hk_mask(HK_REPLAY_DEFAULT);
+    HkProblem p = hk_check(m, 0);
+    for (int i = 0; i < n && p == HK_OK; i++)
+        p = hk_check(m, others[i]);
+    return p;
+}
+
+static uint32_t first_free(const char *const *tries, size_t nt, uint32_t a, uint32_t b)
+{
+    for (size_t i = 0; i < nt; i++) {
+        const uint32_t m = hk_mask(tries[i]);
+        if (!hk_overlap(m, a) && !hk_overlap(m, b))
+            return m;
+    }
+    return hk_mask(tries[0]);
+}
+
+uint32_t hk_replay_default(uint32_t rec, uint32_t shot)
+{
+    static const char *const tries[] = {HK_REPLAY_DEFAULT, "Y+SELECT", "L+X", "R+Y", "UP+SELECT"};
+    return first_free(tries, sizeof(tries) / sizeof(*tries), rec, shot);
+}
+
+uint32_t hk_shot_default(uint32_t rec, uint32_t replay)
+{
+    static const char *const tries[] = {HK_SHOT_DEFAULT, "UP+SELECT", "L+Y", "R+Y", "X+SELECT"};
+    return first_free(tries, sizeof(tries) / sizeof(*tries), rec, replay);
 }

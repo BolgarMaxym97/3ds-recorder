@@ -57,9 +57,22 @@ int main(void)
     CHECK((hk_allowed(true) & HK_START) == 0);
 
     /* the replay default steps aside from the recording hotkey */
-    CHECK(hk_replay_default(hk_mask("R+SELECT")) == hk_mask("X+SELECT"));
-    CHECK(hk_replay_default(hk_mask("X+SELECT")) == hk_mask("Y+SELECT"));
-    CHECK(hk_replay_default(hk_mask("SELECT+X+Y")) == hk_mask("L+X"));
+    CHECK(hk_replay_default(hk_mask("R+SELECT"), 0) == hk_mask("X+SELECT"));
+    CHECK(hk_replay_default(hk_mask("X+SELECT"), 0) == hk_mask("Y+SELECT"));
+    CHECK(hk_replay_default(hk_mask("SELECT+X+Y"), 0) == hk_mask("L+X"));
+    /* ... and from the screenshot one */
+    CHECK(hk_replay_default(hk_mask("X+SELECT"), hk_mask("Y+SELECT")) == hk_mask("L+X"));
+    CHECK(hk_shot_default(hk_mask(HK_DEFAULT), hk_mask(HK_REPLAY_DEFAULT)) == hk_mask("Y+SELECT"));
+    CHECK(hk_shot_default(hk_mask("Y+SELECT"), hk_mask(HK_REPLAY_DEFAULT)) == hk_mask("UP+SELECT"));
+
+    /* the three defaults go together; each checked against both others */
+    const uint32_t three[3] = {hk_mask(HK_DEFAULT), hk_mask(HK_REPLAY_DEFAULT), hk_mask(HK_SHOT_DEFAULT)};
+    CHECK(hk_check_all(three[2], three, 2) == HK_OK);
+    CHECK(hk_check_all(three[0], three + 1, 2) == HK_OK);
+    CHECK(hk_check_all(HK_Y | HK_SELECT | HK_R, three, 2) == HK_ERR_OTHER); /* holds the recording one */
+    CHECK(hk_check_all(HK_L | HK_R, three, 2) == HK_ERR_LR);
+    const uint32_t unset[2] = {0, 0};
+    CHECK(hk_check_all(HK_Y | HK_SELECT, unset, 2) == HK_OK);
 
     if (fails) {
         printf("test_hotkey: %d failed\n", fails);

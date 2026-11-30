@@ -40,6 +40,41 @@ int main(void)
     CHECK(r[0] == 0xFF && r[16] == 0xFF && sm == 0);
     ledcfg_defaults(ev, 0);
     CHECK(!ev[LED_EV_REC].on && !ev[LED_EV_REPLAY].on && ev[LED_EV_SAVED].on && ev[LED_EV_ERROR].on && ev[LED_EV_READY].on);
+    /* the screenshot (2.1): a violet glow whatever led= says; a signal, so no breath */
+    CHECK(ev[LED_EV_SHOT].on && ev[LED_EV_SHOT].pattern == LED_PAT_GLOW && ev[LED_EV_SHOT].r == 0xA0 && ev[LED_EV_SHOT].b == 0xFF);
+    CHECK(!ledcfg_lasting(LED_EV_SHOT) && !ledcfg_pattern_ok(LED_EV_SHOT, LED_PAT_BREATHE));
+    {   /* 2.1: the speed of a signal; normal as 1.7, the solid one never changes */
+        LedcfgStep st2[6];
+        LedEvent g = {true, LED_PAT_GLOW, 1, 2, 3, 5, LED_SPEED_SLOW};
+        CHECK(ledcfg_signal(&g, st2) == 1 && st2[0].ms == 3000);
+        g.speed = LED_SPEED_FAST;
+        CHECK(ledcfg_signal(&g, st2) == 1 && st2[0].ms == 750);
+        g.pattern = LED_PAT_BLINK3;
+        CHECK(ledcfg_signal(&g, st2) == 5 && st2[0].ms == 150 && st2[1].ms == 100);
+        g.pattern = LED_PAT_SOLID;
+        CHECK(ledcfg_signal(&g, st2) == 1 && st2[0].ms == 1500);
+        CHECK(ledcfg_speed_applies(LED_EV_SHOT, LED_PAT_GLOW) && !ledcfg_speed_applies(LED_EV_SHOT, LED_PAT_SOLID));
+        CHECK(ledcfg_speed_applies(LED_EV_REC, LED_PAT_BREATHE) && !ledcfg_speed_applies(LED_EV_REC, LED_PAT_SOLID));
+    }
+    {   /* 2.0's Off preset (all five set off, no led_shot): no screenshot light; anything else keeps it */
+        LedEvent x[LED_EV_COUNT];
+        bool set[LED_EV_COUNT] = {true, true, true, true, true, false};
+        ledcfg_defaults(x, 2);
+        for (int i = 0; i < LED_EV_SHOT; i++)
+            x[i].on = false;
+        ledcfg_shot_follows(x, set);
+        CHECK(!x[LED_EV_SHOT].on);
+        ledcfg_defaults(x, 2);
+        x[LED_EV_REC].on = false;
+        ledcfg_shot_follows(x, set);
+        CHECK(x[LED_EV_SHOT].on);
+        set[LED_EV_SHOT] = true;
+        for (int i = 0; i < LED_EV_SHOT; i++)
+            x[i].on = false;
+        ledcfg_shot_follows(x, set);
+        CHECK(x[LED_EV_SHOT].on);
+    }
+    CHECK(ledcfg_event("led_shot") == LED_EV_SHOT && ledcfg_parse(LED_EV_SHOT, "on,blink2,00ffff,3,normal", &e));
     ledcfg_lasting_pattern(&ev[LED_EV_REC], r, g, b, &delay, &sm);
     CHECK(r[5] == 0 && g[5] == 0 && b[5] == 0);
 

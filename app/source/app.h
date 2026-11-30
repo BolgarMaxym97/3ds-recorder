@@ -19,7 +19,7 @@ typedef struct {
     int touch_y;
 } Input;
 
-typedef enum { SCR_PANEL, SCR_FIRSTRUN, SCR_HELP, SCR_SETTINGS, SCR_HOTKEY, SCR_GALLERY, SCR_PLAYER, SCR_PHONE, SCR_UNINSTALL, SCR_UNINSTALLED, SCR_GUIDE, SCR_LANG, SCR_SETGROUP, SCR_SDTEST, SCR_UPDATE, SCR_LED } Screen;
+typedef enum { SCR_PANEL, SCR_FIRSTRUN, SCR_HELP, SCR_SETTINGS, SCR_HOTKEY, SCR_GALLERY, SCR_PLAYER, SCR_PHONE, SCR_UNINSTALL, SCR_UNINSTALLED, SCR_GUIDE, SCR_LANG, SCR_SETGROUP, SCR_SDTEST, SCR_UPDATE, SCR_LED, SCR_SHOT } Screen;
 
 typedef struct {
     Screen screen, back;
@@ -67,6 +67,11 @@ typedef struct {
     bool galAutoPlay;       /* ... and play it */
     u32 playerShowUntil;    /* frame until which the player's controls stay up */
     char phoneName[32];     /* the recording offered to the phone */
+    char phoneShot[2][96];  /* or a screenshot's files (2.1): SD paths, "" none */
+    u32 shotHintUntil;      /* the screenshot viewer shows its keys until this frame */
+    bool phoneFromShot;     /* Download was opened from the viewer: back there */
+    u32 shotsSeen;          /* the module's screenshot count last seen: a new one says so */
+    u32 galShotsSeen;       /* the same, when the Gallery read its list: a new one reads it again */
     bool clipsTold;         /* "clips are being saved" was shown this session */
     u32 galClipsDone;       /* prepare_clips_done() when the gallery read its list */
     bool replayWarned;      /* "no room for the replay" was shown this session */

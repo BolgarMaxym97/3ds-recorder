@@ -517,6 +517,14 @@ void ui_icon(Icon icon, float cx, float cy, float size, u32 color)
         C2D_DrawTriangle(p.x + 10 * p.k, p.y + 8.5f * p.k, color, p.x + 10 * p.k, p.y + 15.5f * p.k, color,
                          p.x + 15.5f * p.k, p.y + 12 * p.k, color, UI_DEPTH);
         break;
+    case ICON_CAMERA: { /* a camera: its body, the bump on top, the lens */
+        const float body[] = {3, 8, 21, 8, 21, 19, 3, 19};
+        const float bump[] = {8, 8, 9.5f, 5, 14.5f, 5, 16, 8};
+        poly(&p, body, 4, true);
+        poly(&p, bump, 4, false);
+        arc(&p, 12, 13.5f, 3.5f, 0, 360);
+        break;
+    }
     case ICON_GEAR:
         arc(&p, 12, 12, 3, 0, 360);
         arc(&p, 12, 12, 7, 0, 360);
@@ -638,7 +646,7 @@ static void shoulder(float x, float y, float w, float h, u32 color)
 
 float ui_btn(float x, float y, const char *key, BtnStyle style)
 {
-    static const u32 FILL[] = {COL_TEXT, COL_TRACK, COL_WARN_FILL, COL_REC, COL_REPLAY};
+    static const u32 FILL[] = {COL_TEXT, COL_TRACK, COL_WARN_FILL, COL_REC, COL_REPLAY, COL_SHOT};
     const u32 fill = FILL[style], ink = style == BTN_MUTED ? COL_SOFT : COL_BG;
     const float w = ui_btn_width(key);
     switch (btn_shape(key)) {

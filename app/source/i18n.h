@@ -104,13 +104,13 @@
     X(S_H1, "How to record") \
     X(S_H1_BODY, "1. Open this app: the recorder starts by itself, the LED glows blue for a moment.\n2. Go to HOME and start a game. You can close the app: the recorder keeps running.\n3. Press %s: recording starts, the LED breathes red.\n4. The whole console is recorded: game, HOME, other apps, with sound, into one file.\n5. Press %s again: the recording is saved, the LED blinks green twice.") \
     X(S_H2, "What the LED means") \
-    X(S_H2_BODY, "Blue for 1.5 s: the recorder started and is ready.\nRed, breathing: recording.\nFaint blue, steady: Replay keeps the last seconds.\nGreen twice: a recording or a clip is saved.\nRed three times: an error, open this app.\nNo light and the hotkey does nothing: the recorder is off, or the console was just turned on (see 3).") \
+    X(S_H2_BODY, "Blue for 1.5 s: the recorder started and is ready.\nRed, breathing: recording.\nFaint blue, steady: Replay keeps the last seconds.\nGreen twice: a recording or a clip is saved.\nRed three times: an error, open this app.\nViolet glow: a screenshot is saved.\nNo light and the hotkey does nothing: the recorder is off, or the console was just turned on (see 3).") \
     X(S_H3, "After turning the console on") \
     X(S_H3_BODY, "With Settings → Recorder → Launch On Startup the recorder starts with the console by itself (see 9). Without it, the recorder starts when you open this app: after each power-on open the app once, that is all. Leaving the app does not stop it; to stop it until the app is opened again, switch Recorder off on the panel. Leaving System Settings or starting a DS or GBA game restarts the console like turning it off: a recording is saved and stops there, and the recorder starts again when you open this app (or by itself with Launch On Startup). Closing the lid saves a recording; it goes on when the lid opens and becomes one recording again (see 10).") \
     X(S_H4, "Getting a recording off") \
     X(S_H4_BODY, "Watch recordings in the Gallery (A) and download them to a phone over Wi-Fi (Y). While this app is open, the console converts each recording into a small MP4 in the background; it lies next to the recording in /3ds/recorder/recordings, so the SD card in a computer has it too. To convert on a computer instead (faster for long ones: bolgarmaxym97.github.io/3ds-recorder), set Settings → App → Convert To MP4 → On Download: then only the recording you download is converted.\nYou can close the lid while this app converts, joins recordings or saves clips: the screens go dark, the work goes on, and the console goes to sleep when all is done (Settings → App → Work With Lid Closed).\nThe buttons you press are kept with each recording (Settings → Recorder → Record Buttons): Y in the player shows them, Settings → App → Buttons In Video puts them into the MP4s, and the converter page and r3d2video can draw them too.") \
     X(S_H5, "Hotkeys and limits") \
-    X(S_H5_BODY, "The recording hotkey is %s; Replay has its own for saving a clip (see 8). Change them on the Recorder and Replay pages (Settings, or the gear on their card); START keeps the current one. Not allowed: L + R together (opens the Camera in HOME), L + ↓ + SELECT (the Rosalina menu) or a part of it, START, and one hotkey holding all the buttons of the other. A long recording goes on in a new file every 4 GB or every hour (a 1–2 s gap); Settings shows how many minutes one file holds.") \
+    X(S_H5_BODY, "Recording: %s · Replay clip: %s (see 8) · Screenshot: %s (see 12).\nChange them on the Recorder, Replay and Screenshots pages (Settings, or the gear on their card); START keeps the current one. Not allowed: L + R together (opens the Camera in HOME), L + ↓ + SELECT (the Rosalina menu) or a part of it, START, and one hotkey holding all the buttons of the other. A long recording goes on in a new file every 4 GB or every hour (a 1–2 s gap); Settings shows how many minutes one file holds.") \
     X(S_H6, "If something is wrong") \
     X(S_H6_BODY, "Red three times: the recording did not start or stopped, usually because the SD card is full. Skipped frames: the SD card could not keep up, the video is still fine. A 3D game looks jerky in the video: set Settings → Recorder → Quality → Auto. The top screen runs short of frames while the bottom one shows a still menu: lower Settings → Recorder → Bottom Screen FPS. A game played on the bottom screen looks choppy: set Settings → Recorder → Main Screen → Bottom. Settings → App → Test SD Card shows whether the card keeps up.\nA game does not start or freezes while the recorder runs: switch Recorder off on the panel and play without it. Please tell us in Issues at github.com/BolgarMaxym97/3ds-recorder: name the game and the console, and attach the logs /3ds/recorder/recorder.log and app.log (or Download → Log for the developer). With Settings → App → Share Statistics on, the logs reach us by themselves when this app opens with Wi-Fi.") \
     X(S_H7, "Games that need extra memory") \
@@ -379,7 +379,7 @@
     X(S_LED_DEFAULT, "Default") \
     X(S_LED_SUBTLE, "Subtle") \
     X(S_LED_CUSTOM, "Custom") \
-    X(S_LED_SUMMARY, "%s · %d of 5 lit") \
+    X(S_LED_SUMMARY, "%s · %d of %d lit") \
     X(S_LED_LIGHT_FOR, "Light for %s") \
     X(S_LED_COLOR, "Color") \
     X(S_LED_PATTERN, "Pattern") \
@@ -423,6 +423,38 @@
     X(S_G2_SHORT, "The same hotkey stops it. The recording is saved to the SD card.") \
     X(S_G3_SHORT, "In the Gallery: A plays a recording, Y sends it to a phone through a QR code.") \
     X(S_G4_SHORT, "Open this app once after turning the console on: the recorder starts and keeps running.") \
+    X(S_SHOTS, "Screenshots") \
+    X(S_HK_SHOT_TITLE, "Take a screenshot") \
+    X(S_HK_SHOT_ROW, "Take a screenshot") \
+    X(S_HK_SAVED3, "Screenshot hotkey saved: %s. It works right away.") \
+    X(S_TILE_SHOTS_OFF, "Turn on for screenshots: %s") \
+    X(S_MSG_SHOTS_ON, "Screenshots are on: press %s in a game or HOME. The LED glows violet; the picture is in the Gallery.") \
+    X(S_MSG_SHOTS_OFF, "Screenshots are off.") \
+    X(S_MSG_SHOT_SAVED, "Screenshot saved: it is in the Gallery.") \
+    X(S_MSG_SHOT_MOVED, "New: screenshots. Their hotkey is %s, since %s is part of one of yours. The Screenshots card changes it.") \
+    X(S_GAL_DAYS, "Gallery By Day") \
+    X(S_SHOTS_NOTE, "Saved as BMP in /3ds/recorder/screenshots; Rosalina’s (/luma/screenshots) show in the Gallery too. Recording or not, a game does not slow down.") \
+    X(S_GAL_TODAY, "Today") \
+    X(S_GAL_YESTERDAY, "Yesterday") \
+    X(S_NO_SHOTS, "No screenshots yet") \
+    X(S_NO_SHOTS_HINT, "In a game or HOME press %s") \
+    X(S_GAL_SHOT, "Screenshot") \
+    X(S_GAL_ROSALINA, "Rosalina") \
+    X(S_GAL_NTH_SHOT, "Screenshot %d of %d") \
+    X(S_SHOT_SOURCE, "Taken by") \
+    X(S_SHOT_VIEW, "View") \
+    X(S_PH_SHOT_BODY, "The page on the phone shows the screenshot: Save Image keeps it in the phone’s photos as a PNG.") \
+    X(S_PH_SHOT_HINT, "The phone and the console on the same Wi-Fi; scan the code on the top screen.") \
+    X(S_DEL_SHOT_TITLE, "Delete this screenshot?") \
+    X(S_DEL_SHOT_BODY, "%s · %s. The file is removed from the SD card.") \
+    X(S_DEL_LUMA_BODY, "%s · %s. Rosalina’s files of it are removed from /luma/screenshots.") \
+    X(S_LED_EV_SHOT, "Screenshot") \
+    X(S_LED_WHEN_SHOT, "Once, when a screenshot is saved.") \
+    X(S_H12, "Screenshots") \
+    X(S_H12_BODY, "Press %s in a game or HOME (with Screenshots on, on its card): the LED glows violet and the screens are saved as one picture, both or one of them (Settings → Screenshots → Screens). While recording or with Replay, the frame comes from the recording: nothing slows down.\nIn the Gallery, the camera filter shows them, Rosalina’s too (L + ↓ + SELECT → Screenshot). A opens one at full size: ← → the next, Y to a phone (the page saves it as PNG), X deletes.\nFiles: /3ds/recorder/screenshots (BMP).") \
+    X(S_GAL_NTH_ALL, "%d of %d") \
+    X(S_GAL_NO_DATE, "No date") \
+    X(S_KB, "KB") \
     X(S_REPLAY_NOTE, "Replay: while a game runs, the recorder keeps its last seconds, and the clip hotkey saves them as a clip (it turns up in the Gallery). Off: the clip hotkey does nothing. The LED glows faint blue while it keeps them.")
 
 typedef enum {

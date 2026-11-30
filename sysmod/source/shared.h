@@ -9,7 +9,7 @@
 #include <3ds/types.h>
 
 #define REC_SHARED_MAGIC   0x43455233u   /* "3REC" */
-#define REC_SHARED_VERSION 4u   /* 2: recovered, recoveredFile; 3: replay (REC_STATE_REPLAY, appBeat, clips); 4: autoState */
+#define REC_SHARED_VERSION 5u   /* 2: recovered, recoveredFile; 3: replay (REC_STATE_REPLAY, appBeat, clips); 4: autoState; 5: shots */
 #define REC_TITLE_ID       0x0004013000F1D302ULL
 #define REC_PROCESS_NAME   "rec3ds"
 
@@ -43,6 +43,8 @@ typedef struct {
     u32 clips;              /* clips saved since start */
     char lastClip[32];
     volatile u32 autoState; /* launch on startup (config.ini autostart=on): REC_AUTO_* */
+    u32 shots;              /* screenshots taken since start (2.1) */
+    char lastShot[32];      /* the newest: yyyymmdd_hhmmss.bmp in /3ds/recorder/screenshots */
 } RecShared;
 
 enum { REC_REPLAY_OK, REC_REPLAY_NO_SPACE, REC_REPLAY_NO_MEMORY, REC_REPLAY_WRITE_ERROR };

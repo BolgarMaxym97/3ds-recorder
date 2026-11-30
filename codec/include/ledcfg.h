@@ -17,7 +17,8 @@
 #include <strings.h>
 #include <stdlib.h>
 
-enum { LED_EV_READY, LED_EV_REC, LED_EV_REPLAY, LED_EV_SAVED, LED_EV_ERROR, LED_EV_COUNT };
+/* LED_EV_SHOT (2.1): a screenshot taken; after the others, so their indexes stay what they were */
+enum { LED_EV_READY, LED_EV_REC, LED_EV_REPLAY, LED_EV_SAVED, LED_EV_ERROR, LED_EV_SHOT, LED_EV_COUNT };
 /* Solid and Breathe last (the recording, the replay buffer); Glow and the blinks are short signals
    (ready, saved, error) the module plays step by step. ledcfg_pattern_ok says which go where. */
 enum { LED_PAT_SOLID, LED_PAT_BREATHE, LED_PAT_GLOW, LED_PAT_BLINK2, LED_PAT_BLINK3, LED_PAT_COUNT };
@@ -28,7 +29,8 @@ typedef struct {
     uint8_t pattern, r, g, b, bright, speed;
 } LedEvent;
 
-static const char *const LEDCFG_KEY[LED_EV_COUNT] = {"led_ready", "led_rec", "led_replay", "led_saved", "led_error"};
+static const char *const LEDCFG_KEY[LED_EV_COUNT] = {"led_ready", "led_rec", "led_replay", "led_saved", "led_error",
+                                                          "led_shot"};
 static const char *const LEDCFG_PAT[LED_PAT_COUNT] = {"solid", "breathe", "glow", "blink2", "blink3"};
 static const char *const LEDCFG_SPEED[3] = {"slow", "normal", "fast"};
 /* brightness 1-5 as the MCU's 0-255; 1 is the replay buffer's faint blue of 1.7 (0x28) */
@@ -44,7 +46,8 @@ static inline bool ledcfg_pattern_ok(int ev, int pattern)
 
 /* What 1.7 showed, from its led= (0 off, 1 solid, 2 pulse): blue for 1.5 s when ready, the red
    breath (solid red, nothing) while recording, faint steady blue for the replay buffer (nothing
-   with led=off), green twice when saved, red three times on an error. */
+   with led=off), green twice when saved, red three times on an error; a screenshot (2.1): a violet
+   glow, the app's colour for screenshots. */
 static inline void ledcfg_defaults(LedEvent ev[LED_EV_COUNT], int legacyLed)
 {
     const LedEvent d[LED_EV_COUNT] = {
@@ -53,8 +56,21 @@ static inline void ledcfg_defaults(LedEvent ev[LED_EV_COUNT], int legacyLed)
         [LED_EV_REPLAY] = {legacyLed != 0, LED_PAT_SOLID, 0x00, 0x00, 0xFF, 1, LED_SPEED_NORMAL},
         [LED_EV_SAVED] = {true, LED_PAT_BLINK2, 0x00, 0xFF, 0x00, 5, LED_SPEED_NORMAL},
         [LED_EV_ERROR] = {true, LED_PAT_BLINK3, 0xFF, 0x00, 0x00, 5, LED_SPEED_NORMAL},
+        [LED_EV_SHOT] = {true, LED_PAT_GLOW, 0xA0, 0x40, 0xFF, 5, LED_SPEED_NORMAL},   /* the app's screenshot violet (LED Studio's swatch) */
     };
     memcpy(ev, d, sizeof(d));
+}
+
+/* 2.0's LED Studio had no screenshot event: one who switched every event off there (its Off
+   preset) gets no screenshot light either until led_shot= says otherwise */
+static inline void ledcfg_shot_follows(LedEvent ev[LED_EV_COUNT], const bool set[LED_EV_COUNT])
+{
+    if (set[LED_EV_SHOT])
+        return;
+    for (int i = 0; i < LED_EV_SHOT; i++)
+        if (!set[i] || ev[i].on)
+            return;
+    ev[LED_EV_SHOT].on = false;
 }
 
 static inline int ledcfg_event(const char *key)
@@ -144,10 +160,20 @@ typedef struct {
     uint16_t ms;
 } LedcfgStep;
 
+/* whether the speed changes this light: the breath, and the signals that move (Glow, the blinks;
+   2.1: before, the breath only) */
+static inline bool ledcfg_speed_applies(int ev, int pattern)
+{
+    return ledcfg_lasting(ev) ? pattern == LED_PAT_BREATHE : pattern != LED_PAT_SOLID;
+}
+
 static inline int ledcfg_signal(const LedEvent *e, LedcfgStep out[6])
 {
     if (!e->on)
         return 0;
+    /* the speed: normal as 1.7, slow twice as long, fast half */
+    const unsigned num = e->pattern == LED_PAT_SOLID || e->speed == LED_SPEED_NORMAL ? 2u : e->speed == LED_SPEED_SLOW ? 4u : 1u;
+#define LEDCFG_MS(ms) ((uint16_t)((ms) * num / 2u))
     const uint8_t r = ledcfg_channel(e, e->r), g = ledcfg_channel(e, e->g), b = ledcfg_channel(e, e->b);
     int n = 0;
     if (e->pattern == LED_PAT_BLINK2 || e->pattern == LED_PAT_BLINK3) {
@@ -155,11 +181,12 @@ static inline int ledcfg_signal(const LedEvent *e, LedcfgStep out[6])
         const int times = two ? 2 : 3;
         for (int i = 0; i < times; i++) {
             if (i)
-                out[n++] = (LedcfgStep){0, 0, 0, (uint16_t)(two ? 300 : 200)};
-            out[n++] = (LedcfgStep){r, g, b, (uint16_t)(two ? 600 : 300)};
+                out[n++] = (LedcfgStep){0, 0, 0, LEDCFG_MS(two ? 300u : 200u)};
+            out[n++] = (LedcfgStep){r, g, b, LEDCFG_MS(two ? 600u : 300u)};
         }
     } else /* Glow, Solid: steady for 1.5 s */
-        out[n++] = (LedcfgStep){r, g, b, 1500};
+        out[n++] = (LedcfgStep){r, g, b, LEDCFG_MS(1500u)};
+#undef LEDCFG_MS
     return n;
 }
 

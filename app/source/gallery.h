@@ -18,8 +18,14 @@
 #define GAL_TEX_W 512    /* full frames: 512 x 256 RGB565 textures (400 or 320 x 240 used) */
 #define GAL_TEX_H 256
 
+/* what an item is (2.1): a recording (or a clip), a screenshot of ours, Rosalina's */
+enum { GAL_REC, GAL_SHOT, GAL_LUMA, GAL_LUMA_OLD };
+
 typedef struct {
-    char name[32];        /* yyyymmdd_hhmmss.r3d */
+    char name[32];        /* yyyymmdd_hhmmss.r3d; a screenshot: yyyymmdd_hhmmss.bmp, Rosalina's its stem (shots_core.h) */
+    char stamp[16];       /* yyyymmdd_hhmmss: the list's order and days */
+    u8 kind;              /* GAL_* */
+    u8 parts;             /* a screenshot's screens: bit 0 top, bit 1 bottom (Rosalina's: its files; ours: once read) */
     u64 bytes;
     /* filled in by the thread; read only when `info` is set */
     bool info;
@@ -66,6 +72,9 @@ bool gal_take_deleted(bool *ok);
 /* The panel's last recording, any thread (it reads the SD card): its first top frame shrunk to
    100 x 60 in a tiled GAL_LAST_W x GAL_LAST_H texture. */
 bool gal_last_thumb(const char *name, u16 *thumb);
+static inline bool gal_is_shot(const GalItem *it) { return it->kind != GAL_REC; }
+/* a screenshot's file for one screen (Rosalina's: one a screen; ours: the same file); false: none */
+bool gal_shot_path(const GalItem *it, int screen, char *path, size_t cap);
 /* Fills in it->readable ... dropped from the file named it->name (it->bytes set); any thread. */
 void gal_read_info(GalItem *it);
 /* Holds the thread's SD work (while the player reads the card). */

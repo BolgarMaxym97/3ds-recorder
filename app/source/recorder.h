@@ -17,6 +17,8 @@
 
 #define REC_CXI_FS  "/luma/sysmodules/0004013000F1D302.cxi"
 #define REC_DIR_FS  "/3ds/recorder"
+#define SHOT_FILES_FS "/3ds/recorder/screenshots"   /* the module's screenshots (2.1) */
+#define LUMA_SHOTS_FS "/luma/screenshots"          /* Rosalina's */
 #define REC_FILES_FS "/3ds/recorder/recordings"
 #define REC_LAUNCH_FS "/3ds/recorder/rec3ds-launch.3gx"   /* launcher plugin (extended-memory games, Old 3DS) */
 #define REC_APP_LOG "sdmc:/3ds/recorder/app.log"
@@ -53,6 +55,8 @@ typedef struct {
     s32 replayError;         /* REC_REPLAY_*: why it does not run though it is on */
     u32 clips;               /* clips saved since the module started */
     u32 autoState;           /* launch on startup: REC_AUTO_* (shared.h) */
+    u32 shots;               /* screenshots taken since the module started (2.1; 0 from an older one) */
+    char lastShot[32];
 } RecStatus;
 
 typedef struct {
@@ -81,6 +85,9 @@ int recorder_take_recovered(char *name, size_t cap);
    exit), told once: true and its name; *game: a game that needs more memory than usual closed and
    restarted an Old 3DS. */
 bool recorder_take_system_stop(char *name, size_t cap, bool *game);
+/* The module's note of a reboot that was no power-off (a game's memory mode, 2.1), taken (deleted):
+   true when one was written in the last `maxMs` (a power-on after it is not the same session) */
+bool recorder_take_reboot(u64 maxMs);
 bool recorder_command(u32 cmd);         /* REC_CMD_* */
 /* Installs (or updates) the module and starts it. Returns 0 or a Result; *msg names the step. */
 Result recorder_install_and_start(const char **step);
