@@ -12,8 +12,8 @@
 #include "recorder.h"
 #include "stats_core.h"
 
-#define REC_LOG "sdmc:/3ds/recorder/recorder.log"
-#define REC_LOG_OLD "sdmc:/3ds/recorder/recorder.old.log"
+#define REC_LOG REC_SDMC(REC_PATH_LOG)
+#define REC_LOG_OLD REC_SDMC(REC_PATH_LOG_OLD)
 #define DUMPS_DIR "sdmc:/luma/dumps/arm11"
 #define APP_CAP (16 * 1024)     /* app.log bytes per launch */
 #define REC_CAP (32 * 1024)     /* recorder.log bytes per launch */
@@ -78,7 +78,7 @@ static void LoadState(void)
         }
         stats_id_encode(bytes, g_state.id);
         mkdir("sdmc:/3ds", 0777);
-        mkdir("sdmc:/3ds/recorder", 0777);
+        mkdir(REC_SDMC(REC_PATH_DIR), 0777);
         SaveState();
     }
     snprintf(g_shown, sizeof(g_shown), "%.4s-%.4s", g_state.id, g_state.id + 4);

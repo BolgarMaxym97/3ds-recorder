@@ -388,6 +388,7 @@ static int read_shots(GalItem *items, int n, u64 *bytes, bool ours)
                     it = &items[j];
             if (!it) {
                 it = &items[n++];
+                memset(it, 0, sizeof(*it));   /* (a removed item's copy may be left in this slot) */
                 snprintf(it->name, sizeof(it->name), "%s", sn.stem);
                 it->kind = ours ? GAL_SHOT : sn.kind == SHOT_LUMA ? GAL_LUMA : GAL_LUMA_OLD;
                 if (sn.stamp[0])
@@ -570,6 +571,7 @@ static bool do_preview(void)
     snprintf(g_preview.name, sizeof(g_preview.name), "%s", name);
     /* (details not read yet: a screen it has is enough, a bottom-only one too) */
     g_preview.ok = (got & primary) != 0 || (it && !copy.info && got);
+    g_preview.hasTop = (got & 1) != 0;
     g_preview.hasBottom = (got & 2) != 0;
     for (int s = 0; s < 2; s++) { /* the decoded buffers become the shown ones */
         u16 *shown = s ? g_preview.bottom : g_preview.top;

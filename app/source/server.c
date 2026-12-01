@@ -527,13 +527,13 @@ static void serve_diagnostics(Client *c)
     add(&t, "3DS Recorder diagnostics, %04d-%02d-%02d %02d:%02d:%02d\n%s\nphone: %.*s\n", tm.tm_year + 1900,
         tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, app_about(),
         ua ? (int)(uaEnd ? uaEnd - ua : (long)strlen(ua)) : 0, ua ? ua : "");
-    add_file(&t, "config.ini", "sdmc:/3ds/recorder/config.ini", 4096);
-    add_dir(&t, "recordings", "sdmc:/3ds/recorder/recordings");
-    add_dir(&t, "recorder folder", "sdmc:/3ds/recorder");
+    add_file(&t, "config.ini", REC_SDMC(REC_PATH_CONFIG), 4096);
+    add_dir(&t, "recordings", REC_SDMC(REC_PATH_RECORDINGS));
+    add_dir(&t, "recorder folder", REC_SDMC(REC_PATH_DIR));
     add_dir(&t, "Luma crash dumps (arm11)", "sdmc:/luma/dumps/arm11");
     add_file(&t, "app.log", REC_APP_LOG, 100 * 1024);
-    add_file(&t, "recorder.log", "sdmc:/3ds/recorder/recorder.log", 100 * 1024);
-    add_file(&t, "recorder.old.log", "sdmc:/3ds/recorder/recorder.old.log", 16 * 1024);
+    add_file(&t, "recorder.log", REC_SDMC(REC_PATH_LOG), 100 * 1024);
+    add_file(&t, "recorder.old.log", REC_SDMC(REC_PATH_LOG_OLD), 16 * 1024);
     app_log("srv: diagnostics, %u bytes", (unsigned)t.len);
     c->ownBody = (u8 *)t.p;
     c->body = c->ownBody;

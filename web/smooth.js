@@ -117,6 +117,7 @@
     const x0 = 0, y0 = 0, width = WIDTH;
     const q = [];
     let prev = null, index = 0, picIds = -1, made = 0, held = 0, cuts = 0;
+    let broken = null;   // the network failed (a lost GPU, no memory): the real frames go on alone
     const work = new Uint8ClampedArray(400 * hdr.height * 4);
     async function step(cur) {
       if (prev) {
@@ -124,10 +125,15 @@
         const gap = cur.t - prev.t;
         if (gap > GAP_MAX_US) held++;
         else if (gap > REFRESH_US * 3 / 2 && diff(prev.rgba, cur.rgba, x0, y0, width) > CUT_DIFF) cuts++;
-        else {
+        else if (!broken) {
           for (let T = prev.t + REFRESH_US; T <= cur.t - REFRESH_US / 2; T += REFRESH_US) {
             work.set(prev.rgba);
-            await net.between(prev.rgba, cur.rgba, (T - prev.t) / gap, x0, y0, work);
+            try {
+              await net.between(prev.rgba, cur.rgba, (T - prev.t) / gap, x0, y0, work);
+            } catch (e) {
+              broken = (e && e.message) || String(e);
+              break;
+            }
             out(work, index++, picIds--, Math.round(T), prev.at + (T - prev.t));
             made++;
           }
@@ -151,7 +157,7 @@
         await this.drain(wait);
         if (prev) out(prev.rgba, index++, prev.pic, prev.t, prev.at);
         prev = null;
-        return { made, held, cuts, frames: index };
+        return { made, held, cuts, frames: index, broken };
       },
     };
   }

@@ -6,5 +6,5 @@ SRC  := host_prep.c $(ROOT)/prep/source/prep.c $(wildcard $(ROOT)/codec/source/*
 INC  := -I$(ROOT)/prep/include -I$(ROOT)/codec/include -I$(ROOT)/tools/r3dconv -I$(ROOT)/third_party/minih264 \
         -I$(AAC)/aacenc/inc -I$(AAC)/aacenc/basic_op -I$(AAC)/common/include
 
-$(ROOT)/build/host_prep: $(SRC) $(ROOT)/prep/include/prep.h
+$(ROOT)/build/host_prep: $(SRC) $(wildcard $(ROOT)/prep/source/parts/*.c) $(ROOT)/prep/include/prep.h
 	$(CC) -O2 -DPREP_PLAIN_C -w $(INC) $(SRC) -lm -lpthread -o $@

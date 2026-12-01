@@ -207,7 +207,10 @@ int main(int argc, char **argv)
     const bool ready = top && bottom && ui_init();
     app_init(&app, self);
     /* ZL / ZR (New 3DS) come from ir:rst: for the hotkey editor (issue #37) */
-    const bool zlzr = app.new3ds && R_SUCCEEDED(irrstInit());
+    const Result irRc = app.new3ds ? irrstInit() : 0;
+    const bool zlzr = app.new3ds && R_SUCCEEDED(irRc);
+    if (app.new3ds)   /* (no New 3DS to test on: what happened, for Share Statistics) */
+        app_log("ZL/ZR: irrstInit %08lX", (unsigned long)irRc);
     app_set_zlzr(app.new3ds);   /* (without ir:rst here the editor still has them: the ZL / ZR preset by touch) */
     u32 zPrev = 0;
     lid_init();

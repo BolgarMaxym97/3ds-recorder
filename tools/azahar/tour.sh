@@ -1,6 +1,6 @@
 #!/bin/bash
 # tour.sh [out dir] [language codes...]: every screen of the app in every language (or the given
-# ones), as PNGs: builds the TOUR=1 app (app_tour in app.c), runs it in Azahar, which draws each
+# ones), as PNGs: builds the TOUR=1 app (app_tour in app/source/tour.c), runs it in Azahar, which draws each
 # screen and saves it to the emulated SD card, and copies the pictures out (default build/tour).
 # Azahar's own config.ini on the emulated SD card is kept as it was.
 set -euo pipefail

@@ -54,7 +54,7 @@ typedef struct {
 typedef struct {
     char name[32];        /* which recording; empty: none yet */
     bool ok;              /* decoded; false: could not be read */
-    bool hasBottom;
+    bool hasTop, hasBottom;   /* that screen was decoded this time (else its buffer is an older one's) */
     u16 *top, *bottom;
     u32 version;
 } GalPreview;
