@@ -1,4 +1,6 @@
 #include "config.h"
+#include "config_defaults.h"
+#include "rec_paths.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,19 +10,7 @@
 #include <unistd.h>
 
 /* The module writes the same text when the file is missing (sysmod LoadConfig). */
-static const char DEFAULTS[] = "; 3DS Recorder settings (read when the recorder starts)\n"
-                               "; hotkey: buttons joined by +  (A B X Y L R START SELECT UP DOWN LEFT RIGHT)\n"
-                               "hotkey=R+SELECT\n"
-                               "; fps: 30, 20 or 15 (New 3DS: 60 and 45 too)\n"
-                               "fps=30\n"
-                               "; screens: both, top or bottom\n"
-                               "screens=both\n"
-                               "; quality: auto or lossless\n"
-                               "quality=auto\n"
-                               "; led: pulse, solid or off\n"
-                               "led=pulse\n"
-                               "; audio: on or off\n"
-                               "audio=on\n";
+static const char DEFAULTS[] = REC_CONFIG_DEFAULTS;
 
 #define MAX_FILE 4096
 
@@ -162,13 +152,24 @@ void config_load(Config *c)
     ledcfg_shot_follows(c->ledEv, ledSet);
 }
 
+/* key=value\n at out + *o, as much as fits: *o never passes the buffer's end (snprintf returns the
+   length it wanted, and a larger *o made the next size wrap around) */
+static void put_kv(char *out, size_t cap, size_t *o, const char *key, const char *value)
+{
+    if (*o >= cap - 1)
+        return;
+    const int w = snprintf(out + *o, cap - *o, "%s=%s\n", key, value);
+    if (w > 0)
+        *o += (size_t)w < cap - *o ? (size_t)w : cap - 1 - *o;
+}
+
 bool config_set_many(const char *const *keys, const char *const *values, int count)
 {
     static char in[MAX_FILE], out[MAX_FILE + 512];
     size_t n = ReadAll(in, sizeof(in));
     if (!n) {
         mkdir("sdmc:/3ds", 0777);
-        mkdir("sdmc:/3ds/recorder", 0777);
+        mkdir(REC_SDMC(REC_PATH_DIR), 0777);
         snprintf(in, sizeof(in), "%s", DEFAULTS);
         n = strlen(in);
     }
@@ -190,7 +191,7 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
                 k = i;
         }
         if (k >= 0 && !done[k]) {
-            o += (size_t)snprintf(out + o, sizeof(out) - o, "%s=%s\n", keys[k], values[k]);
+            put_kv(out, sizeof(out), &o, keys[k], values[k]);
             done[k] = true;
         } else if (k < 0 && o + len < sizeof(out)) {
             memcpy(out + o, p, len);
@@ -202,7 +203,7 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
         if (!done[i]) {
             if (o && out[o - 1] != '\n' && o + 1 < sizeof(out))
                 out[o++] = '\n';
-            o += (size_t)snprintf(out + o, sizeof(out) - o, "%s=%s\n", keys[i], values[i]);
+            put_kv(out, sizeof(out), &o, keys[i], values[i]);
         }
     if (o > sizeof(out) - 1)
         o = sizeof(out) - 1;
@@ -215,7 +216,7 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
     if (!f)
         return false;
     bool ok = fwrite(out, 1, o, f) == o && fflush(f) == 0;
-    if (ok && n > o)
+    if (ok)   /* (the file may be longer than what was read: MAX_FILE) */
         ok = ftruncate(fileno(f), (off_t)o) == 0;
     fclose(f);
     return ok;

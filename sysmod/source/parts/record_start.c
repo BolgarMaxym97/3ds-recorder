@@ -1,0 +1,448 @@
+/* main.c, part: starting a recording.
+   Not compiled alone: main.c includes every part in order (one translation unit keeps the
+   hot path inlined as before). */
+
+static R3dFileHeader g_fileHdr;   /* this recording's file header (a clip's .r3d gets it too) */
+
+
+/* replay: the replay buffer (the stream goes round in a replay file), else a recording of its own. */
+/* A recording's start, stage by stage (ticks; RecFromReplay logs them): the card's free space,
+   the set-up, the memory, the file, the cut-off info file. */
+static u64 g_stT[5];
+
+static bool StartRecordingAs(bool replay)
+{
+    if (g_shutdownSeen)   /* powering off / rebooting: nothing new */
+        return false;
+    ShotTick(SHOT_FINISH);   /* a screenshot being written gives its memory back first */
+    const u64 startTick = Ticks();
+    const u32 growSteps0 = g_growSteps, grow0 = g_growing;
+    const u32 sdFree = SdFreeMb();
+    g_stT[0] = Ticks();
+    if (replay)
+    {
+        if (!g_rpReady[g_rpCur])
+            g_rpCur ^= 1u;
+        if (!g_sd || !g_rpReady[g_rpCur])
+            return false;   /* its files are being made (ReplayPrepare), or the card has no room */
+    }
+    else
+    {
+        g_shared.lastError = 0;
+        if (!g_sd || sdFree < MIN_SD_FREE_MB + 16)
+        {
+            g_shared.lastError = (s32)0xE0000001;   /* SD missing or full */
+            Log("start refused: SD free %lu MB", sdFree);
+            return false;
+        }
+    }
+    const u32 memMode = OS_KernelConfig->app_memtype;
+    /* A game that needs extra memory (Old 3DS): the buffer only in the launcher plugin's memory, while
+       the plugin runs in the game (SYSTEM memory there belongs to HOME Menu). Ultra Moon 12 + 11,
+       Smash 18 + 15 frames a second there, as a recording of its own gets (O3DS 2026-11-15). */
+    const bool extMem = memMode != 0 && memMode < 6;
+    const u32 plgNow = *(const volatile u32 *)0x1FF800F0 & 0xFFFFu;
+    /* no launcher plugin of ours in it (the no-plugin list): the buffer light in SYSTEM memory */
+    const bool sysExt = extMem && !g_plgTid;
+    const u32 sysFree = osGetMemRegionFree(MEMREGION_SYSTEM);
+    if (replay && (sysExt ? sysFree < REPLAY_EXT_MIN : extMem ? plgNow != 1 || g_plgNoGood : sysFree < LITE_BELOW))
+    {
+        g_shared.replayError = REC_REPLAY_NO_MEMORY;
+        return false;
+    }
+    g_inPlg = MapPluginMemory();
+    if (replay && extMem && !sysExt && !g_inPlg)
+    {
+        g_plgNoGood = true;   /* until the plugin's status changes: no try (and log line) every 3 s */
+        g_shared.replayError = REC_REPLAY_NO_MEMORY;
+        return false;
+    }
+    g_plgTop = 0;
+    /* next to an applet: light, and 4 MB always left (appletguard.h) */
+    const bool agLite = ag_lite(&g_guard) && !g_inPlg && !IsNew3ds();
+    const bool lite = g_inPlg || sysExt || osGetMemRegionFree(MEMREGION_SYSTEM) < LITE_BELOW || agLite;
+    g_lite = lite;
+    const u32 ringMax = lite ? LITE_RING_MAX : 8u * MB;
+    g_keepFree = lite && !agLite ? KEEP_FREE_LITE : lite ? KEEP_FREE : KEEP_FREE_HOME;
+    g_aqCap = g_inPlg ? AUDIO_QUEUE_PLG : lite ? AUDIO_QUEUE_LITE : AUDIO_QUEUE;
+    /* A/B test: this recording's variant (the writer is idle: it is not recording) */
+    const u32 ab = g_cfg.abTest ? g_abNext++ % AB_VARIANTS : AB_DEFAULT;
+    g_abVariant = ab;
+    g_block = lite ? BLOCK_LITE : BLOCK;   /* 1 MB blocks: +2%, within the noise (MK7, O3DS 2026-11-09) */
+    /* Q565 (g_intraOn, set above): off on an Old 3DS (intra=on for tests): in ARM assembly it still
+       took ~2.2x XR32's time (start-up bench: 76 vs 35 ms without a game; ~1 frame in 3 got it in
+       Mario Kart 7, the rest fell back to XR32, and the bottom screen was jerkier, O3DS 2026-11-09). */
+    g_bottomKeep = 2u;
+    g_paced = ab == AB_DEFAULT || ab == AB_LOSSLESS;
+    g_paceCut = g_paceCutMax = g_paceFill = g_paceTicks = 0;
+    g_paceWaiting = g_paceByBacklog = 0;
+    g_paceAcc[0] = g_paceAcc[1] = PACE_FULL - 1u;   /* the first capture is kept */
+    g_paceUs = g_paceCutSum = 0;
+    g_intraFrames[0] = g_intraFrames[1] = g_intraMiss = g_intraBusy = 0;
+    g_intraBytes = 0;
+    g_writeFlags = FS_WRITE_FLUSH;   /* without it: +2%, within the noise (MK7, O3DS 2026-11-09) */
+    s64 isN3ds = 0;
+    svcGetSystemInfo(&isN3ds, 0x10000, 0x201);
+    /* C420: on an Old 3DS, where the card cannot take a 3D game's frames whole; a New 3DS has the
+       processor for the exact codecs (Q565), so it stays as it was until measured there. */
+    g_c420On = !g_cfg.lossless && ab != AB_LOSSLESS && ab != AB_LOSSLESS_STEPS && (g_cfg.c420 >= 0 ? g_cfg.c420 != 0 : !isN3ds);
+    g_intraOn = (g_cfg.intra || isN3ds) && !g_c420On;   /* New 3DS: the processor has the time (804 MHz, L2: CpuBoost) */
+    /* In the launcher plugin's 2 MB every frame is C420: no reference frames (346 KB), which go to
+       a third top-screen frame and a longer audio queue (ARENA_CAP_PLG_C420, AUDIO_QUEUE_PLG_C420). */
+    /* New 3DS test: this recording's variant decides the codecs and the cores */
+    g_testVar = NULL;
+    if (g_cfg.n3dsTest && isN3ds)
+    {
+        for (u32 i = 0; i < TEST_VAR_COUNT && !g_testVar; i++)
+        {
+            const TestVar *v = &TEST_VARS[g_testNext++ % TEST_VAR_COUNT];
+            if ((!v->convExtra || g_convCount > 1) && (!v->packExtra || g_packCount > 1 || g_convCount > 1))
+                g_testVar = v;   /* a variant for extra cores is left out where there are none */
+        }
+    }
+    /* New 3DS: the converter on core 2 when there is one, unless it fell behind there before.
+       Old 3DS: on the system core (index 0), but on the game's core (index 1) in the launcher
+       plugin's memory. Side by side, O3DS 2026-11-17: MH4G 6 -> 28 fps on the system core (115-190
+       ms a top frame on the game's core in play, which leaves it hardly idle), Kirby 12 -> 23;
+       Smash in the plugin a little better on the game's core (13 / 9 against 19 / 16 ms a frame,
+       242 against 425 drops in ~45 s), as 0.9.14 found. */
+    /* Old 3DS, a recording in the normal profile: both converters at once (g_dual; ConverterStepDual).
+       Not the replay buffer (StoreAgain writes the ring itself), not the light profiles (no memory
+       for the staging buffers), not with o3ds_core / o3ds_dual=off / a test variant. */
+    const bool dual = !isN3ds && g_convCount > 1 && !replay && !lite && !g_inPlg && g_cfg.o3dsDual && g_cfg.o3dsCore < 0 &&
+                      !g_testVar;
+    g_dual = false;
+    if (isN3ds)
+        g_convActive = g_convCount > 1 && !(g_core2Behind && g_core2BehindPid == ApplicationPid()) ? 1u : 0u;
+    else if (dual)
+    {
+        g_convActive = 0;   /* the system core's (boost, BOOST_YIELD_US); the game's one helps */
+        g_probeStep = 0;
+        for (u32 i = 0; i < g_convCount; i++)
+            svcSetThreadPriority(threadGetHandle(g_convThreads[i]), CONVERTER_PRIO);
+    }
+    else
+    {
+        g_convActive = ConvProbeBegin();
+        for (u32 i = 0; i < g_convCount; i++)   /* not boosted yet (SetBoost after 8 s) */
+            svcSetThreadPriority(threadGetHandle(g_convThreads[i]), CONVERTER_PRIO);
+    }
+    g_convOnGameCore = g_convCores[g_convActive] == 0;
+    if (!isN3ds && g_convCount > 1 && !dual)
+        ConvUse(g_convActive, g_cfg.o3dsCore >= 0 ? "o3ds_core in config.ini" : "to begin with, the cores are measured next");
+    AxiQos();
+    g_packActive = 0;
+    if (g_testVar)
+    {
+        g_intraOn = g_testVar->intra;
+        g_c420On = g_testVar->c420;
+        g_paced = true;
+        g_convActive = g_testVar->convExtra ? 1u : 0u;
+        g_packActive = g_testVar->packExtra && g_packCount > 1 ? 1u : 0u;
+    }
+    g_convThread = g_convThreads[g_convActive];
+    g_packThread = g_packThreads[g_packActive];
+    g_c420Always = g_inPlg && g_c420On;
+    if (g_c420Always && !replay)   /* the buffer keeps each screen's last frame instead (g_c420Keep, 260 KB) */
+        g_aqCap = AUDIO_QUEUE_PLG_C420;
+    for (int sc = 0; sc < 2; sc++)
+    {
+        g_c420Mode[sc] = g_sampled[sc] = false;
+        g_c420Hot[sc] = g_c420Calm[sc] = g_c420Frames[sc] = 0;
+        g_waitUs[sc] = 0;
+        g_waitN[sc] = 0;
+        g_waitMaxUs[sc] = 0;
+        g_codecUs[0][sc] = g_codecUs[1][sc] = 0;
+        g_prevPa[sc] = g_samePa[sc] = g_samePaSame[sc] = g_sameFrames[sc] = g_seenFrames[sc] = 0;
+        g_sameUs[sc] = 0;
+        g_codecN[0][sc] = g_codecN[1][sc] = 0;
+    }
+    g_c420Switches = 0;
+    g_c420ArmFrames = g_colArmFrames = 0;
+    /* Half in the plugin's small ring: with the full 256 KB Smash lost as much sound (queue full 376
+       vs 364: the converter's stalls, not the ring) and 2.4x more video frames (ring full 851 vs 361),
+       O3DS 2026-11-08. */
+    g_audioReserveBytes = g_inPlg ? AUDIO_RESERVE / 2u : AUDIO_RESERVE;
+    g_stT[1] = Ticks();
+    for (int sc = 0; sc < 2; sc++)
+    {
+        g_arenaCap[sc] = g_c420Always && !replay ? ARENA_CAP_PLG_C420[sc] : g_inPlg ? ARENA_CAP_PLG[sc] : lite ? ARENA_CAP_LITE[sc] : ARENA_CAP[sc];
+        g_arena[sc] = BigAlloc(g_arenaCap[sc]);
+        g_prev[sc] = g_c420Always ? NULL : BigAlloc((sc == 0 ? 400u : 320u) * 240u * 2u);
+        g_c420Keep[sc] = replay && g_c420On ? BigAlloc((u32)codec_c420_size(sc == 0 ? 400u : 320u, 240u)) : NULL;
+        g_slotCount[sc] = g_slotSize[sc] = 0;
+        g_codecFrames[sc] = 0;
+        g_codecWords[sc] = 0;
+    }
+    g_againBuf = replay && !g_c420Always ? BigAlloc(400u * 240u * 2u) : NULL;   /* C420 only: StoreAgain copies g_c420Keep */
+    const bool prevOk = g_c420Always || (g_prev[0] && g_prev[1]);
+    /* before the ring: given back with the encoder's memory (ReleaseEncoderMemory) */
+    const u32 recMax = RecMax();
+    /* staging buffers for the packer (Huffman on): three in the normal profile, one in the light
+       ones (no memory to spare there: the ring gets less) */
+    /* not in the replay buffer: the converter is the ring's producer there (StoreAgain) */
+    g_huffOn = !replay && (g_testVar ? g_testVar->huff != 0 : g_cfg.huff);
+    u32 stages = g_huffOn || dual ? (lite ? 1u : STAGES_MAX) : 0u;
+    for (u32 i = 0; i < stages; i++)
+        if (!(g_stage[i].buf = BigAlloc(recMax)))
+            stages = i;
+    for (u32 i = 0; i < stages; i++)
+        g_stage[i].ready = 0;
+    /* two converters need two staging buffers at least (one each), else one converter as before */
+    const bool dualOn = dual && stages >= 2u;
+    if (dual && !dualOn)
+        g_convActive = ConvProbeBegin();
+    g_scBusy[0] = g_scBusy[1] = false;
+    g_dualIn = 0;
+    g_dualFrames[0] = g_dualFrames[1] = g_helperRests = g_helperSlowN = 0;
+    g_dualAvgUs[0] = g_dualAvgUs[1] = 0;
+    g_dualBusy[0] = g_dualBusy[1] = false;
+    g_helperRestUntil = 0;
+    for (u32 i = 0; i < 2 * MAX_SLOTS; i++)
+        g_slots[i].claimed = 0;
+    g_stHead = g_stTail = 0;
+    g_reserved = 0;
+    g_convWaiting = false;
+    g_packTicks = 0;
+    g_huffFrames = g_huffKept = g_huffBusy = 0;
+    g_huffIn = g_huffOut = 0;
+    g_torn[0] = g_torn[1] = 0;
+    g_launchHeld = g_unsettled = g_bottomGap = 0;
+    g_notAppSkips = g_skipLoggedN = g_ctrpfFrames = 0;
+    memset(&g_paBackoff, 0, sizeof(g_paBackoff));
+    /* the overhang only in the normal profile: the light ones have no memory to spare */
+    const u32 over = lite && !g_inPlg ? 0u : RingOver();   /* the plugin's: mirrored, no memory */
+    /* 8 MB rides out ~3 s of SD stall at 2.5 MB/s */
+    static const u32 ringSizes[] = { 8u * MB, 6u * MB, 4u * MB, 3u * MB, 2u * MB, 1u * MB };
+    g_ring = NULL;
+    void *plgAq = NULL;
+    if (g_inPlg && g_arena[0] && g_arena[1] && prevOk)
+    {
+        /* the audio queue first, then the ring in whole write blocks at the end of the plugin's
+           memory, where its mirror is: the same place for a recording and for the replay buffer
+           (plgring.h), so the mirror mapped with the plugin's memory serves both */
+        plgAq = g_cfg.audio ? BigAlloc(g_aqCap * sizeof(AudioItem)) : NULL;
+        const u32 left = g_plgSize - g_plgTop;
+        const u32 size = plg_ring_size(left, g_block);
+        if (size >= 4u * g_block && (!g_cfg.audio || plgAq))
+        {
+            g_plgTop = g_plgSize - size;
+            g_ring = BigAlloc(size);
+            g_ringSize = size;
+            g_ringMirror = MirrorRing(over);
+        }
+    }
+    /* New 3DS: ~60 MB of SYSTEM memory free with a game running (tester's logs, 2026-11-08); a
+       bigger ring rides out a slow card's long spells (Flashback's notes: ~220 frames a minute lost
+       on a SanDisk Ultra with ~3 MB, none with ~25 MB). 24 MB stays free for HOME and applets. */
+    /* the sound's queue before the ring: the ring takes what is left, and the sound went without when
+       little was (Mario Kart 7 with a CTRPF plugin, 5 MB less SYSTEM memory: the replay buffer's extra
+       buffers left none, "audio off (no memory)", O3DS 2026-11-22) */
+    void *aqFirst = !g_inPlg && g_cfg.audio && g_arena[0] && g_arena[1] && prevOk ? BigAlloc(g_aqCap * sizeof(AudioItem)) : NULL;
+    static const u32 bigRings[] = { 24u * MB, 16u * MB };
+    for (u32 i = 0; i < 2 && isN3ds && !lite && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
+        if ((g_ring = BigAllocChunked(bigRings[i] + over, 24u * MB)) != NULL)
+            g_ringSize = bigRings[i];
+    for (u32 i = 0; i < sizeof(ringSizes) / sizeof(ringSizes[0]) && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
+        if (ringSizes[i] <= ringMax && (g_ring = BigAlloc(ringSizes[i] + over)) != NULL)
+            g_ringSize = ringSizes[i];
+    if (!g_ring && aqFirst && (u32)aqFirst + ((g_aqCap * sizeof(AudioItem) + 0xFFFu) & ~0xFFFu) == g_bigTop)
+    {
+        /* no ring beside the queue: the ring first, as before 1.6.0 (the sound then goes without
+           rather than the recording) */
+        u32 out = 0;
+        svcControlMemoryUnsafe(&out, (u32)aqFirst, g_bigTop - (u32)aqFirst, MEMOP_FREE, (MemPerm)0);
+        g_bigTop = (u32)aqFirst;
+        aqFirst = NULL;
+        for (u32 i = 0; i < sizeof(ringSizes) / sizeof(ringSizes[0]) && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
+            if (ringSizes[i] <= ringMax && (g_ring = BigAlloc(ringSizes[i] + over)) != NULL)
+                g_ringSize = ringSizes[i];
+    }
+    g_ringOver = !g_ring ? 0u : g_ringMirror ? over : !g_inPlg ? over : 0u;
+    if (!g_ring)
+    {
+        BigFreeAll();
+        if (replay)
+            g_shared.replayError = REC_REPLAY_NO_MEMORY;
+        else
+            g_shared.lastError = (s32)0xE0000002;   /* not enough SYSTEM memory */
+        if (!replay)   /* the buffer tries again every few seconds: no line each time */
+            Log("start refused: SYSTEM free %lu KB%s", osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
+                sysExt && plgNow == 1 ? "; another plugin (not ours) is in the game and took that memory" : "");
+        return false;
+    }
+    g_stT[2] = Ticks();
+    memset(g_slots, 0, sizeof(g_slots));
+    memset(g_track, 0, sizeof(g_track));
+    g_fpsCap = g_cfg.fps;
+    g_fpsBadSince = 0;
+    g_fpsDrops = 0;
+    g_fpsLowered = 0;
+    g_fpsRaised = 0;
+    g_fpsGoodSince = 0;
+    g_fpsUpUs = FPS_UP_US;
+    g_lastPollUs = 0;
+    g_aq = !g_cfg.audio ? NULL : g_inPlg ? plgAq : aqFirst ? aqFirst : BigAlloc(g_aqCap * sizeof(AudioItem));
+    g_audioReserve = g_aq != NULL;
+    g_aqHead = g_aqTail = 0;
+    g_audioFrames = g_audioDropped = g_dspSnaps = g_dspOffPolls = 0;
+    g_dspCntSeen = g_audioInStall = false;
+    g_dspCntChanges = g_audioStalls = 0;
+    g_dspOffOr = g_dspOffLast = 0;
+    g_dspCacheRc = 0;
+    g_lastSnapUs = 0;
+    memset(g_audioLast, 0, sizeof(g_audioLast));
+    memset(g_audioPrev, 0, sizeof(g_audioPrev));
+    g_audioActive[0] = g_audioActive[1] = false;
+    g_audioQueueFull = 0;
+    g_audioUnstable = g_audioBoth = g_audioMaxGapUs = g_audioGapsOver4ms = g_audioGapSinceFrame = 0;
+    g_audioLastPollTick = 0;
+
+    const u64 takenSize = !replay && g_preFile ? g_preSize : 0;
+    const char *fileHow = !replay && g_preFile ? g_preHow : " prepared";
+    g_file = replay ? 0 : g_preFile ? g_preFile : TakePrepared();
+    if (!replay)
+        g_preFile = 0;
+    const bool prepared = g_file != 0;
+    if (replay)
+    {
+        if (R_FAILED(FSUSER_OpenFile(&g_file, g_sd, fsMakePath(PATH_ASCII, REPLAY_FS[g_rpCur]), FS_OPEN_WRITE, 0)))
+        {
+            g_file = 0;
+            g_rpReady[g_rpCur] = false;   /* gone (the card was changed, the file deleted): made again */
+            BigFreeAll();
+            return false;
+        }
+    }
+    else if (!g_file)
+    {
+        const FS_Path p = fsMakePath(PATH_ASCII, NEXT_FS);
+        FSUSER_DeleteFile(g_sd, p);
+        if (R_FAILED(FSUSER_OpenFile(&g_file, g_sd, p, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+        {
+            g_file = 0;
+            BigFreeAll();
+            g_shared.lastError = (s32)0xE0000003;
+            Log("start refused: cannot create %s", NEXT_FS);
+            return false;
+        }
+        FSFILE_SetSize(g_file, FIRST_ALLOC);
+    }
+    g_stT[3] = Ticks();
+    g_allocated = replay ? REPLAY_FILE_BYTES : takenSize ? takenSize : prepared ? g_prepReached : FIRST_ALLOC;
+    g_replay = replay;
+    if (replay)
+        g_replaySecNow = g_cfg.replaySec;   /* the files were made for this length (ReplayPrepMain) */
+    g_keyN = g_replayAgain = 0;
+    for (int sc = 0; sc < 2; sc++)
+    {
+        g_keyMarked[sc] = g_hasFrame[sc] = g_lastC420[sc] = false;
+        g_keyUs[sc] = g_storedUs[sc] = 0;
+    }
+    g_growCount = g_growMaxMs = 0;
+    g_writeTicks = 0;
+    g_writeMaxMs = 0;
+    g_writeMaxGrow = g_writeGrowBlocks = g_writeGrowMs = 0;
+    g_written = 0;
+    g_writeRc = 0;
+    g_w = g_r = 0;
+    g_dropped = g_throttled = g_ringMax = 0;
+    memset(g_drops, 0, sizeof(g_drops));
+    g_dropBurstCount = g_dropBurstsLost = 0;
+    g_dmaMaxRunning = 0;
+    g_convHold = false;
+    memset(g_encodeMaxUs, 0, sizeof(g_encodeMaxUs));
+    memset(g_encodeSlow, 0, sizeof(g_encodeSlow));
+    memset(g_encodeSumUs, 0, sizeof(g_encodeSumUs));
+    g_shared.framesTop = g_shared.framesBot = 0;
+    g_appSwapUs = 0;
+    g_appSwapSeen = false;
+
+    InputStart(g_cfg.inputs && !g_cfg.audioDebug);
+    R3dFileHeader *fh = (R3dFileHeader *)g_ring;
+    memset(fh, 0, sizeof(*fh));
+    fh->magic = R3D_MAGIC_FILE;
+    fh->version = R3D_VERSION;
+    fh->isNew3ds = isN3ds != 0;
+    fh->mode = !g_cfg.bottom ? R3D_MODE_FULL_TOP : !g_cfg.top ? R3D_MODE_FULL_BOTTOM : R3D_MODE_FULL_BOTH;
+    fh->fps = (u8)g_cfg.fps;
+    fh->audioRate = g_aq ? R3D_AUDIO_RATE_MHZ : 0;
+    fh->flags = g_inOn ? R3D_FILE_INPUT : 0;
+    g_recStartMs = osGetTime();
+    fh->startTimeMs = g_recStartMs;
+    g_fileHdr = *fh;
+    g_w = sizeof(*fh);
+    if (!replay)   /* a buffer cut off by power loss is not a recording to recover */
+        OpenInfo();
+    g_stT[4] = Ticks();
+
+    CpuBoost(true);
+    g_recStartTick = Ticks();
+    g_stageN = stages;   /* the packer takes over the ring (audio too) */
+    g_dual = dualOn;
+    if (dualOn && !replay)
+        Log("converters: both at once, the system core's and the game's (it helps when the system core is busy); %lu staging buffers",
+            stages);
+    g_writerActive = true;
+    g_recording = true;
+    g_batStart = BatteryNow();   /* after the capture began: the MCU's answer is no part of the start */
+    g_shared.ringKb = g_ringSize / KB;
+    g_shared.sysFreeKb = osGetMemRegionFree(MEMREGION_SYSTEM) / KB;
+    g_shared.state = replay ? REC_STATE_REPLAY : REC_STATE_RECORDING;
+    if (replay)
+    {
+        g_shared.replayError = REC_REPLAY_OK;
+        LedReplay();
+    }
+    else
+        LedRecording();
+    Log("%s started (%sfile %llu MB%s, PDN_DSP_CNT %02X, fps %lu, %s, main screen %s, second screen fps %lu (0: same), audio %s, "
+        "buttons %s, ring %lu KB, %s memory profile%s, SYSTEM free %lu KB, SD free %lu MB, %s)",
+        replay ? "replay buffer" : "recording", g_cfg.audioDebug ? "AUDIO DEBUG: no video, raw DSP polls; " : "", g_allocated / MB, prepared ? fileHow : "",
+        *(const volatile u8 *)PDN_DSP_CNT_VA, g_cfg.fps, ScreensName(), g_cfg.mainBottom ? "bottom" : "top",
+        g_cfg.top && g_cfg.bottom && g_cfg.bottomFps && g_cfg.bottomFps < g_cfg.fps ? g_cfg.bottomFps : 0u,
+        g_aq ? "on" : g_cfg.audio ? "off (no memory)" : "off", g_inOn ? "on" : g_cfg.inputs ? "off (no HID)" : "off",
+        g_ringSize / KB, lite ? "light" : "normal",
+        g_inPlg ? " in the launcher plugin's memory" : "",
+        g_shared.sysFreeKb, sdFree,
+        CpuState());
+    {
+        /* its own file work waits for a step of a file being made (1.7 s instead of 0.2, O3DS 2026-11-15) */
+        const u32 ms = TicksToUs(Ticks() - startTick) / 1000u;
+        if (ms >= 400u)
+            Log("the start took %lu ms; %s", ms,
+                GROW_NAMES[grow0 ? grow0 : g_growing ? g_growing : g_growSteps != growSteps0 ? g_growLast : 0u]);
+    }
+    if (!replay)
+    {
+        /* a continuation only when the recorder itself goes on after its own pause */
+        g_curTight = false;
+        if (g_resuming && g_pauseRoot[0])
+        {
+            memcpy(g_curRoot, g_pauseRoot, sizeof(g_curRoot));
+            Log("the recording goes on after a pause: it will be joined to %s", g_curRoot);
+        }
+        else if (g_clipRoot[0])
+        {
+            memcpy(g_curRoot, g_clipRoot, sizeof(g_curRoot));
+            g_curTight = true;
+            Log("the recording goes on from the replay clip %s: it will be joined to it", g_curRoot);
+        }
+        else
+            g_curRoot[0] = 0;
+        g_pauseRoot[0] = 0;
+        g_clipRoot[0] = 0;
+        LogMemory("recording started");
+    }
+    if (g_testVar)
+    {
+        Log("test variant %lu of %u: %s; converter on core %ld, packer on core %ld", (g_testNext - 1) % TEST_VAR_COUNT + 1,
+            (unsigned)TEST_VAR_COUNT, g_testVar->name, g_convCores[g_convActive], g_packCores[g_packActive]);
+        IdleProbe("recording starts");
+    }
+    if (!replay)
+        C420hBenchStart();
+    return true;
+}
+
+static bool StartRecording(void) { return StartRecordingAs(false); }

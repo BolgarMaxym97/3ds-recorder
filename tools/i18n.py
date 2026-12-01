@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The app's and the phone page's texts in every language, read from the sources:
 app/source/i18n.h (the keys, English), app/source/lang/<code>.c, app/source/i18n.c (LANGS) and
-web/app.js (TEXT).
+web/i18n.js (TEXT).
 
   tools/i18n.py check             every language against English (keys, placeholders, line breaks,
                                   button names) and against its built font (each character drawn);
@@ -35,7 +35,7 @@ FONTS = os.path.join(REPO, "app", "romfs", "font")
 
 C_STR = r'"(?:[^"\\]|\\.)*"'
 SCRIPT_FONT = {"SCRIPT_LATIN": "base", "SCRIPT_JA": "ja", "SCRIPT_ZH_HANS": "zhs", "SCRIPT_ZH_HANT": "zht"}
-# drawn by the app itself in every language (app.c literals, ui.c): every font has them
+# drawn by the app itself in every language (literals in app/source/*.c, ui.c): every font has them
 ALWAYS = "".join(chr(c) for c in range(0x20, 0x7F)) + "…·≈—–×↑↓←→№’“”«»„"
 # shown on the language list in each language's own words (the base font, ui_base_font)
 LANG_SCREEN = ["S_LANG_CHOOSE", "S_LANG_CONTINUE", "S_LANGUAGE"]
@@ -77,8 +77,8 @@ def table(code):
 
 
 def web():
-    """{code: {key: text}} from web/app.js's TEXT"""
-    src = open(os.path.join(REPO, "web", "app.js"), encoding="utf-8").read()
+    """{code: {key: text}} from web/i18n.js's TEXT"""
+    src = open(os.path.join(REPO, "web", "i18n.js"), encoding="utf-8").read()
     start = src.index("const TEXT = {")
     end = src.index("\n  };", start)
     block = src[start:end]
@@ -228,7 +228,7 @@ def check():
         # the phone page
         w = web_texts.get(code)
         if w is None:
-            problems.append(f"{code}: no TEXT.{code} in web/app.js")
+            problems.append(f"{code}: no TEXT.{code} in web/i18n.js")
         else:
             for k, e in web_texts["en"].items():
                 if k not in w:
@@ -300,7 +300,7 @@ def context():
         for f, line in uses[k]:
             out.append(f"- `{f}`: `{line[:160]}`")
         out.append("")
-    out += ["# The phone page (web/app.js TEXT)", "",
+    out += ["# The phone page (web/i18n.js TEXT)", "",
             "Shown in the phone's or computer's browser (system fonts, no width limit like the console's, but a",
             "phone screen is narrow). `%1` is filled in by the page. Keys are `web.<key>` in export/review.", ""]
     w = web()

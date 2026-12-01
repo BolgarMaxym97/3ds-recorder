@@ -11,8 +11,9 @@
 
 #include "i18n.h"
 #include "ledcfg.h"
+#include "rec_paths.h"
 
-#define CONFIG_PATH "sdmc:/3ds/recorder/config.ini"
+#define CONFIG_PATH REC_SDMC(REC_PATH_CONFIG)
 
 enum { SCREENS_BOTH, SCREENS_TOP, SCREENS_BOTTOM };
 

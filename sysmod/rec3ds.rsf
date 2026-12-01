@@ -116,6 +116,7 @@ AccessControlInfo:
     - hid:SPVR # the buttons pressed, kept with a recording (InputPoll): a session while recording (HidOpen)
     - hid:USER # the same when hid:SPVR is refused
     - gsp::Gpu # axi_qos (a test key in config.ini): the FCRAM bus's quality of service
+    - ir:rst   # New 3DS: ZL / ZR for a hotkey (inputs.c IrrstOpen); Luma's sm does not check this list, stock sm does
   FileSystemAccess:
     - DirectSdmc
     - DirectSdmcWrite

@@ -765,7 +765,7 @@ size_t codec_c420_encode_888(const uint8_t *src, uint32_t cols, uint32_t rows, u
 }
 
 uint16_t codec_c420_r[96], codec_c420_g[128];
-uint8_t codec_c420_b[96];
+uint8_t codec_c420_b[97];   /* (one more: co = cg = -32 with y = 31, only in a damaged file) */
 #define c420_r codec_c420_r
 #define c420_g codec_c420_g
 #define c420_b codec_c420_b
@@ -773,9 +773,10 @@ static int c420_ready;
 
 static void c420_tables(void)
 {
-    for (int i = 0; i < 96; i++) {
+    for (int i = 0; i < 97; i++) {
         const int v = i - 32 < 0 ? 0 : i - 32 > 31 ? 31 : i - 32;
-        c420_r[i] = (uint16_t)(v << 11);
+        if (i < 96)
+            c420_r[i] = (uint16_t)(v << 11);
         c420_b[i] = (uint8_t)v;
     }
     for (int i = 0; i < 128; i++) {

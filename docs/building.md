@@ -23,6 +23,19 @@ tools/dkp.sh app make cia         # app/3ds-recorder.cia and .3dsx
 | `tools/` | build helpers, `r3dconv` / `r3d2mp4.sh` (`.r3d` → MP4 on a computer), `r3d2video.py` (high-quality video for YouTube / editing / archiving, [docs/pc-converter.md](pc-converter.md)), Azahar helpers (`tools/azahar/`) |
 | `tests/` | host tests, on-device tests and benchmarks |
 
+Inside the bigger parts:
+
+- `sysmod/source/main.c` includes `sysmod/source/parts/*.c` in order (LED, config, files, encoding, audio, capture,
+  screenshots, launch on startup, start / stop…): one translation unit, so the per-frame code stays inlined as it
+  was. `prep/source/prep.c` and `prep/source/parts/` work the same way. A part is not compiled on its own.
+- `app/source/app.c` is the app's frame (SD info thread, worker, routing input and drawing to the screen shown);
+  each screen is its own `scr_*.c` (input and both screens' drawing), `widgets.c` the pieces they share,
+  `app_int.h` what they share. `fmt.c` (sizes, dates) and the `*_core.c` files are plain C, tested in `tests/host`.
+- `codec/include/rec_paths.h` (the files on the SD card) and `config_defaults.h` (config.ini as first written) are
+  what the recorder and the app share.
+- `web/`: `app.js` (the page's flow), `i18n.js` (texts), `download.js`, `encode.js` (WebCodecs / MediaRecorder),
+  `r3d.js` (the `.r3d` reader), `inputs.js`, `smooth.js`.
+
 **Screenshots** for the README (`docs/screenshots/`) of screens that do not need the recorder running (settings,
 help, language) come from Azahar: `tools/azahar/azshot.sh capture.png`, then `tools/azahar/az3ds.sh capture.png
 out.png` makes the 400 × 480 picture.
@@ -30,7 +43,7 @@ out.png` makes the 400 × 480 picture.
 ## Languages
 
 The app's texts are `app/source/i18n.h` (the keys and English) and one table per language in
-`app/source/lang/<code>.c`; the phone page's are `TEXT` in `web/app.js`. A new language: its table, an entry in
+`app/source/lang/<code>.c`; the phone page's are `TEXT` in `web/i18n.js`. A new language: its table, an entry in
 `LANGS` (`app/source/i18n.c`), a flag in `ui_flag_sized` (`app/source/ui.c`) and a `TEXT` entry, then:
 
 ```sh

@@ -1,7 +1,7 @@
 CC      ?= cc
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O2 -DBENCH_HOST \
            -I../../libbench/include -I../benchplugin/Sources -I../../codec/include
-TESTS   := test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots
+TESTS   := test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots test_config_defaults test_fmt
 
 .PHONY: test clean
 
@@ -84,3 +84,9 @@ test_bmp: test_bmp.c ../../codec/source/bmp.c ../../codec/include/bmp.h
 
 test_shots: test_shots.c ../../app/source/shots_core.c ../../app/source/shots_core.h
 	$(CC) $(CFLAGS) -I../../app/source -o $@ test_shots.c ../../app/source/shots_core.c
+
+test_config_defaults: test_config_defaults.c ../../codec/include/config_defaults.h ../../codec/include/rec_paths.h ../../app/source/hotkey_core.c ../../app/source/hotkey_core.h
+	$(CC) $(CFLAGS) -I../../app/source -o $@ test_config_defaults.c ../../app/source/hotkey_core.c
+
+test_fmt: test_fmt.c ../../app/source/fmt.c ../../app/source/fmt.h ../../app/source/i18n.c ../../app/source/i18n.h ../../app/source/lang/*.c
+	$(CC) $(CFLAGS) -I../../app/source -o $@ test_fmt.c ../../app/source/fmt.c ../../app/source/i18n.c ../../app/source/lang/*.c

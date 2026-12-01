@@ -66,13 +66,13 @@ size_t codec_c420h_encode(const uint8_t *in, uint32_t cols, uint32_t rows, uint8
 {
     if (!g_ready)
         tables();
-    if ((cols | rows) & 1u || rows > 256 || cap < 4)
+    if ((cols | rows) & 1u || rows > 256 || cap < 16)
         return 0;
     Edges e;
     memset(&e, 0, sizeof(e));
     uint32_t acc = 0, nbits = 0;
     size_t o = 0;
-    const size_t stop = cap - 4;   /* room for the last bits */
+    const size_t stop = cap - 16;   /* room for a whole block (up to 68 bits) and the last bits */
 #define PUT(cv)                                                                \
     do {                                                                       \
         const uint32_t cv_ = (cv), l_ = cv_ & 255u;                            \

@@ -10,6 +10,7 @@
 #include "../../sysmod/source/shared.h"
 #include "../../sysmod/source/autostart.h"
 #include "shared_addr.h"
+#include "stats.h"
 
 Result svcControlService(u32 op, ...);
 Result svcMapProcessMemoryEx(Handle dstProcess, u32 destAddress, Handle srcProcess, u32 srcAddress, u32 size, u32 flags);
@@ -205,7 +206,7 @@ static void UnmapShared(void)
 
 bool recorder_take_system_stop(char *name, size_t cap, bool *game)
 {
-    const FS_Path p = fsMakePath(PATH_ASCII, REC_DIR_FS "/.system_stop");
+    const FS_Path p = fsMakePath(PATH_ASCII, REC_PATH_SYSTEM_STOP);
     Handle f = 0;
     if (R_FAILED(FSUSER_OpenFile(&f, g_sd, p, FS_OPEN_READ, 0)))
         return false;
@@ -225,7 +226,7 @@ bool recorder_take_system_stop(char *name, size_t cap, bool *game)
 
 bool recorder_take_reboot(u64 maxMs)
 {
-    const FS_Path p = fsMakePath(PATH_ASCII, "/3ds/recorder/.reboot");
+    const FS_Path p = fsMakePath(PATH_ASCII, REC_PATH_REBOOT);
     Handle f = 0;
     if (R_FAILED(FSUSER_OpenFile(&f, g_sd, p, FS_OPEN_READ, 0)))
         return false;
@@ -615,7 +616,7 @@ static void RemoveAutostartFile(const char *path)
 static void RemoveAutostart(void)
 {
     char path[80] = {0};
-    FILE *f = fopen("sdmc:" REC_DIR_FS "/.autostart", "rb");
+    FILE *f = fopen(REC_SDMC(REC_PATH_AUTOSTART), "rb");
     if (f) {
         const size_t n = fread(path, 1, sizeof(path) - 1, f);
         fclose(f);
@@ -633,19 +634,19 @@ bool recorder_uninstall(bool recordings, const char *selfPath)
     RemoveAutostart();
     RemoveLauncherOrder();
     FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, REC_CXI_FS));
-    FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, REC_DIR_FS "/config.ini"));
+    FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, REC_PATH_CONFIG));
     LightLock_Lock(&g_logLock);
     g_logOff = true;
     LightLock_Unlock(&g_logLock);
-    static const char *const files[] = {REC_DIR_FS "/recorder.log", REC_DIR_FS "/recorder.old.log", REC_DIR_FS "/.system_stop",
-                                        REC_DIR_FS "/app.log", REC_DIR_FS "/app.old.log", REC_DIR_FS "/stats.ini",
-                                        REC_LAUNCH_FS, REC_DIR_FS "/.plugin_loader_on", REC_DIR_FS "/.launcher_order.tmp", REC_LAUNCH_FS ".new", REC_CXI_FS ".new",
-                                        REC_DIR_FS "/.autostart", REC_DIR_FS "/.boot_try", REC_DIR_FS "/.autostart_failed",
-                                        REC_DIR_FS "/no_launcher.txt", REC_DIR_FS "/.launcher_try",
-                                        REC_FILES_FS "/.next.tmp", REC_FILES_FS "/.next.info",
+    static const char *const files[] = {REC_PATH_LOG, REC_PATH_LOG_OLD, REC_PATH_SYSTEM_STOP,
+                                        REC_APP_LOG_FS, REC_APP_LOG_OLD_FS, STATS_INI_FS,
+                                        REC_LAUNCH_FS, REC_PATH_PLG_BY_US, REC_PATH_ORDER_TMP, REC_LAUNCH_FS ".new", REC_CXI_FS ".new",
+                                        REC_PATH_AUTOSTART, REC_PATH_BOOT_TRY, REC_PATH_AUTO_BLOCK,
+                                        REC_PATH_NO_PLG, REC_PATH_PLG_TRY,
+                                        REC_PATH_NEXT, REC_PATH_INFO,
                                         /* the replay buffer's 2 x 256 MB: the module removes them only when it exits
                                            cleanly (not after a power-off, nor when it was not running) */
-                                        REC_FILES_FS "/.replay0.tmp", REC_FILES_FS "/.replay1.tmp"};
+                                        REC_PATH_REPLAY0, REC_PATH_REPLAY1};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
         FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, files[i]));
     if (recordings)

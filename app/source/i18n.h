@@ -399,7 +399,7 @@
     X(S_FR_STEP1, "Hold %s while turning the console on") \
     X(S_FR_STEP2, "In the Luma menu enable \"Enable loading external FIRMs and modules\"") \
     X(S_FR_STEP3, "Save with %s, then open this app again") \
-    X(S_PH_SD_WEB, "Turn them into MP4 in the browser: bolgarmaxym97.github.io/3ds-recorder") \
+    X(S_PH_SD_WEB, "An MP4 can also be made from the .r3d in a browser: bolgarmaxym97.github.io/3ds-recorder") \
     X(S_PH_COMPUTER, "Or on a computer") \
     X(S_PH_COMPUTER_BODY, "SD card into a computer, the page turns .r3d into MP4") \
     X(S_GAL_TOTAL, "%s in all") \

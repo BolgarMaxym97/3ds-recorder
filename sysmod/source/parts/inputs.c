@@ -1,0 +1,365 @@
+/* main.c, part: the buttons (R3DI): HID and ir:rst.
+   Not compiled alone: main.c includes every part in order (one translation unit keeps the
+   hot path inlined as before). */
+
+/* ------------------------------------------------------------------ the buttons (R3DI) */
+
+/*
+ * The buttons, the Circle Pad and the touch screen go into the recording, for an overlay the
+ * converters draw (codec/source/inputs.c). They come from the HID module's shared memory (hid:USER,
+ * a session only while recording): its rings hold the last 8 pad readings (~4 ms apart) and touch
+ * readings, so the main loop (2-20 ms) catches a quick tap. A sample is queued when the state
+ * changes (the stick by 3 steps or more) and once a second anyway (a Replay clip shows the state
+ * within a second of its start); the converter writes what is queued as R3DI records each round.
+ */
+#define HID_SHM_VA     0x10000000u
+#define INPUT_Q        256u
+#define INPUT_BEAT_US  1000000u
+typedef struct {
+    u32 us;
+    R3dInputSample s;   /* dtMs filled when written */
+} InputItem;
+static Handle    g_hidSrv, g_hidMem;
+static vu32     *g_hidShm;
+static InputItem g_inQ[INPUT_Q];
+static volatile u32 g_inHead, g_inTail;   /* main thread produces, converter / packer consumes */
+static u32       g_inPadId, g_inBeatUs, g_inSamples, g_inRecords, g_inLost;
+static R3dInputSample g_inLast;
+static bool      g_inHave;
+static Result    g_inRc;
+
+static void HidClose(void)
+{
+    if (g_hidShm)
+        svcUnmapMemoryBlock(g_hidMem, HID_SHM_VA);
+    g_hidShm = NULL;
+    if (g_hidMem)
+        svcCloseHandle(g_hidMem);
+    if (g_hidSrv)
+        svcCloseHandle(g_hidSrv);
+    g_hidMem = g_hidSrv = 0;
+}
+
+/* GetIPCHandles: the shared memory (mapped read-only) and five events (not used: closed). The session
+   stays open while the shared memory is mapped, as any program's (libctru hidInit): it used to be
+   closed right after the map, and a power-off with a recording running took the console down
+   (hid, i2c, ptm: an imprecise abort or a kernel panic, O3DS 2026-11-23, 2 of 2) while it never
+   did with the buttons off (0 of 4). hid:SPVR first, as libctru: its own sessions, so a game
+   started later still gets one of hid:USER's few. */
+static const char *g_hidName = "";
+static Result HidOpen(void)
+{
+    g_hidName = "hid:SPVR";
+    Result rc = srvGetServiceHandle(&g_hidSrv, g_hidName);
+    if (R_FAILED(rc))
+    {
+        g_hidName = "hid:USER";
+        rc = srvGetServiceHandle(&g_hidSrv, g_hidName);
+    }
+    if (R_FAILED(rc))
+    {
+        g_hidSrv = 0;
+        return rc;
+    }
+    u32 *cmd = getThreadCommandBuffer();
+    cmd[0] = IPC_MakeHeader(0xA, 0, 0);
+    rc = svcSendSyncRequest(g_hidSrv);
+    if (R_SUCCEEDED(rc))
+        rc = (Result)cmd[1];
+    if (R_SUCCEEDED(rc))
+    {
+        g_hidMem = cmd[3];
+        for (u32 i = 4; i <= 8; i++)
+            if (cmd[i])
+                svcCloseHandle(cmd[i]);
+        rc = svcMapMemoryBlock(g_hidMem, HID_SHM_VA, MEMPERM_READ, MEMPERM_DONTCARE);
+        if (R_SUCCEEDED(rc))
+            g_hidShm = (vu32 *)HID_SHM_VA;
+    }
+    if (R_FAILED(rc))
+        HidClose();
+    return rc;
+}
+
+/* ZL / ZR (New 3DS) are not in the PAD register: ir:rst has them, in its own shared memory (libctru
+   irrst.c irrstScanInput: the latest of 8 entries, each { held, pressed, released, C-stick }, the held
+   word at 6 + index * 4; ticks in words 0-3, the index in word 4). Opened only when a hotkey holds ZL or
+   ZR (IrrstWanted), so nothing changes for anyone else; New 3DS only. ir:rst is the system's and
+   games use it for the C-stick: the module calls Initialize only while no game runs (IrrstKeepAlive),
+   at most a few times, and never Shutdown while one may use it. What happens goes to the log (Share
+   Statistics: no New 3DS here to test on). */
+#define IRRST_SHM_VA   0x10010000u
+#define IRRST_INIT_TRIES 3u   /* Initialize again at most this often in a row without the entries moving */
+static Handle g_irSrv, g_irMem;
+static vu32  *g_irShm;
+static bool   g_irTried;
+static bool   g_irInitByUs;  /* our Initialize answered OK: Shutdown at the module's exit */
+static u32    g_irSeen;      /* ZL / ZR seen held, for the log */
+
+static void IrrstClose(void)
+{
+    if (g_irShm)
+    {
+        if (g_irInitByUs)
+        {   /* IRRST:Shutdown, as libctru irrstExit: our Initialize undone */
+            u32 *cmd = getThreadCommandBuffer();
+            cmd[0] = IPC_MakeHeader(0x3, 0, 0);
+            svcSendSyncRequest(g_irSrv);
+        }
+        svcUnmapMemoryBlock(g_irMem, IRRST_SHM_VA);
+    }
+    g_irShm = NULL;
+    g_irInitByUs = false;
+    if (g_irMem)
+        svcCloseHandle(g_irMem);
+    if (g_irSrv)
+        svcCloseHandle(g_irSrv);
+    g_irMem = g_irSrv = 0;
+}
+
+static Result IrrstInitialize(void);
+static u32 ApplicationPid(void);
+
+static void IrrstOpen(void)
+{
+    if (g_irTried)
+        return;
+    g_irTried = true;
+    s64 n3ds = 0;
+    svcGetSystemInfo(&n3ds, 0x10000, 0x201);
+    if (!n3ds)
+        return;
+    Result rc = srvGetServiceHandle(&g_irSrv, "ir:rst");
+    u32 *cmd = getThreadCommandBuffer();
+    if (R_SUCCEEDED(rc))
+    {
+        cmd[0] = IPC_MakeHeader(0x1, 0, 0);   /* IRRST:GetHandles */
+        rc = svcSendSyncRequest(g_irSrv);
+        if (R_SUCCEEDED(rc))
+            rc = (Result)cmd[1];
+    }
+    if (R_SUCCEEDED(rc))
+    {
+        g_irMem = cmd[3];
+        if (cmd[4])
+            svcCloseHandle(cmd[4]);   /* the update event: not used */
+        rc = svcMapMemoryBlock(g_irMem, IRRST_SHM_VA, MEMPERM_READ, MEMPERM_DONTCARE);
+        if (R_SUCCEEDED(rc))
+            g_irShm = (vu32 *)IRRST_SHM_VA;
+    }
+    /* a game that runs now may be using ir:rst itself: it is left alone (IrrstKeepAlive starts the
+       entries later, when no game runs and they stand still) */
+    const u32 app = g_irShm ? ApplicationPid() : 0;
+    Result init = 0;
+    if (g_irShm && !app)
+    {
+        init = IrrstInitialize();
+        g_irInitByUs = R_SUCCEEDED(init);
+    }
+    Log("ZL/ZR: ir:rst %s (%08lX, init %08lX%s)", g_irShm ? "open" : "not open", rc, init,
+        app ? ", a game runs: not initialized" : "");
+    if (!g_irShm)
+        IrrstClose();
+}
+
+static bool IrrstWanted(void) { return ((g_cfg.hotkey | g_cfg.saveKey | (g_cfg.shots ? g_cfg.shotKey : 0)) & (KEY_ZL | KEY_ZR)) != 0; }
+
+/* IRRST:Initialize (10 ms, no raw C-stick), as libctru irrstInit: the entries are updated then */
+static Result IrrstInitialize(void)
+{
+    u32 *cmd = getThreadCommandBuffer();
+    cmd[0] = IPC_MakeHeader(0x2, 2, 0);
+    cmd[1] = 10;
+    cmd[2] = 0;
+    Result rc = svcSendSyncRequest(g_irSrv);
+    return R_SUCCEEDED(rc) ? (Result)cmd[1] : rc;
+}
+
+/* A game (or this app) that used the C-stick shuts ir:rst down when it ends, and the entries stop.
+   Their tick (word 0) not moving for 2 s while no game runs: Initialize again, at most
+   IRRST_INIT_TRIES times until they move. While a game runs nothing is sent (its own use of ir:rst,
+   the C-stick or infrared, is not disturbed): a game that does not use ir:rst has no ZL / ZR then. */
+static void IrrstKeepAlive(void)
+{
+    static u32 lastTick, tries;
+    static u64 lastMoved;
+    static bool movedLogged, stillLogged;
+    const u64 now = osGetTime();
+    if (g_irShm[0] != lastTick) {
+        lastTick = g_irShm[0];
+        lastMoved = now;
+        tries = 0;
+        if (!movedLogged) {
+            movedLogged = true;
+            Log("ZL/ZR: ir:rst entries moving");
+        }
+        return;
+    }
+    if (now - lastMoved < 2000)
+        return;
+    lastMoved = now;
+    if (ApplicationPid()) {   /* a game runs: not touched */
+        if (!stillLogged) {
+            stillLogged = true;
+            Log("ZL/ZR: ir:rst entries still while a game runs (no ZL / ZR there)");
+        }
+        return;
+    }
+    if (tries >= IRRST_INIT_TRIES)
+        return;
+    tries++;
+    const Result rc = IrrstInitialize();
+    if (R_SUCCEEDED(rc))
+        g_irInitByUs = true;
+    Log("ZL/ZR: ir:rst stopped, initialized again (%08lX, try %lu)", rc, tries);
+}
+
+/* ZL / ZR held now, 0 when ir:rst is not open or its entries are not valid (libctru irrstScanInput) */
+static u32 IrrstKeys(void)
+{
+    if (!g_irShm)
+        return 0;
+    IrrstKeepAlive();
+    u32 id = g_irShm[4];
+    if (id > 7)
+        id = 7;
+    if (id == 0)
+    {   /* the ticks of the latest and the one before: equal or negative, nothing written yet */
+        const s64 t0 = (s64)((u64)g_irShm[0] | (u64)g_irShm[1] << 32);
+        const s64 t1 = (s64)((u64)g_irShm[2] | (u64)g_irShm[3] << 32);
+        if (t0 == t1 || t0 < 0 || t1 < 0)
+            return 0;
+    }
+    const u32 k = g_irShm[6 + id * 4] & (KEY_ZL | KEY_ZR);
+    if (k & ~g_irSeen)
+    {
+        g_irSeen |= k;
+        Log("ZL/ZR: %s seen held", (k & KEY_ZL) ? "ZL" : "ZR");
+    }
+    return k;
+}
+
+/* Recording start: the buttons on (inputs=on) when the HID shared memory is there. */
+static void InputStart(bool on)
+{
+    g_inOn = false;
+    g_inHead = g_inTail = 0;
+    g_inPadId = 8;
+    g_inBeatUs = 0;
+    g_inSamples = g_inRecords = g_inLost = 0;
+    g_inHave = false;
+    g_inRc = 0;
+    if (!on)
+        return;
+    if (!g_hidShm)
+        g_inRc = HidOpen();
+    g_inOn = g_hidShm != NULL;
+}
+
+static s8 StickAxis(s16 raw)
+{
+    if (raw > -8 && raw < 8)
+        return 0;   /* the stick at rest wanders a little */
+    s32 v = raw * 127 / 150;
+    return (s8)(v > 127 ? 127 : v < -127 ? -127 : v);
+}
+
+static bool InputChanged(const R3dInputSample *a, const R3dInputSample *b)
+{
+    const int dx = a->cx - b->cx, dy = a->cy - b->cy;
+    return a->keys != b->keys || a->tx != b->tx || a->ty != b->ty || dx > 2 || dx < -2 || dy > 2 || dy < -2 ||
+           (a->cx == 0) != (b->cx == 0) || (a->cy == 0) != (b->cy == 0);
+}
+
+/* Main thread, every loop while recording: the pad readings since the last poll. */
+static void InputPoll(void)
+{
+    const vu32 *m = g_hidShm;
+    const u32 id = m[4];
+    if (id > 7)
+        return;
+    const u32 nowUs = TicksToUs(Ticks() - g_recStartTick);
+    const u32 n = g_inPadId > 7 ? 1u : (id - g_inPadId) & 7u;
+    g_inPadId = id;
+    /* the touch ring: x, y and whether it is touched (not a bit of the pad's buttons: no touch was
+       ever recorded that way, O3DS 2026-11-22) */
+    const u32 tid = m[42 + 4];
+    const u32 touch = tid < 8 ? m[42 + 8 + tid * 2] : 0;
+    const bool touched = tid < 8 && (m[42 + 8 + tid * 2 + 1] & 1u);
+    const bool beat = nowUs - g_inBeatUs >= INPUT_BEAT_US;
+    for (u32 k = 0; k < (n ? n : beat ? 1u : 0u); k++)
+    {
+        const u32 e = (id - (n ? n - 1 - k : 0)) & 7u;
+        const u32 keys = m[10 + e * 4], cp = m[10 + e * 4 + 3];
+        R3dInputSample smp = {0, (u16)(keys & 0xFFFu), StickAxis((s16)(cp & 0xFFFFu)), StickAxis((s16)(cp >> 16)),
+                              R3D_TOUCH_NONE, R3D_TOUCH_NONE};
+        if (touched)
+        {
+            const u32 x = touch & 0xFFFFu, y = touch >> 16;
+            if (x < 320 && y < 240)
+                smp.tx = (u8)(x / 2), smp.ty = (u8)y;
+        }
+        if (g_inHave && !InputChanged(&smp, &g_inLast) && !(beat && k + 1 == (n ? n : 1u)))
+            continue;
+        const u32 head = g_inHead;
+        if (head - __atomic_load_n(&g_inTail, __ATOMIC_ACQUIRE) >= INPUT_Q)
+        {
+            g_inLost++;
+            continue;
+        }
+        const u32 back = (n ? n - 1 - k : 0) * 4000u;   /* the readings come ~4 ms apart */
+        u32 us = nowUs > back ? nowUs - back : 0;
+        if (g_inHave && (s32)(us - g_inBeatUs) < 0 && g_inSamples)
+            us = g_inBeatUs;   /* never before the sample queued last */
+        g_inQ[head % INPUT_Q] = (InputItem){us, smp};
+        __atomic_store_n(&g_inHead, head + 1, __ATOMIC_RELEASE);
+        g_inLast = smp;
+        g_inHave = true;
+        g_inBeatUs = us;
+        g_inSamples++;
+    }
+}
+
+/* Converter / packer (inside DrainAudio): the queued samples into the ring, R3D_INPUT_MAX a record. */
+static void DrainInputs(void)
+{
+    for (;;)
+    {
+        const u32 tail = g_inTail, head = __atomic_load_n(&g_inHead, __ATOMIC_ACQUIRE);
+        u32 n = head - tail;
+        if (!n)
+            return;
+        if (n > R3D_INPUT_MAX)
+            n = R3D_INPUT_MAX;
+        const u32 first = g_inQ[tail % INPUT_Q].us;
+        u32 k = 1;   /* a record spans at most 65 s (dtMs) */
+        while (k < n && g_inQ[(tail + k) % INPUT_Q].us - first < 65000000u)
+            k++;
+        n = k;
+        const u32 stored = (n * sizeof(R3dInputSample) + 15u) & ~15u;
+        u32 adv = 0;
+        R3dRecHeader *h = RingReserve(stored, &adv);
+        if (h)
+        {
+            R3dInputSample *o = (R3dInputSample *)(h + 1);
+            for (u32 i = 0; i < n; i++)
+            {
+                const InputItem *it = &g_inQ[(tail + i) % INPUT_Q];
+                o[i] = it->s;
+                o[i].dtMs = (u16)((it->us - first) / 1000u);
+            }
+            memset((u8 *)o + n * sizeof(R3dInputSample), 0, stored - n * sizeof(R3dInputSample));
+            h->magic = R3D_MAGIC_INPUT;
+            h->len = stored;
+            h->timeUs = first;
+            h->screen = R3D_STREAM_INPUT;
+            h->srcFormat = 0;
+            h->cols = (u16)n;
+            RingCommit(adv);
+            g_inRecords++;
+        }
+        else
+            g_inLost += n;
+        __atomic_store_n(&g_inTail, tail + n, __ATOMIC_RELEASE);
+    }
+}

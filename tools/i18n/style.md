@@ -1,7 +1,7 @@
 # Translating 3DS Recorder
 
 The app's texts are `app/source/i18n.h` (keys and English) and `app/source/lang/<code>.c`; the phone page's are
-`TEXT` in `web/app.js`. `tools/i18n.py context` lists every key with where it is drawn; `tools/azahar/tour.sh`
+`TEXT` in `web/i18n.js`. `tools/i18n.py context` lists every key with where it is drawn; `tools/azahar/tour.sh`
 makes pictures of every screen in a language. Each language keeps a glossary in `glossary/<code>.md`.
 
 ## What the app is

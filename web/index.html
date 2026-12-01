@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <title>3DS Recorder</title>
 <!-- The page the console serves (app/source/server.c) for one recording: it downloads the .r3d,
-     turns it into an MP4 in the browser (web/app.js) and offers it to save. Everything is inlined
+     turns it into an MP4 in the browser (web/app.js, encode.js) and offers it to save. Everything is inlined
      by tools/build-web.py: nothing comes from the internet. The --local build (GitHub Pages) takes
      a .r3d from the computer instead (data-mode="local"). -->
 <style>
@@ -194,6 +194,9 @@ ol { margin: 6px 0 0; padding-left: 20px; }
 <script src="inputs.js"></script>
 <script src="r3d.js"></script>
 <script src="smooth.js"></script>
+<script src="i18n.js"></script>
+<script src="download.js"></script>
+<script src="encode.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

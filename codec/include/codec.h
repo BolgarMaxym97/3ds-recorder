@@ -173,7 +173,7 @@ int codec_c420h_decode(const uint8_t *in, size_t in_size, uint8_t *c420, uint32_
 /* The tables codec_c420_block reads (codec_c420_init first), for a caller that inlines it */
 void codec_c420_init(void);
 extern uint16_t codec_c420_r[96], codec_c420_g[128];
-extern uint8_t codec_c420_b[96];
+extern uint8_t codec_c420_b[97];
 #define CODEC_C420_BLOCK(w, px)                                                                                      \
     do {                                                                                                             \
         const int32_t co_ = (int32_t)(((w) >> 20) & 63u) - 32, cg_ = (int32_t)((w) >> 26) - 32;                    \
