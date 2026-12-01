@@ -163,6 +163,7 @@ const char *const TEXT_FR[S_COUNT] = {
     [S_BOTTOM_SAME] = "Comme l’écran supérieur",
     [S_BOTTOM_FPS_NOTE] = "FPS écran inférieur : quand les deux écrans sont enregistrés, l’écran inférieur peut être capturé moins souvent. Un menu fixe sur cet écran laisse alors plus de ressources à l’écran supérieur (plus fluide sur Old 3DS) ; un jeu qui se joue sur l’écran inférieur saccade à 5 ou 1 fps. Comme l’écran supérieur : même fréquence d’images en haut et en bas. Avec Écran principal → Inférieur, il règle plutôt l’écran supérieur.",
     [S_TOP_FPS] = "FPS écran supérieur",
+    [S_FPS_N3DS_NOTE] = "Fréquence d'images : sur une New 3DS, aussi 45 et 60 fps. À 60 fps, un jeu qui tourne à 60 est enregistré image par image, aussi fluide que vous le voyez ; la carte SD reçoit environ deux fois plus de données. Si la carte ne suit pas, l'enregistrement descend de lui-même à 45, puis à 30 fps, et reste fluide. Les FPS de l'écran inférieur peuvent laisser celui-ci à 30.",
     [S_TOP_SAME] = "Comme l’écran inférieur",
     [S_MAIN_SCREEN] = "Écran principal",
     [S_MAIN_SCREEN_NOTE] = "Écran principal : avec les deux écrans, celui où l’on joue garde ses images en priorité ; l’autre cède quand la console ou la carte SD ne suit pas (jusqu’à 10 images par seconde). Inférieur : pour les jeux qui se jouent sur l’écran tactile.",

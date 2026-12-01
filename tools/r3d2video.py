@@ -175,6 +175,7 @@ class Info:
     fps: int
     seconds: float
     has_audio: bool
+    rate: str = ""   # the recording's own output rate for ffmpeg -r ("1000000/33426": every second refresh)
 
 
 def probe(r3dconv: str, path: Path, layout: str | None, wav: Path, no_eq: bool,
@@ -192,13 +193,13 @@ def probe(r3dconv: str, path: Path, layout: str | None, wav: Path, no_eq: bool,
     err = r.stderr
     if r.returncode != 0:
         return r.returncode, None, err
-    m = re.match(r"(\d+)x(\d+) (\d+)", err)
+    m = re.match(r"(\d+)x(\d+) (\d+)(?: (\d+/\d+))?", err)
     secs = re.search(r"^([\d.]+) s, top", err, re.M)
     audio = re.search(r"^audio: (\d+) frames", err, re.M)
     if not m:
         return 1, None, err
     return 0, Info(int(m[1]), int(m[2]), int(m[3]), float(secs[1]) if secs else 0.0,
-                   bool(audio and int(audio[1]) > 0)), err
+                   bool(audio and int(audio[1]) > 0), m[4] or m[3]), err
 
 
 def convert_one(r3dconv: str, ffmpeg: str, src: Path, out_dir: Path, preset: Preset, layout: str,
@@ -218,7 +219,8 @@ def convert_one(r3dconv: str, ffmpeg: str, src: Path, out_dir: Path, preset: Pre
                 print(err.strip())
                 return []
             s = scale or auto_scale(preset, info.width, info.height)
-            rate = fps or info.fps
+            rate = fps or info.fps   # shown; r3dconv gets an fps only when one was asked for
+            ff_rate = str(fps) if fps else (info.rate or str(info.fps))
             suffix = f"_{preset.name}" + (f"_{lay}" if layout == "split" else "")
             dst = out_dir / (src.stem + suffix + preset.ext)
 
@@ -231,11 +233,11 @@ def convert_one(r3dconv: str, ffmpeg: str, src: Path, out_dir: Path, preset: Pre
                 conv.append("--inputs")
             if trim:
                 conv += ["--trim", str(trim[0]), str(trim[1])]
-            conv += [str(src), str(rate)]
+            conv += [str(src)] + ([str(fps)] if fps else [])
 
             ff = [ffmpeg, "-hide_banner", "-loglevel", "error", "-stats", "-y",
                   "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{info.width}x{info.height}",
-                  "-r", str(rate), "-i", "-"]
+                  "-r", ff_rate, "-i", "-"]
             if info.has_audio:
                 ff += ["-i", str(wav)]
             vf = []

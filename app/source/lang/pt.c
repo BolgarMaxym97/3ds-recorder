@@ -163,6 +163,7 @@ const char *const TEXT_PT[S_COUNT] = {
     [S_BOTTOM_SAME] = "Igual à superior",
     [S_BOTTOM_FPS_NOTE] = "FPS da tela inferior: ao gravar as duas telas, a inferior pode ser capturada com menos frequência. Assim, um menu parado nela deixa mais recursos do console para a tela superior (mais fluido no Old 3DS); um jogo que usa a tela inferior fica picotado com 5 ou 1 fps. Igual à superior: a mesma taxa de quadros da tela superior. Com Tela principal → Inferior, vale para a tela superior.",
     [S_TOP_FPS] = "FPS da tela superior",
+    [S_FPS_N3DS_NOTE] = "Taxa de quadros: no New 3DS também 45 e 60 fps. Em 60 fps, um jogo que roda a 60 é gravado com todos os quadros, tão fluido quanto você vê; o cartão SD recebe cerca do dobro de dados. Se o cartão não acompanhar, a gravação cai sozinha para 45 e depois para 30 fps e continua fluida. O FPS da tela inferior pode manter a tela de baixo em 30.",
     [S_TOP_SAME] = "Igual à inferior",
     [S_MAIN_SCREEN] = "Tela principal",
     [S_MAIN_SCREEN_NOTE] = "Tela principal: ao gravar as duas, a tela em que se joga mantém seus quadros primeiro; a outra cede quando o console ou o cartão SD não acompanham (até 10 quadros por segundo). Inferior: para jogos jogados na tela de toque.",

@@ -36,6 +36,7 @@
   const SCREEN_KEY = 0x40;
   const MODE_FULL_TOP = 3, MODE_FULL_BOTTOM = 5;
   const AUDIO_RATE_MHZ = 32728498;
+  const REFRESH_US = 16713; // the console's screen refresh, 59.83 Hz (codec/include/r3d_format.h R3D_REFRESH_US)
   const AUDIO_RAW = 2;
 
   // audio_place.h
@@ -385,7 +386,7 @@
       this.cb = cb;
       this.vfr = !!(opt && opt.vfr);
       this.eqOn = !(opt && opt.eq === false);
-      this.dirty = true;     // vfr: the picture changed since the last frame (time 0: a frame)
+      this.dirty = 4;        // vfr: screens changed since the last frame, bits 1 top, 2 bottom, 4 buttons (time 0: a frame)
       this.dirtySince = 0;   // ... first at this time (us)
       this.buf = new Uint8Array(1 << 20);
       this.len = 0;   // bytes in buf
@@ -464,7 +465,13 @@
       const bottomOnly = mode === MODE_FULL_BOTTOM; // 400 x 240, the bottom screen centred
       const both = mode !== MODE_FULL_TOP && !bottomOnly;
       const inputs = (d.getUint8(19) & FILE_INPUT) !== 0;
-      this.hdr = { fps, both, bottomOnly, inputs, audio: audioRate !== 0, audioRate: audioRate || AUDIO_RATE_MHZ, width: 400, height: both ? 480 : 240 };
+      // the constant-rate grid: frame k at floor(k * perNum / perDen) us. The console captures on its
+      // refreshes (59.83 Hz, every second one at 30 fps), so a whole number of refreshes a frame, as
+      // tools/r3dconv does without an fps asked for (on a 30-a-second grid a frame repeated every ~12 s)
+      const refreshes = 60 % fps === 0 ? 60 / fps : 0;
+      const perNum = refreshes ? REFRESH_US * refreshes : 1000000, perDen = refreshes ? 1 : fps;
+      this.hdr = { fps, rate: 1e6 * perDen / perNum, perNum, perDen, both, bottomOnly, inputs, audio: audioRate !== 0,
+        audioRate: audioRate || AUDIO_RATE_MHZ, width: 400, height: both ? 480 : 240 };
       this.scr = [
         { cols: 400, px: new Uint16Array(400 * 240), needKey: true, seen: false, ox: 0, oy: 0, shown: !bottomOnly },
         { cols: 320, px: new Uint16Array(320 * 240), needKey: true, seen: false, ox: 40, oy: both ? 240 : 0, shown: both || bottomOnly },
@@ -501,10 +508,17 @@
       if (h.cols !== s.cols) return;
       // frames up to this record's time, with the pictures so far
       if (this.vfr) {
-        // both screens' frames of one refresh pair share a frame: it goes out 600 / fps ms after the first change
-        if (this.dirty && h.timeUs >= this.dirtySince + 600000 / this.hdr.fps) this.emitVfr();
+        // the main screen sets the pace (prep.c SECOND_WAIT_MS): a frame's time is its main screen's change,
+        // which it shares with the other screen's change up to 600 / fps ms after; the other screen
+        // alone waits up to a frame for the main one. A screen changing again sends its picture first.
+        // A main screen's frame takes a waiting change of the other screen along (stored after the
+        // main one's frame of the same refresh, it would be a frame of its own, 1 ms long).
+        const mainRec = (1 << sc) & this.mainBits();
+        const mainDirty = this.dirty & this.mainBits();
+        if (this.dirty && (this.dirty & (1 << sc) || ((mainRec ? mainDirty : true) && h.timeUs >= this.dirtySince + this.waitUs())))
+          this.emitVfr();
       } else {
-        while (this.emitted * 1000000 / this.hdr.fps < h.timeUs) {
+        while (this.gridUs(this.emitted) < h.timeUs) {
           this.cb.onFrame && this.cb.onFrame(this.rgba, this.emitted, this.picture);
           this.emitted++;
         }
@@ -532,8 +546,18 @@
       s.needKey = false;
       s.seen = true;
       this.putScreen(s);
-      if (!this.dirty) { this.dirty = true; this.dirtySince = h.timeUs; }
+      const main = (1 << sc) & this.mainBits();
+      // (the other screen's change stored after a frame already out takes the next frame's time: as old
+      // as that frame or older, it would make a frame 1 ms long)
+      if (main ? !(this.dirty & this.mainBits()) : !this.dirty)
+        this.dirtySince = main || !this.emitted || h.timeUs > this.lastFrameUs ? h.timeUs : this.lastFrameUs + 1e6 / this.hdr.fps;
+      this.dirty |= 1 << sc;
     }
+
+    gridUs(k) { return Math.floor(k * this.hdr.perNum / this.hdr.perDen); }
+
+    mainBits() { return this.hdr.bottomOnly ? 2 : 1; } // the buttons (4) wait like the second screen
+    waitUs() { return (this.dirty & this.mainBits() ? 600000 : 1000000) / this.hdr.fps; }
 
     // button presses: kept for the overlay (web/inputs.js); with it on, a change is a new frame too
     input(h, payload) {
@@ -543,16 +567,22 @@
       if (!this.inputsOn || !this.vfr) return;
       for (let i = first; i < this.inputs.list.length; i++) {
         const t = this.inputs.list[i].us;
-        if (this.dirty && t >= this.dirtySince + 600000 / this.hdr.fps) this.emitVfr();
-        if (!this.dirty) { this.dirty = true; this.dirtySince = t; }
+        // the buttons go with the next frame of the game (they would cut its 33 ms into 22 + 11 with frames
+        // of their own); stored in batches, out of time order with the frames: they never send a frame out
+        if (!this.dirty) this.dirtySince = Math.max(t, this.lastFrameUs + 1e6 / this.hdr.fps);
+        this.dirty |= 4;
       }
     }
 
     emitVfr() {
-      this.cb.onFrame && this.cb.onFrame(this.rgba, this.emitted, this.picture, this.dirtySince);
-      this.lastFrameUs = this.dirtySince;
+      // a frame's time never goes back: the recorder stamps a frame with its swap's refresh, which can be
+      // before a frame of the other screen already out (the MP4 muxer refused the file: "Timestamps must
+      // be monotonically increasing", O3DS 2026-11-30); 1 ms on at least, so no two frames share a time
+      const t = this.emitted && this.dirtySince < this.lastFrameUs + 1000 ? this.lastFrameUs + 1000 : this.dirtySince;
+      this.cb.onFrame && this.cb.onFrame(this.rgba, this.emitted, this.picture, t);
+      this.lastFrameUs = t;
       this.emitted++;
-      this.dirty = false;
+      this.dirty = 0;
     }
 
     audio(h, payload) {
@@ -610,7 +640,7 @@
           this.emitted++;
         }
       } else {
-        while (this.emitted && this.emitted * frameUs < endUs) {
+        while (this.emitted && this.gridUs(this.emitted) < endUs) {
           this.cb.onFrame && this.cb.onFrame(this.rgba, this.emitted, this.picture);
           this.emitted++;
         }

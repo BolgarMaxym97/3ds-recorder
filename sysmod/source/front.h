@@ -197,6 +197,55 @@ static inline void pa_backoff_set(PaBackoff *b, uint32_t pa, uint64_t until)
     b->until[at] = until;
 }
 
+/*
+ * A swap's time on the screen's refresh grid. A game's picture appears at a refresh (59.83 Hz), and
+ * the module sees the new buffer address at its next poll, up to ~2 ms later (more after a sleep).
+ * The frame's time was that poll's: the gaps between frames went 31-36 ms around 33.4, and players
+ * held frames for 1 refresh or 3 instead of 2 (the recording looked less smooth than the game).
+ * The grid's phase is learned from the swaps seen at once (precise): each lies just after a
+ * refresh, so the smallest offset from the grid over VB_LEARN of them is how late the grid is.
+ */
+#define VB_US    16713u   /* a refresh (59.83 Hz) */
+#define VB_LEARN 32u      /* precise swaps between moves of the grid toward the smallest offset seen */
+#define VB_SLACK 250u     /* it moves later only by what the earliest swap of a window is past this:
+                             polls land 0-2 ms after a refresh, so a window's earliest is a little
+                             late by luck; only the clock's drift (~40 us a second) moves it on */
+typedef struct {
+    uint32_t phase;       /* refreshes at phase + k * VB_US */
+    uint32_t minOff, n;   /* the smallest offset from the grid since the last move, swaps counted */
+    bool set;
+} VbGrid;
+
+/* The refresh at or before `us` (a swap seen then); `precise`: seen within a poll of happening. */
+static inline uint64_t vb_swap_time(VbGrid *g, uint64_t us, bool precise)
+{
+    if (!g->set) {
+        if (!precise)
+            return us;
+        g->phase = (uint32_t)(us % VB_US);
+        g->minOff = VB_US;
+        g->n = 0;
+        g->set = true;
+    }
+    uint32_t off = (uint32_t)((us % VB_US + VB_US - g->phase) % VB_US);
+    if (precise) {
+        if (off > VB_US * 3u / 4u) {   /* seen before the grid's refresh: the grid is late by VB_US - off */
+            g->phase = (uint32_t)(us % VB_US);
+            off = 0;
+        }
+        if (off < g->minOff)
+            g->minOff = off;
+        if (++g->n >= VB_LEARN) {     /* the earliest swap seen marks the refresh (the clock drifts slowly) */
+            const uint32_t move = g->minOff > VB_SLACK ? g->minOff - VB_SLACK : 0u;
+            g->phase = (g->phase + move) % VB_US;
+            off -= move;
+            g->minOff = VB_US;
+            g->n = 0;
+        }
+    }
+    return us >= off ? us - off : 0;
+}
+
 /* With both screens, the second one (not the main_screen) waits while the main one has two frames
    for the converter still waiting, as long as it got one in the last gap: 10 fps (Flashback v4's
    notes go down to a picture a second; 5 fps was tried on an Old 3DS and only lost the second screen

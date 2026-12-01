@@ -101,7 +101,10 @@ static u32 g_lastVideoUs;            /* the latest frame read: the sound is padd
    earlier time (the recorder stored a bottom-screen frame well after top-screen frames taken at
    the same moment: recordings up to 1.0 of games that left its converter little of the processor)
    is shown at this time, not dropped as late: the bottom screen stood still in such recordings. */
-static u32 g_orderUs;
+static u32 g_vclock;        /* present_clock() */
+static bool g_vclockOn;
+static u32 g_orderUs[2];   /* per screen: the recorder stamps a frame with its swap's refresh, so the
+                              two screens' records may interleave a few ms out of order in the file */
 static int g_shown;                  /* screens with a picture in their texture */
 static volatile s64 g_seekTo = -1;   /* requested by the UI, done by the thread */
 static volatile bool g_seekBusy;     /* a seek is pending or running: the time shown is its target */
@@ -523,7 +526,8 @@ static void queue_pop(void)
 
 static void queue_clear(void)
 {
-    g_orderUs = 0;   /* a seek, or another recording: times start over */
+    g_orderUs[0] = g_orderUs[1] = 0;   /* a seek, or another recording: times start over */
+    g_vclockOn = false;
     while (g_qCount)
         queue_pop();
     g_qHead = 0;
@@ -840,10 +844,11 @@ static bool read_ahead(u32 now)
             g_lastVideoUs = h.timeUs;
         if (h.magic == R3D_MAGIC_FRAME || (h.screen & R3D_SCREEN_KEY))
             add_key(h.screen & 0x3F, h.timeUs, g_bufOff + g_pos);
-        if (h.timeUs < g_orderUs)
-            h.timeUs = g_orderUs;   /* out of order in the file: due with the frames around it */
+        u32 *const order = &g_orderUs[(h.screen & 0x3F) ? 1 : 0];
+        if (h.timeUs < *order)
+            h.timeUs = *order;   /* out of order in the file: due with the frames around it */
         else
-            g_orderUs = h.timeUs;
+            *order = h.timeUs;
         queue_push(&h, payload);
     }
     skip(sizeof(h) + len);
@@ -915,7 +920,8 @@ bool player_start(const char *name, u32 durationMs)
     g_quit = g_paused = g_ended = g_eof = false;
     g_shown = 0;
     g_lastVideoUs = 0;
-    g_orderUs = 0;
+    g_orderUs[0] = g_orderUs[1] = 0;
+    g_vclockOn = false;
     g_seekTo = -1;
     g_buf = malloc(READ_BUF);
     g_pre = malloc(READ_BUF);
@@ -1114,11 +1120,37 @@ bool player_input(InputState *out)
     return true;
 }
 
+/*
+ * The pictures' clock, one refresh a call (the app draws at every refresh, C3D_FRAME_SYNCDRAW). The
+ * sound's clock moves in steps of a DSP frame (~5 ms), so a frame a refresh pair apart was due one
+ * refresh early or late at times: held 1 or 3 refreshes instead of 2, the picture jerked though every
+ * frame was there (frames sit on the console's refresh grid, R3D_REFRESH_US). This clock steps a
+ * whole refresh and follows the sound's slowly; a jump (seek, pause, a missed refresh) is taken at once.
+ */
+#define FOLLOW_US 4000
+
+static u32 present_clock(void)
+{
+    const u32 audio = clock_us();
+    if (g_vclockOn) {
+        const s32 diff = (s32)(audio - (g_vclock + R3D_REFRESH_US));
+        if (diff > -FOLLOW_US && diff < FOLLOW_US) {
+            g_vclock += R3D_REFRESH_US + diff / 8;
+            return g_vclock;
+        }
+    }
+    g_vclockOn = true;
+    g_vclock = audio;
+    return audio;
+}
+
 int player_present(C3D_Tex *top, C3D_Tex *bottom)
 {
-    if (g_seekTo >= 0)
+    if (g_seekTo >= 0) {
+        g_vclockOn = false;
         return g_shown;
-    const u32 now = clock_us();
+    }
+    const u32 now = present_clock();
     C3D_Tex *tex[2] = {top, bottom};
     LightLock_Lock(&g_lock);
     for (int sc = 0; sc < 2; sc++) {

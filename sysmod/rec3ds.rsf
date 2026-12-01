@@ -115,6 +115,7 @@ AccessControlInfo:
     - APT:U    # the applet in front: the game back after HOME (no plugin of ours there)
     - hid:SPVR # the buttons pressed, kept with a recording (InputPoll): a session while recording (HidOpen)
     - hid:USER # the same when hid:SPVR is refused
+    - gsp::Gpu # axi_qos (a test key in config.ini): the FCRAM bus's quality of service
   FileSystemAccess:
     - DirectSdmc
     - DirectSdmcWrite

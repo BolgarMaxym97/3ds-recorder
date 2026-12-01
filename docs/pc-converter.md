@@ -11,6 +11,7 @@ make a better video from a recording (`.r3d`, in `/3ds/recorder/recordings/` on 
 | For | sharing, YouTube (higher bitrate), editing (every frame a keyframe), Discord (under 10 MB) | YouTube (H.264 CRF 16), DaVinci Resolve (DNxHR HQ), lossless (FFV1 + FLAC) |
 | Buttons pressed | **Buttons: Show** | `--inputs` |
 | A part only | under the video: Start here / End here | `--trim START END` |
+| 60 frames a second | **Smooth 60**: frames made between the recorded ones (best with WebGPU: Chrome, Edge, Safari) | — |
 
 **Start with the page**: drop the `.r3d` on it, choose the size, screens and what the video is for.
 The file never leaves the computer. Use r3d2video when you need DNxHR, a lossless file or one file

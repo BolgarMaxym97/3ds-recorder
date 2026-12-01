@@ -11,7 +11,7 @@
 static const char DEFAULTS[] = "; 3DS Recorder settings (read when the recorder starts)\n"
                                "; hotkey: buttons joined by +  (A B X Y L R START SELECT UP DOWN LEFT RIGHT)\n"
                                "hotkey=R+SELECT\n"
-                               "; fps: 30, 20 or 15\n"
+                               "; fps: 30, 20 or 15 (New 3DS: 60 and 45 too)\n"
                                "fps=30\n"
                                "; screens: both, top or bottom\n"
                                "screens=both\n"
@@ -85,15 +85,15 @@ void config_load(Config *c)
         v[strcspn(v, "\r ;#")] = 0;
         if (strcasecmp(line, "fps") == 0) {
             int fps = atoi(v);
-            if (fps == 30 || fps == 20 || fps == 15)
-                c->fps = fps;
+            if (fps == 30 || fps == 20 || fps == 15 || fps == 45 || fps == 60)
+                c->fps = fps;   /* 45 and 60: a New 3DS only (the module keeps 30 on an Old 3DS) */
         } else if (strcasecmp(line, "screens") == 0)
             c->screens = strcasecmp(v, "top") == 0      ? SCREENS_TOP
                          : strcasecmp(v, "bottom") == 0 ? SCREENS_BOTTOM
                                                         : SCREENS_BOTH;
         else if (strcasecmp(line, "bottom_fps") == 0) {
             const int b = atoi(v);
-            c->bottomFps = b == 15 || b == 10 || b == 5 || b == 1 ? b : 0;
+            c->bottomFps = b == 30 || b == 15 || b == 10 || b == 5 || b == 1 ? b : 0;
         } else if (strcasecmp(line, "convert") == 0)
             c->convertAuto = strcasecmp(v, "manual") != 0;
         else if (strcasecmp(line, "quality") == 0)

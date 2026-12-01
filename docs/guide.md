@@ -73,16 +73,22 @@ turned on or restarts, with Replay as you left it, and you never have to open th
   where you touched.
 - **A part only:** on the converter page, play the video it made, pause where the part starts → **Start here**, where
   it ends → **End here**, then **Make this part**. **Discord** makes a video under 10 MB (Discord's limit without Nitro).
+- **Smooth 60** (converter page): a game that runs at 60 is recorded at 30 at most; a small neural network (RIFE,
+  in the browser, nothing uploaded) makes the frames between the recorded ones, so the video has a frame at every
+  refresh of the console's screen. Fast on a computer with WebGPU; on a phone it takes much longer (the page says how long).
 - **Work With Lid Closed** (Settings → App, on at first): while the app converts, joins recordings or saves Replay
   clips, close the lid — the screens go dark, the work goes on, and the console sleeps once everything is done (or when
   the battery is nearly empty).
 
 ## Recording settings
 
+- **Frame rate:** 15, 20 or 30 fps; on a New 3DS 45 and 60 too. At 60 fps a game that runs at 60 is recorded with
+  every frame; the SD card gets about twice the data. When the card cannot keep up, the recording steps down to 45,
+  then 30 fps by itself and stays smooth.
 - **Main Screen:** with both screens recorded, the one the game is played on keeps its frames first; the other one
   gives way when the console or the SD card falls behind (down to 10 frames a second).
   **Bottom** for games played on the touch screen; Bottom Screen FPS below then sets the top screen's rate.
-- **Bottom Screen FPS:** with both screens recorded, the bottom one can be captured less often (15, 10, 5 or 1 fps).
+- **Bottom Screen FPS:** with both screens recorded, the bottom one can be captured less often (30, 15, 10, 5 or 1 fps; 30 under 45 / 60).
   A still menu there then leaves more of the console to the top screen — smoother on an Old 3DS. A game played on the
   bottom screen looks choppy at 5 or 1 fps. A screen that does not change already costs almost nothing on the SD card;
   this saves processor time, not space.
@@ -123,7 +129,7 @@ they start and when they close. A New 3DS does not restart for them.
 - **Luma's Plugin Loader must be on for this** (Rosalina menu, L + ↓ + SELECT → Plugin Loader). With Launch On Startup
   the recorder turns it on for that one game and off again afterwards.
 - The game gets 2 MB less memory, the recorder keeps its buffers (Replay too) in those 2 MB, and the video is less
-  smooth there (about 12 frames a second in Pokémon Ultra Moon, 18 in Smash Bros). Recording only the top screen
+  smooth there (about 20 frames a second in Pokémon Ultra Moon). Recording only the top screen
   (Settings → Recording → Screens → Top) makes it smoother.
 - When such a game closes, the recording is saved; open 3DS Recorder to record again, or use Launch On Startup.
 - **A game with its own plugin** (a `.3gx` in `/luma/plugins/<title id>/`, or `/luma/plugins/default.3gx`): the
