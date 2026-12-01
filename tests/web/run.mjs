@@ -3,7 +3,7 @@
 // Usage: node tests/web/run.mjs <page url> [--live]   (--live: presses Start, the MediaRecorder path)
 //        node tests/web/run.mjs <local page url> --file <x.r3d>   (the --local build: picks the file,
 //        saves the video into build/web-result.<ext> itself; --scale 2|3, --layout auto|top|bottom|side,
-//        --quality normal|high|edit|discord, --inputs and --as-recorded pick the options; --trim A,B then cuts
+//        --quality normal|high|edit|discord, --inputs, --smooth (Smooth 60; its files from <page>/smooth/ or ?smooth=) and --as-recorded pick the options; --trim A,B then cuts
 //        the part from A to B seconds with the page's trim buttons and saves that video)
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -18,7 +18,7 @@ let trimmed = false;
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const port = 9333;
 const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'cdp'))}`,
-  '--autoplay-policy=no-user-gesture-required', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
+  '--autoplay-policy=no-user-gesture-required', ...(process.env.NO_WEBGPU ? ['--disable-features=WebGPU', '--disable-gpu'] : ['--enable-unsafe-webgpu']), '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws;
 for (let i = 0; i < 50 && !ws; i++) {
@@ -61,9 +61,10 @@ if (fileArg) {
     document.querySelector('#layout [data-v="${arg('--layout', 'auto')}"]').click();
     document.querySelector('#quality [data-v="${arg('--quality', 'normal')}"]').click();
     document.querySelector('#inputs [data-v="${process.argv.includes('--inputs') ? 1 : 0}"]').click();
+    document.querySelector('#smooth [data-v="${process.argv.includes('--smooth') ? 1 : 0}"]').click();
     document.querySelector('#scale .on').dataset.v + 'x, eq ' + document.querySelector('#eq .on').dataset.v +
       ', ' + document.querySelector('#layout .on').dataset.v + ', ' + document.querySelector('#quality .on').dataset.v +
-      ', buttons ' + document.querySelector('#inputs .on').dataset.v`);
+      ', buttons ' + document.querySelector('#inputs .on').dataset.v + ', smooth ' + document.querySelector('#smooth .on').dataset.v`);
   console.log('options:', picked);
   const doc = await send('DOM.getDocument');
   const q = await send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#file' });
@@ -78,9 +79,10 @@ for (;;) {
   const st = await ev(`JSON.stringify({p1: document.getElementById('p1').textContent, s1: document.getElementById('s1x').textContent,
     p2: document.getElementById('p2').textContent, s2: document.getElementById('s2x').textContent,
     err: document.getElementById('error').hidden ? '' : document.getElementById('error').textContent,
+    long: document.getElementById('long').hidden ? '' : document.getElementById('long').textContent,
     done: !document.getElementById('result').hidden})`);
   const s = JSON.parse(st);
-  const line = `${((Date.now() - t0) / 1000).toFixed(0)} s: ${s.p1} | ${s.s1} | video ${s.p2} (${s.s2})`;
+  const line = `${((Date.now() - t0) / 1000).toFixed(0)} s: ${s.p1} | ${s.s1} | video ${s.p2} (${s.s2})` + (s.long ? ` | note: ${s.long}` : '');
   if (line !== last) console.log(line);
   if (Date.now() - t0 > 4000 && Date.now() - t0 < 6100) await shot('progress');
   last = line;

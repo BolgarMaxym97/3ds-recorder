@@ -5,7 +5,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'tools/build-web.py', '.github/workflows/pages.yml']
+    paths: ['web/**', 'tools/build-web.py', 'tools/smooth/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/build-web.py --local web _site/index.html
+      # Smooth 60 (web/smooth.js): the browser runtime from npm (versions and hashes in the lock file) and
+      # our ONNX export of RIFE 4.17 lite (tools/smooth/export.py, the file kept beside it), its hash checked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/smooth
+      - name: Smooth 60 files
+        env:
+          MODEL_SHA256: ae7a4bdd3d464414d99c9d8b1ce5c799ddc1452835b5725637d63e597cee2173
+        run: |
+          mkdir -p _site/smooth
+          d=tools/smooth/node_modules/onnxruntime-web/dist
+          cp "$d/ort.webgpu.min.js" "$d/ort-wasm-simd-threaded.jsep.mjs" "$d/ort-wasm-simd-threaded.jsep.wasm" _site/smooth/
+          cp tools/smooth/rife417lite-400x240.onnx _site/smooth/
+          echo "$MODEL_SHA256  _site/smooth/rife417lite-400x240.onnx" | sha256sum -c -
+          cp tools/smooth/LICENSE-RIFE.txt tools/smooth/LICENSE-onnxruntime.txt _site/smooth/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

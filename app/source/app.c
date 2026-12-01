@@ -758,10 +758,20 @@ static void apply_settings(App *a, const char *const *keys, const char *const *v
 }
 
 static int led_preset_now(const App *a);
-static const char *const FPS_LABEL[3] = {"15", "20", "30 fps"};
-static const int FPS_VALUE[3] = {15, 20, 30};
+/* Frame rate: 15 / 20 / 30; a New 3DS 45 and 60 too (every frame of a 60 fps game; the module steps
+   down by itself when the card cannot keep up). An Old 3DS has neither the processor nor the card. */
+static const char *const FPS_LABEL[5] = {"15", "20", "30 fps", "45", "60 fps"};
+static const char *const FPS_LABEL_N3DS[5] = {"15", "20", "30", "45", "60 fps"};
+static const int FPS_VALUE[5] = {15, 20, 30, 45, 60};
 
-static int fps_index(const App *a) { return a->cfg.fps == 15 ? 0 : a->cfg.fps == 20 ? 1 : 2; }
+static int fps_count(const App *a) { return a->new3ds ? 5 : 3; }
+static int fps_index(const App *a)
+{
+    for (int i = fps_count(a) - 1; i >= 0; i--)
+        if (a->cfg.fps >= FPS_VALUE[i])
+            return i;
+    return 2;
+}
 
 /* Segmented control on the right of a settings row: option rects, right-aligned. */
 static void seg_layout(Rect row, const char *const *labels, int n, Rect *out)
@@ -776,17 +786,17 @@ static void seg_layout(Rect row, const char *const *labels, int n, Rect *out)
 }
 
 typedef struct {
-    const char *labels[3];
+    const char *labels[5];
     int n, sel, disabled; /* disabled: option index, -1 none */
 } Seg;
 
 /* The bottom screen's own rate (bottom_fps, #18): 0 = the same as the frame rate. More values than a
    segmented control holds: the row shows one and ◀ ▶ step through them. */
-static const int BOTTOM_FPS[5] = {0, 15, 10, 5, 1};
+static const int BOTTOM_FPS[6] = {0, 30, 15, 10, 5, 1};   /* 30: under 45 / 60 (New 3DS) */
 
 static int bottom_fps_index(const App *a)
 {
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 6; i++)
         if (BOTTOM_FPS[i] == a->cfg.bottomFps)
             return i;
     return 0;
@@ -830,7 +840,10 @@ static bool row_seg(const App *a, int row, Seg *g)
 {
     switch (row) {
     case ROW_FPS:
-        *g = (Seg){{FPS_LABEL[0], FPS_LABEL[1], FPS_LABEL[2]}, 3, fps_index(a), -1};
+        if (a->new3ds)
+            *g = (Seg){{FPS_LABEL_N3DS[0], FPS_LABEL_N3DS[1], FPS_LABEL_N3DS[2], FPS_LABEL_N3DS[3], FPS_LABEL_N3DS[4]}, 5, fps_index(a), -1};
+        else
+            *g = (Seg){{FPS_LABEL[0], FPS_LABEL[1], FPS_LABEL[2]}, 3, fps_index(a), -1};
         return true;
     case ROW_SCREENS:
         *g = (Seg){{T(S_BOTH), T(S_TOP), T(S_BOTTOM)}, 3, a->cfg.screens, -1};
@@ -938,8 +951,8 @@ static void step_bottom_fps(App *a, int dir, bool wrap)
     do { /* a rate at or above the frame rate is the same as Same: stepped over */
         i += dir;
         if (wrap)
-            i = (i + 5) % 5;
-        if (i < 0 || i > 4)
+            i = (i + 6) % 6;
+        if (i < 0 || i > 5)
             return;
     } while (BOTTOM_FPS[i] && BOTTOM_FPS[i] >= a->cfg.fps);
     char v[8];
@@ -1452,7 +1465,7 @@ static void update_setgroup(App *a, const Input *in)
         const int r = GROUP_ROWS[a->setGroup][i];
         const Rect rr = set_row_n(i - top, shown);
         if (row_seg(a, r, &g)) {
-            Rect opt[3] = {{0}};
+            Rect opt[5] = {{0}};
             seg_layout(rr, g.labels, g.n, opt);
             for (int k = 0; k < g.n; k++)
                 if (hit(opt[k], in)) {
@@ -3376,6 +3389,8 @@ static void draw_settings_top(App *a)
         snprintf(note, sizeof(note), "%s", T(S_CONVERT_NOTE));
     else if (row == ROW_BOTTOM_FPS)
         snprintf(note, sizeof(note), "%s", T(S_BOTTOM_FPS_NOTE));
+    else if (row == ROW_FPS && a->new3ds)
+        snprintf(note, sizeof(note), "%s", T(S_FPS_N3DS_NOTE));
     else if (row == ROW_MAIN_SCREEN)
         snprintf(note, sizeof(note), "%s", T(S_MAIN_SCREEN_NOTE));
     else if (row == ROW_REPLAY_LEN)
@@ -4367,7 +4382,7 @@ static void draw_setgroup_bottom(App *a)
         ui_text(row.x + 9, row.y + 7, 9.5f, FONT_BOLD, r == ROW_UNINSTALL ? COL_ERR : off ? COL_FAINT : COL_TEXT, T(name));
         Seg g;
         if (row_seg(a, r, &g)) {
-            Rect opt[3] = {{0}};
+            Rect opt[5] = {{0}};
             seg_layout(row, g.labels, g.n, opt);
             ui_rrect(opt[0].x - 2, opt[0].y - 1, opt[g.n - 1].x + opt[g.n - 1].w - opt[0].x + 4, opt[0].h + 2, 4, COL_BG);
             for (int k = 0; k < g.n; k++) {

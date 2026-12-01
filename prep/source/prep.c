@@ -68,6 +68,15 @@ static uint64_t g_profT[PREP_PROF_STAGES];
  */
 #define GRID_HZ 1000u
 #define COALESCE_MS(fps) (600u / (uint32_t)(fps))   /* 20 ms at 30 frames a second */
+/*
+ * The main screen sets the video's pace: a picture's time is its main screen's change, and a change
+ * of the second screen alone waits up to a frame (SECOND_WAIT_MS) for the main screen's next one and
+ * goes with it. Before, a picture went out 20 ms after whichever screen changed first, so a bottom
+ * frame a refresh or two after the top one made a picture of its own and cut the top's 33 ms into
+ * 25 + 8: the top screen jerked though every frame was there. Its time is then the main screen's.
+ */
+#define SECOND_WAIT_MS(fps) (1000u / (uint32_t)(fps))
+#define DIRTY_INPUT 4u
 /* A picture that stays at least this long (a menu, a pause) is encoded once more, as a key frame at
    the best quality: still pictures look sharp. A picture the same as the one before is not encoded
    again: the last frame lasts longer. (From Yu08083/3ds-recorder y02, 2026-11-22.) */
@@ -205,6 +214,12 @@ struct PrepJob {
 void prep_path(char *out, size_t n, const char *base, const char *ext)
 {
     snprintf(out, n, "%s.%s", base, ext);
+}
+
+static uint32_t main_bits(const PrepJob *j) { return j->bottomOnly ? 2u : 1u; }   /* the buttons wait like the second screen */
+static uint32_t wait_ms(const PrepJob *j, uint32_t dirty)
+{
+    return dirty & main_bits(j) ? COALESCE_MS(j->fps) : SECOND_WAIT_MS(j->fps);
 }
 
 static uint64_t now_us(const PrepJob *j)
@@ -864,10 +879,10 @@ static int video_until(PrepJob *j, uint32_t timeUs, uint64_t recStart)
         if (j->in && !(s->dirty & 4u) &&
             !same_input(input_track_at(j->in, (uint32_t)(s->emitted * (1000000ull / GRID_HZ))), &s->inDrawn)) {
             if (!s->dirty)
-                s->dirtySince = s->emitted;
-            s->dirty |= 4u;   /* the buttons changed */
+                s->dirtySince = s->emitted;   /* the buttons go with the next frame of the game */
+            s->dirty |= DIRTY_INPUT;   /* the buttons changed */
         }
-        if (s->dirty && s->emitted >= s->dirtySince + COALESCE_MS(j->fps) && produce_picture(j, s->dirtySince, recStart))
+        if (s->dirty && s->emitted >= s->dirtySince + wait_ms(j, s->dirty) && produce_picture(j, s->dirtySince, recStart))
             return PREP_ERROR;
         if (!s->dirty && j->pendingPic && s->emitted >= j->pictureTick + STILL_TICKS && submit_picture(j, s->emitted))
             return PREP_ERROR;
@@ -1016,6 +1031,11 @@ static int produce(PrepJob *j)
         if (rh.cols != cols || !SCREEN_SHOWN(j, sc))
             continue;
         const int key = (rh.screen & R3D_SCREEN_KEY) != 0;
+        const int sc_main = ((1u << sc) & main_bits(j)) != 0;
+        /* a screen that changes again before its picture went out: that picture goes first (a frame
+           of the second screen waiting for the main one is not overwritten) */
+        if (s->dirty & (1u << sc) && produce_picture(j, s->dirtySince, recStart))
+            return PREP_ERROR;
         t0 = now_us(j);
         int bad = 0;
         if (rh.magic != R3D_MAGIC_CFRAME && !(!key && s->needKey[sc])) {
@@ -1049,8 +1069,8 @@ static int produce(PrepJob *j)
         }
         s->needKey[sc] = 0;
         s->seen[sc] = 1;
-        if (!s->dirty)
-            s->dirtySince = s->emitted;
+        if (sc_main ? !(s->dirty & main_bits(j)) : !s->dirty)
+            s->dirtySince = s->emitted;   /* a main screen's change: the picture's time */
         s->dirty |= 1u << sc;
     }
     return PREP_ERROR;

@@ -97,7 +97,7 @@ red three times — something went wrong (usually a full SD card), open the app 
   <img src="docs/screenshots/en/language.png" width="260" alt="Language">
 </p>
 
-- **Recording:** frame rate (15 / 20 / 30 fps), screens (both, top, bottom), Main Screen (the one the game is played
+- **Recording:** frame rate (15 / 20 / 30 fps; New 3DS also 45 / 60, every frame of a 60 fps game), screens (both, top, bottom), Main Screen (the one the game is played
   on keeps its frames first), Bottom Screen FPS (record a still bottom screen less often, so the top one gets more of
   the console), quality, sound.
 - **Recorder:** the two hotkeys (recording, Replay clip), Replay Length, Record Buttons, the LED, Launch On Startup.

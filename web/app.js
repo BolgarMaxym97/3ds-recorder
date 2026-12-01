@@ -51,7 +51,7 @@
       optLayout: 'Screens', layAuto: 'As recorded', layTop: 'Top', layBottom: 'Bottom', laySide: 'Side by side', optQuality: 'For', qNormal: 'Sharing', qHigh: 'YouTube', qEdit: 'Editing', qualityHint: 'YouTube: a higher bitrate (3× makes 1440p, which YouTube streams in better quality). Editing: every frame a keyframe at a high bitrate, for DaVinci Resolve and other editors; the file is much bigger.', pcTool: 'Need DNxHR for DaVinci Resolve, a lossless file or one file per screen?', pcToolLink: 'r3d2video for Windows',
       fastPc: 'fast: the computer\'s video encoder', readErr: 'Could not read the file (%1).', failedLocal: 'Could not make the video (%1).', again: 'Convert another file',
       webm: 'This browser can only make WebM videos. For an MP4, open this page in Chrome, Edge or Safari.',
-      optInputs: "Buttons", inOff: "Hide", inOn: "Show", inputsHint: "The buttons pressed, beside the bottom screen or in a corner (recordings from 1.6.0 on).", qDiscord: "Discord", discordHint: "Discord: under 10 MB, the size Discord takes without Nitro.", discordLong: "Too long for 10 MB: the picture will be blurry. Below the video you can cut a shorter part.", noInputs: "This recording has no button presses: it was made before 1.6.0 or with Record Buttons off.", trimTitle: "Cut a part", trimStart: "Start here", trimEnd: "End here", trimGo: "Make this part", trimHint: "Play the video and pause where the part should start: “Start here”. Then where it should end: “End here”.", trimLabel: "part %1–%2",
+      optSmooth: "Smooth 60", smOff: "Off", smOn: "On", smoothHint: "Makes the frames between the recorded ones with a small neural network in this browser: a 60 fps game looks as smooth as on the console. Fast on a computer; on a phone it takes much longer.", smoothSlow: "Smooth 60 on this device: about %1 more for %2 extra frames. Turn it off for a quick video.", smoothFail: "Smooth 60 is not available here (%1): the video is made without it.", smoothLabel: "smooth 60", optInputs: "Buttons", inOff: "Hide", inOn: "Show", inputsHint: "The buttons pressed, beside the bottom screen or in a corner (recordings from 1.6.0 on).", qDiscord: "Discord", discordHint: "Discord: under 10 MB, the size Discord takes without Nitro.", discordLong: "Too long for 10 MB: the picture will be blurry. Below the video you can cut a shorter part.", noInputs: "This recording has no button presses: it was made before 1.6.0 or with Record Buttons off.", trimTitle: "Cut a part", trimStart: "Start here", trimEnd: "End here", trimGo: "Make this part", trimHint: "Play the video and pause where the part should start: “Start here”. Then where it should end: “End here”.", trimLabel: "part %1–%2",
       optFor: 'For', pNormal: 'Small, plays everywhere', pHigh: 'A higher bitrate, sharp pixels', pEdit: 'Every frame a keyframe, for editors', pDiscord: 'Fits without Nitro',
       pcOnly: 'Over the console\'s Wi-Fi this browser makes videos only in real time and at 1×: YouTube and Editing are made on a computer (bolgarmaxym97.github.io/3ds-recorder).',
       madeTitle: 'Your videos', another: 'Need another version?', anotherHint: 'made on this phone', makeVersion: 'Make this version',
@@ -94,7 +94,7 @@
       optLayout: 'Екрани', layAuto: 'Як записано', layTop: 'Верхній', layBottom: 'Нижній', laySide: 'Поруч', optQuality: 'Для чого', qNormal: 'Поділитися', qHigh: 'YouTube', qEdit: 'Монтаж', qualityHint: 'YouTube: вищий бітрейт (3× дає 1440p, яке YouTube показує в кращій якості). Монтаж: кожен кадр ключовий і високий бітрейт, для DaVinci Resolve та інших редакторів; файл значно більший.', pcTool: 'Потрібен DNxHR для DaVinci Resolve, файл без втрат чи окремий файл для кожного екрана?', pcToolLink: 'r3d2video для Windows',
       fastPc: 'швидко: відеокодер комп\'ютера', readErr: 'Не вдалося прочитати файл (%1).', failedLocal: 'Не вдалося зробити відео (%1).', again: 'Сконвертувати інший файл',
       webm: 'Цей браузер уміє робити лише відео WebM. Для MP4 відкрийте цю сторінку в Chrome, Edge чи Safari.',
-      optInputs: "Кнопки", inOff: "Сховати", inOn: "Показати", inputsHint: "Натиснуті кнопки збоку від нижнього екрана або в куті (записи з 1.6.0).", qDiscord: "Discord", discordHint: "Discord: до 10 МБ, скільки Discord приймає без Nitro.", discordLong: "Задовге для 10 МБ: картинка буде розмита. Під відео можна вирізати коротший фрагмент.", noInputs: "У цьому записі немає натискань: його зроблено до 1.6.0 або з вимкненим «Записувати кнопки».", trimTitle: "Вирізати фрагмент", trimStart: "Початок тут", trimEnd: "Кінець тут", trimGo: "Зробити фрагмент", trimHint: "Увімкніть відео й поставте на паузу там, де має початися фрагмент: «Початок тут». Потім там, де має закінчитися: «Кінець тут».", trimLabel: "фрагмент %1–%2",
+      optSmooth: "Плавно 60", smOff: "Вимк.", smOn: "Увімк.", smoothHint: "Домальовує кадри між записаними (невелика нейромережа в цьому браузері): гра на 60 fps виглядає так само плавно, як на консолі. На комп'ютері швидко, на телефоні значно довше.", smoothSlow: "Плавно 60 на цьому пристрої: приблизно ще %1 на %2 додаткових кадрів. Вимкніть, щоб відео було швидко.", smoothFail: "Плавно 60 тут недоступне (%1): відео буде без нього.", smoothLabel: "плавно 60", optInputs: "Кнопки", inOff: "Сховати", inOn: "Показати", inputsHint: "Натиснуті кнопки збоку від нижнього екрана або в куті (записи з 1.6.0).", qDiscord: "Discord", discordHint: "Discord: до 10 МБ, скільки Discord приймає без Nitro.", discordLong: "Задовге для 10 МБ: картинка буде розмита. Під відео можна вирізати коротший фрагмент.", noInputs: "У цьому записі немає натискань: його зроблено до 1.6.0 або з вимкненим «Записувати кнопки».", trimTitle: "Вирізати фрагмент", trimStart: "Початок тут", trimEnd: "Кінець тут", trimGo: "Зробити фрагмент", trimHint: "Увімкніть відео й поставте на паузу там, де має початися фрагмент: «Початок тут». Потім там, де має закінчитися: «Кінець тут».", trimLabel: "фрагмент %1–%2",
       optFor: 'Для чого',
       pNormal: 'Малий, грає всюди',
       pHigh: 'Вищий бітрейт, чіткі пікселі',
@@ -145,7 +145,7 @@
       optLayout: 'Pantallas', layAuto: 'Como se grabó', layTop: 'Superior', layBottom: 'Inferior', laySide: 'Lado a lado', optQuality: 'Para', qNormal: 'Compartir', qHigh: 'YouTube', qEdit: 'Edición', qualityHint: 'YouTube: más bitrate (3× da 1440p, que YouTube reproduce con mejor calidad). Edición: cada fotograma es clave y con bitrate alto, para DaVinci Resolve y otros editores; el archivo ocupa mucho más.', pcTool: '¿Necesitas DNxHR para DaVinci Resolve, un archivo sin pérdida o un archivo por pantalla?', pcToolLink: 'r3d2video para Windows',
       fastPc: 'rápido: codificador de video de tu PC', readErr: 'No se pudo leer el archivo (%1).', failedLocal: 'No se pudo crear el video (%1).', again: 'Convertir otro archivo',
       webm: 'Este navegador solo puede crear videos WebM. Para obtener un MP4, abre esta página en Chrome, Edge o Safari.',
-      optInputs: "Botones", inOff: "Ocultar", inOn: "Mostrar", inputsHint: "Los botones pulsados, junto a la pantalla inferior o en una esquina (grabaciones desde la 1.6.0).", qDiscord: "Discord", discordHint: "Discord: menos de 10 MB, lo que Discord acepta sin Nitro.", discordLong: "Demasiado largo para 10 MB: la imagen se verá borrosa. Debajo del video puedes recortar una parte más corta.", noInputs: "Esta grabación no tiene pulsaciones: se hizo antes de la 1.6.0 o con Grabar botones desactivado.", trimTitle: "Recortar una parte", trimStart: "Empieza aquí", trimEnd: "Termina aquí", trimGo: "Crear esta parte", trimHint: "Reproduce el video y pausa donde debe empezar la parte: «Empieza aquí». Luego donde debe terminar: «Termina aquí».", trimLabel: "parte %1–%2",
+      optSmooth: "Fluido 60", smOff: "No", smOn: "Sí", smoothHint: "Crea los fotogramas entre los grabados con una pequeña red neuronal en este navegador: un juego a 60 fps se ve tan fluido como en la consola. Rápido en un ordenador; en un móvil tarda mucho más.", smoothSlow: "Fluido 60 en este dispositivo: unos %1 más para %2 fotogramas extra. Desactívalo para un vídeo rápido.", smoothFail: "Fluido 60 no está disponible aquí (%1): el vídeo se hace sin él.", smoothLabel: "fluido 60", optInputs: "Botones", inOff: "Ocultar", inOn: "Mostrar", inputsHint: "Los botones pulsados, junto a la pantalla inferior o en una esquina (grabaciones desde la 1.6.0).", qDiscord: "Discord", discordHint: "Discord: menos de 10 MB, lo que Discord acepta sin Nitro.", discordLong: "Demasiado largo para 10 MB: la imagen se verá borrosa. Debajo del video puedes recortar una parte más corta.", noInputs: "Esta grabación no tiene pulsaciones: se hizo antes de la 1.6.0 o con Grabar botones desactivado.", trimTitle: "Recortar una parte", trimStart: "Empieza aquí", trimEnd: "Termina aquí", trimGo: "Crear esta parte", trimHint: "Reproduce el video y pausa donde debe empezar la parte: «Empieza aquí». Luego donde debe terminar: «Termina aquí».", trimLabel: "parte %1–%2",
       optFor: 'Para',
       pNormal: 'Pequeño, se ve en todas partes',
       pHigh: 'Más bitrate, píxeles nítidos',
@@ -196,7 +196,7 @@
       optLayout: 'Telas', layAuto: 'Como gravado', layTop: 'Superior', layBottom: 'Inferior', laySide: 'Lado a lado', optQuality: 'Para', qNormal: 'Compartilhar', qHigh: 'YouTube', qEdit: 'Edição', qualityHint: 'YouTube: bitrate maior (3× gera 1440p, que o YouTube exibe com mais qualidade). Edição: todo quadro é chave e com bitrate alto, para o DaVinci Resolve e outros editores; o arquivo fica bem maior.', pcTool: 'Precisa de DNxHR para o DaVinci Resolve, de um arquivo sem perdas ou de um arquivo por tela?', pcToolLink: 'r3d2video para Windows',
       fastPc: 'rápido: codificador de vídeo do computador', readErr: 'Não foi possível ler o arquivo (%1).', failedLocal: 'Não foi possível criar o vídeo (%1).', again: 'Converter outro arquivo',
       webm: 'Este navegador só consegue criar vídeos WebM. Para um MP4, abra esta página no Chrome, Edge ou Safari.',
-      optInputs: "Botões", inOff: "Ocultar", inOn: "Mostrar", inputsHint: "Os botões apertados, ao lado da tela de baixo ou num canto (gravações a partir da 1.6.0).", qDiscord: "Discord", discordHint: "Discord: menos de 10 MB, o que o Discord aceita sem Nitro.", discordLong: "Longo demais para 10 MB: a imagem vai ficar borrada. Abaixo do vídeo você pode cortar um trecho menor.", noInputs: "Esta gravação não tem botões: foi feita antes da 1.6.0 ou com Gravar botões desligado.", trimTitle: "Cortar um trecho", trimStart: "Começa aqui", trimEnd: "Termina aqui", trimGo: "Fazer este trecho", trimHint: "Reproduza o vídeo e pause onde o trecho deve começar: “Começa aqui”. Depois onde deve terminar: “Termina aqui”.", trimLabel: "trecho %1–%2",
+      optSmooth: "Suave 60", smOff: "Não", smOn: "Sim", smoothHint: "Cria os quadros entre os gravados com uma pequena rede neural neste navegador: um jogo a 60 fps fica tão suave quanto no console. Rápido no computador; no celular demora bem mais.", smoothSlow: "Suave 60 neste aparelho: cerca de %1 a mais para %2 quadros extras. Desligue para um vídeo rápido.", smoothFail: "Suave 60 não está disponível aqui (%1): o vídeo é feito sem ele.", smoothLabel: "suave 60", optInputs: "Botões", inOff: "Ocultar", inOn: "Mostrar", inputsHint: "Os botões apertados, ao lado da tela de baixo ou num canto (gravações a partir da 1.6.0).", qDiscord: "Discord", discordHint: "Discord: menos de 10 MB, o que o Discord aceita sem Nitro.", discordLong: "Longo demais para 10 MB: a imagem vai ficar borrada. Abaixo do vídeo você pode cortar um trecho menor.", noInputs: "Esta gravação não tem botões: foi feita antes da 1.6.0 ou com Gravar botões desligado.", trimTitle: "Cortar um trecho", trimStart: "Começa aqui", trimEnd: "Termina aqui", trimGo: "Fazer este trecho", trimHint: "Reproduza o vídeo e pause onde o trecho deve começar: “Começa aqui”. Depois onde deve terminar: “Termina aqui”.", trimLabel: "trecho %1–%2",
       optFor: 'Para',
       pNormal: 'Pequeno, toca em todo lugar',
       pHigh: 'Bitrate maior, pixels nítidos',
@@ -247,7 +247,7 @@
       optLayout: 'Schermi', layAuto: 'Come registrato', layTop: 'Superiore', layBottom: 'Inferiore', laySide: 'Affiancati', optQuality: 'Per', qNormal: 'Condividere', qHigh: 'YouTube', qEdit: 'Montaggio', qualityHint: 'YouTube: bitrate più alto (3× dà 1440p, che YouTube riproduce in qualità migliore). Montaggio: ogni fotogramma è chiave, con bitrate alto, per DaVinci Resolve e altri editor; il file è molto più pesante.', pcTool: 'Ti serve DNxHR per DaVinci Resolve, un file senza perdita o un file per schermo?', pcToolLink: 'r3d2video per Windows',
       fastPc: 'veloce: codificatore video del computer', readErr: 'Impossibile leggere il file (%1).', failedLocal: 'Impossibile creare il video (%1).', again: 'Converti un altro file',
       webm: 'Questo browser può creare solo video WebM. Per un MP4, apri questa pagina in Chrome, Edge o Safari.',
-      optInputs: "Pulsanti", inOff: "Nascondi", inOn: "Mostra", inputsHint: "I pulsanti premuti, accanto allo schermo inferiore o in un angolo (registrazioni dalla 1.6.0).", qDiscord: "Discord", discordHint: "Discord: sotto i 10 MB, quanto Discord accetta senza Nitro.", discordLong: "Troppo lungo per 10 MB: l’immagine sarà sfocata. Sotto il video puoi tagliare una parte più breve.", noInputs: "Questa registrazione non ha pulsanti: è stata fatta prima della 1.6.0 o con Registra pulsanti disattivato.", trimTitle: "Taglia una parte", trimStart: "Inizia qui", trimEnd: "Finisci qui", trimGo: "Crea questa parte", trimHint: "Riproduci il video e metti in pausa dove deve iniziare la parte: «Inizia qui». Poi dove deve finire: «Finisci qui».", trimLabel: "parte %1–%2",
+      optSmooth: "Fluido 60", smOff: "No", smOn: "Sì", smoothHint: "Crea i fotogrammi tra quelli registrati con una piccola rete neurale in questo browser: un gioco a 60 fps appare fluido come sulla console. Veloce su un computer; su un telefono richiede molto di più.", smoothSlow: "Fluido 60 su questo dispositivo: circa %1 in più per %2 fotogrammi extra. Disattivalo per un video veloce.", smoothFail: "Fluido 60 non è disponibile qui (%1): il video viene fatto senza.", smoothLabel: "fluido 60", optInputs: "Pulsanti", inOff: "Nascondi", inOn: "Mostra", inputsHint: "I pulsanti premuti, accanto allo schermo inferiore o in un angolo (registrazioni dalla 1.6.0).", qDiscord: "Discord", discordHint: "Discord: sotto i 10 MB, quanto Discord accetta senza Nitro.", discordLong: "Troppo lungo per 10 MB: l’immagine sarà sfocata. Sotto il video puoi tagliare una parte più breve.", noInputs: "Questa registrazione non ha pulsanti: è stata fatta prima della 1.6.0 o con Registra pulsanti disattivato.", trimTitle: "Taglia una parte", trimStart: "Inizia qui", trimEnd: "Finisci qui", trimGo: "Crea questa parte", trimHint: "Riproduci il video e metti in pausa dove deve iniziare la parte: «Inizia qui». Poi dove deve finire: «Finisci qui».", trimLabel: "parte %1–%2",
       optFor: 'Per',
       pNormal: 'Leggero, si apre ovunque',
       pHigh: 'Bitrate più alto, pixel nitidi',
@@ -305,7 +305,7 @@
       fastPc: 'rapide : encodeur vidéo de l’ordinateur', readErr: 'Impossible de lire le fichier (%1).',
       failedLocal: 'Impossible de créer la vidéo (%1).', again: 'Convertir un autre fichier',
       webm: 'Ce navigateur ne peut créer que des vidéos WebM. Pour un MP4, ouvrez cette page dans Chrome, Edge ou Safari.',
-      optInputs: "Boutons", inOff: "Masquer", inOn: "Afficher", inputsHint: "Les boutons appuyés, à côté de l’écran du bas ou dans un coin (enregistrements depuis la 1.6.0).", qDiscord: "Discord", discordHint: "Discord : moins de 10 Mo, ce que Discord accepte sans Nitro.", discordLong: "Trop long pour 10 Mo : l’image sera floue. Sous la vidéo, vous pouvez découper un passage plus court.", noInputs: "Cet enregistrement n’a pas de boutons : il a été fait avant la 1.6.0 ou avec Enregistrer les boutons désactivé.", trimTitle: "Découper un passage", trimStart: "Début ici", trimEnd: "Fin ici", trimGo: "Créer ce passage", trimHint: "Lancez la vidéo et mettez-la en pause là où le passage doit commencer : « Début ici ». Puis là où il doit finir : « Fin ici ».", trimLabel: "passage %1–%2",
+      optSmooth: "Fluide 60", smOff: "Non", smOn: "Oui", smoothHint: "Crée les images entre celles enregistrées avec un petit réseau de neurones dans ce navigateur : un jeu à 60 fps paraît aussi fluide que sur la console. Rapide sur un ordinateur ; sur un téléphone, bien plus long.", smoothSlow: "Fluide 60 sur cet appareil : environ %1 de plus pour %2 images en plus. Désactivez-le pour une vidéo rapide.", smoothFail: "Fluide 60 n'est pas disponible ici (%1) : la vidéo est faite sans.", smoothLabel: "fluide 60", optInputs: "Boutons", inOff: "Masquer", inOn: "Afficher", inputsHint: "Les boutons appuyés, à côté de l’écran du bas ou dans un coin (enregistrements depuis la 1.6.0).", qDiscord: "Discord", discordHint: "Discord : moins de 10 Mo, ce que Discord accepte sans Nitro.", discordLong: "Trop long pour 10 Mo : l’image sera floue. Sous la vidéo, vous pouvez découper un passage plus court.", noInputs: "Cet enregistrement n’a pas de boutons : il a été fait avant la 1.6.0 ou avec Enregistrer les boutons désactivé.", trimTitle: "Découper un passage", trimStart: "Début ici", trimEnd: "Fin ici", trimGo: "Créer ce passage", trimHint: "Lancez la vidéo et mettez-la en pause là où le passage doit commencer : « Début ici ». Puis là où il doit finir : « Fin ici ».", trimLabel: "passage %1–%2",
       optFor: 'Pour',
       pNormal: 'Léger, se lit partout',
       pHigh: 'Débit plus haut, pixels nets',
@@ -356,7 +356,7 @@
       optLayout: 'Bildschirme', layAuto: 'Wie aufgenommen', layTop: 'Oben', layBottom: 'Unten', laySide: 'Nebeneinander', optQuality: 'Für', qNormal: 'Teilen', qHigh: 'YouTube', qEdit: 'Schnitt', qualityHint: 'YouTube: höhere Bitrate (3× ergibt 1440p, das YouTube in besserer Qualität abspielt). Schnitt: jedes Bild ein Keyframe mit hoher Bitrate, für DaVinci Resolve und andere Schnittprogramme; die Datei wird deutlich größer.', pcTool: 'DNxHR für DaVinci Resolve, eine verlustfreie Datei oder eine Datei pro Bildschirm?', pcToolLink: 'r3d2video für Windows',
       fastPc: 'schnell: Video-Encoder des Computers', readErr: 'Die Datei konnte nicht gelesen werden (%1).', failedLocal: 'Das Video konnte nicht erstellt werden (%1).', again: 'Weitere Datei umwandeln',
       webm: 'Dieser Browser kann nur WebM-Videos erstellen. Für eine MP4-Datei öffne diese Seite in Chrome, Edge oder Safari.',
-      optInputs: "Tasten", inOff: "Ausblenden", inOn: "Zeigen", inputsHint: "Die gedrückten Tasten, neben dem unteren Bildschirm oder in einer Ecke (Aufnahmen ab 1.6.0).", qDiscord: "Discord", discordHint: "Discord: unter 10 MB, so viel nimmt Discord ohne Nitro.", discordLong: "Zu lang für 10 MB: Das Bild wird unscharf. Unter dem Video kannst du einen kürzeren Teil ausschneiden.", noInputs: "Diese Aufnahme hat keine Tastendrücke: Sie wurde vor 1.6.0 oder mit ausgeschaltetem „Tasten aufzeichnen“ gemacht.", trimTitle: "Teil ausschneiden", trimStart: "Hier anfangen", trimEnd: "Hier enden", trimGo: "Diesen Teil erstellen", trimHint: "Spiel das Video ab und halte dort an, wo der Teil anfangen soll: „Hier anfangen“. Dann dort, wo er enden soll: „Hier enden“.", trimLabel: "Teil %1–%2",
+      optSmooth: "Flüssig 60", smOff: "Aus", smOn: "An", smoothHint: "Erzeugt die Bilder zwischen den aufgenommenen mit einem kleinen neuronalen Netz in diesem Browser: Ein Spiel mit 60 fps wirkt so flüssig wie auf der Konsole. Am Computer schnell, am Handy deutlich langsamer.", smoothSlow: "Flüssig 60 auf diesem Gerät: etwa %1 länger für %2 zusätzliche Bilder. Ausschalten für ein schnelles Video.", smoothFail: "Flüssig 60 ist hier nicht verfügbar (%1): Das Video entsteht ohne.", smoothLabel: "flüssig 60", optInputs: "Tasten", inOff: "Ausblenden", inOn: "Zeigen", inputsHint: "Die gedrückten Tasten, neben dem unteren Bildschirm oder in einer Ecke (Aufnahmen ab 1.6.0).", qDiscord: "Discord", discordHint: "Discord: unter 10 MB, so viel nimmt Discord ohne Nitro.", discordLong: "Zu lang für 10 MB: Das Bild wird unscharf. Unter dem Video kannst du einen kürzeren Teil ausschneiden.", noInputs: "Diese Aufnahme hat keine Tastendrücke: Sie wurde vor 1.6.0 oder mit ausgeschaltetem „Tasten aufzeichnen“ gemacht.", trimTitle: "Teil ausschneiden", trimStart: "Hier anfangen", trimEnd: "Hier enden", trimGo: "Diesen Teil erstellen", trimHint: "Spiel das Video ab und halte dort an, wo der Teil anfangen soll: „Hier anfangen“. Dann dort, wo er enden soll: „Hier enden“.", trimLabel: "Teil %1–%2",
       optFor: 'Wofür',
       pNormal: 'Klein, läuft überall',
       pHigh: 'Höhere Bitrate, scharfe Pixel',
@@ -407,7 +407,7 @@
       optLayout: '画面', layAuto: '按录制', layTop: '上屏', layBottom: '下屏', laySide: '并排', optQuality: '用途', qNormal: '分享', qHigh: 'YouTube', qEdit: '剪辑', qualityHint: 'YouTube：更高码率（3×为1440p，YouTube会以更好的画质播放）。剪辑：每帧都是关键帧且码率高，适合DaVinci Resolve等剪辑软件；文件会大很多。', pcTool: '需要用于DaVinci Resolve的DNxHR、无损文件或每个屏幕单独的文件？', pcToolLink: 'Windows版r3d2video',
       fastPc: '快速：使用电脑的视频编码器', readErr: '无法读取文件（%1）。', failedLocal: '无法生成视频（%1）。', again: '转换其他文件',
       webm: '此浏览器只能生成WebM视频。如需MP4，请在Chrome、Edge或Safari中打开此页面。',
-      optInputs: "按键", inOff: "隐藏", inOn: "显示", inputsHint: "按下的按键，显示在下屏旁边或角落（1.6.0起的录像）。", qDiscord: "Discord", discordHint: "Discord：小于10 MB，即没有Nitro时Discord接受的大小。", discordLong: "对10 MB来说太长：画面会模糊。可在视频下方剪出较短的片段。", noInputs: "这段录像没有按键记录：录于1.6.0之前，或“记录按键”已关闭。", trimTitle: "剪出片段", trimStart: "从这里开始", trimEnd: "到这里结束", trimGo: "生成此片段", trimHint: "播放视频，在片段开始处暂停，点“从这里开始”；再在结束处暂停，点“到这里结束”。", trimLabel: "片段 %1–%2",
+      optSmooth: "流畅 60", smOff: "关", smOn: "开", smoothHint: "用浏览器中的小型神经网络补出录制帧之间的画面：60 fps 的游戏看起来和在主机上一样流畅。电脑上很快；手机上要久得多。", smoothSlow: "此设备上的流畅 60：约再需 %1，补 %2 帧。想快速出视频请关闭。", smoothFail: "此处无法使用流畅 60（%1）：视频将不使用它。", smoothLabel: "流畅 60", optInputs: "按键", inOff: "隐藏", inOn: "显示", inputsHint: "按下的按键，显示在下屏旁边或角落（1.6.0起的录像）。", qDiscord: "Discord", discordHint: "Discord：小于10 MB，即没有Nitro时Discord接受的大小。", discordLong: "对10 MB来说太长：画面会模糊。可在视频下方剪出较短的片段。", noInputs: "这段录像没有按键记录：录于1.6.0之前，或“记录按键”已关闭。", trimTitle: "剪出片段", trimStart: "从这里开始", trimEnd: "到这里结束", trimGo: "生成此片段", trimHint: "播放视频，在片段开始处暂停，点“从这里开始”；再在结束处暂停，点“到这里结束”。", trimLabel: "片段 %1–%2",
       optFor: '用途',
       pNormal: '体积小，到处可播',
       pHigh: '码率更高，像素清晰',
@@ -458,7 +458,7 @@
       optLayout: '畫面', layAuto: '依錄製', layTop: '上螢幕', layBottom: '下螢幕', laySide: '並排', optQuality: '用途', qNormal: '分享', qHigh: 'YouTube', qEdit: '剪輯', qualityHint: 'YouTube：較高位元率（3× 為 1440p，YouTube 會以較佳畫質播放）。剪輯：每格都是關鍵影格且位元率高，適合 DaVinci Resolve 等剪輯軟體；檔案會大很多。', pcTool: '需要給 DaVinci Resolve 用的 DNxHR、無損檔案，或每個螢幕各一個檔案？', pcToolLink: 'Windows 版 r3d2video',
       fastPc: '快速：使用電腦的影片編碼器', readErr: '無法讀取檔案（%1）。', failedLocal: '無法製作影片（%1）。', again: '轉換其他檔案',
       webm: '此瀏覽器只能製作 WebM 影片。若要 MP4，請在 Chrome、Edge 或 Safari 中開啟此頁面。',
-      optInputs: "按鍵", inOff: "隱藏", inOn: "顯示", inputsHint: "按下的按鍵，顯示在下螢幕旁邊或角落（1.6.0 起的錄影）。", qDiscord: "Discord", discordHint: "Discord：小於 10 MB，即沒有 Nitro 時 Discord 接受的大小。", discordLong: "對 10 MB 來說太長：畫面會模糊。可在影片下方剪出較短的片段。", noInputs: "這段錄影沒有按鍵記錄：錄於 1.6.0 之前，或「記錄按鍵」已關閉。", trimTitle: "剪出片段", trimStart: "從這裡開始", trimEnd: "到這裡結束", trimGo: "產生此片段", trimHint: "播放影片，在片段開始處暫停，點「從這裡開始」；再在結束處暫停，點「到這裡結束」。", trimLabel: "片段 %1–%2",
+      optSmooth: "流暢 60", smOff: "關", smOn: "開", smoothHint: "用瀏覽器中的小型神經網路補出錄製畫格之間的畫面：60 fps 的遊戲看起來和在主機上一樣流暢。電腦上很快；手機上要久得多。", smoothSlow: "此裝置上的流暢 60：約再需 %1，補 %2 格。想快速完成影片請關閉。", smoothFail: "此處無法使用流暢 60（%1）：影片將不使用它。", smoothLabel: "流暢 60", optInputs: "按鍵", inOff: "隱藏", inOn: "顯示", inputsHint: "按下的按鍵，顯示在下螢幕旁邊或角落（1.6.0 起的錄影）。", qDiscord: "Discord", discordHint: "Discord：小於 10 MB，即沒有 Nitro 時 Discord 接受的大小。", discordLong: "對 10 MB 來說太長：畫面會模糊。可在影片下方剪出較短的片段。", noInputs: "這段錄影沒有按鍵記錄：錄於 1.6.0 之前，或「記錄按鍵」已關閉。", trimTitle: "剪出片段", trimStart: "從這裡開始", trimEnd: "到這裡結束", trimGo: "產生此片段", trimHint: "播放影片，在片段開始處暫停，點「從這裡開始」；再在結束處暫停，點「到這裡結束」。", trimLabel: "片段 %1–%2",
       optFor: '用途',
       pNormal: '檔案小，到處可播',
       pHigh: '位元率更高，像素清晰',
@@ -509,7 +509,7 @@
       optLayout: '画面', layAuto: '録画のまま', layTop: '上画面', layBottom: '下画面', laySide: '横に並べる', optQuality: '用途', qNormal: '共有', qHigh: 'YouTube', qEdit: '編集', qualityHint: 'YouTube：ビットレートを上げます（3×で1440p、YouTubeでより高画質に再生されます）。編集：全フレームをキーフレームにし高ビットレートで、DaVinci Resolveなどの編集ソフト向け。ファイルはかなり大きくなります。', pcTool: 'DaVinci Resolve用のDNxHR、ロスレス、画面ごとの別ファイルが必要ですか？', pcToolLink: 'Windows版 r3d2video',
       fastPc: '高速：パソコンの動画エンコーダー', readErr: 'ファイルを読み込めませんでした（%1）。', failedLocal: '動画を作成できませんでした（%1）。', again: 'ほかのファイルを変換',
       webm: 'このブラウザーではWebM動画しか作成できません。MP4にするには、このページをChrome、Edge、Safariで開いてください。',
-      optInputs: "ボタン", inOff: "表示しない", inOn: "表示する", inputsHint: "押したボタンを下画面の横か隅に表示します（1.6.0以降の録画）。", qDiscord: "Discord", discordHint: "Discord：Nitroなしで送れる10 MB以下にします。", discordLong: "10 MBには長すぎます：画質がぼやけます。動画の下で短い部分を切り出せます。", noInputs: "この録画にはボタンの記録がありません（1.6.0より前、または「ボタンを記録」がオフ）。", trimTitle: "部分を切り出す", trimStart: "ここから", trimEnd: "ここまで", trimGo: "この部分を作る", trimHint: "動画を再生し、部分の始まりで一時停止して「ここから」、終わりで一時停止して「ここまで」を押します。", trimLabel: "部分 %1–%2",
+      optSmooth: "なめらか 60", smOff: "オフ", smOn: "オン", smoothHint: "記録したフレームの間をこのブラウザ内の小さなニューラルネットで作ります。60 fpsのゲームが本体で見るのと同じくらいなめらかになります。パソコンなら速く、スマホではかなり時間がかかります。", smoothSlow: "この端末でのなめらか 60：追加の %2 フレームにあと約 %1 かかります。すぐに動画にするならオフにしてください。", smoothFail: "ここではなめらか 60 を使えません（%1）。動画はなしで作ります。", smoothLabel: "なめらか 60", optInputs: "ボタン", inOff: "表示しない", inOn: "表示する", inputsHint: "押したボタンを下画面の横か隅に表示します（1.6.0以降の録画）。", qDiscord: "Discord", discordHint: "Discord：Nitroなしで送れる10 MB以下にします。", discordLong: "10 MBには長すぎます：画質がぼやけます。動画の下で短い部分を切り出せます。", noInputs: "この録画にはボタンの記録がありません（1.6.0より前、または「ボタンを記録」がオフ）。", trimTitle: "部分を切り出す", trimStart: "ここから", trimEnd: "ここまで", trimGo: "この部分を作る", trimHint: "動画を再生し、部分の始まりで一時停止して「ここから」、終わりで一時停止して「ここまで」を押します。", trimLabel: "部分 %1–%2",
       optFor: '用途',
       pNormal: '小さく、どこでも再生',
       pHigh: '高ビットレート、くっきりした画素',
@@ -575,9 +575,13 @@
   const keyed = (u) => u + (u.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(KEY);
   let info = null;
   let localFile = null; // local mode: the File being converted
-  const opts = { scale: 1, eq: true, layout: 'auto', quality: 'normal', inputs: false }; // local mode: size, sound, screens, purpose, buttons (remembered in the browser)
+  const opts = { scale: 1, eq: true, layout: 'auto', quality: 'normal', inputs: false, smooth: false }; // local mode: size, sound, screens, purpose, buttons (remembered in the browser)
   let trim = null; // local mode: { from, to } in seconds of the recording, the part being made (not remembered)
   let lastFast = false; // the video on the page was made the fast way (a part of it can be cut)
+  // Smooth 60's runtime and network (web/smooth.js): beside the page on GitHub Pages; the console's
+  // phone page loads them from there (it has no room for ~33 MB). ?smooth=<url>: another place (tests).
+  const SMOOTH_BASE = new URLSearchParams(location.search).get('smooth') ||
+    (LOCAL ? new URL('smooth/', location.href).href : 'https://bolgarmaxym97.github.io/3ds-recorder/smooth/');
   let custom = LOCAL;   // the page's options apply (a computer; on the phone: "Need another version?")
   const made = [];      // the videos made on this page: [{ label, href, fname, size }]
 
@@ -896,7 +900,11 @@
     } });
     const muxer = new Mp4Muxer.Muxer({
       target,
-      video: { codec: 'avc', width: W, height: H, frameRate: hdr.fps },
+      // no frameRate: with it the track's clock ticks at the fps (30 a second) and every frame's time is
+      // rounded to 1/30 s, so frames captured on the console's refresh grid (59.83 Hz, every second
+      // refresh: 29.92 a second) got durations of 0 and 2 ticks here and there. The muxer's own clock
+      // (57600 a second) keeps their times; it is a multiple of every fps a recording has.
+      video: { codec: 'avc', width: W, height: H },
       audio: withAudio ? { codec: opus ? 'opus' : 'aac', numberOfChannels: 2, sampleRate: AAC_RATE } : undefined,
       fastStart: 'in-memory',
       firstTimestampBehavior: 'offset',
@@ -905,7 +913,7 @@
     // a muxer error inside the callback (a timestamp going back) is kept, not lost: the file would be broken
     const venc = new VideoEncoder({ output: (c, m) => { try { muxer.addVideoChunk(c, m); } catch (e) { error = error || e; } }, error: (e) => { error = e; } });
     // Discord: a size to keep, a constant bit rate (Chrome went 34% over a variable one there, 2026-11-22)
-    venc.configure({ codec, width: W, height: H, bitrate: more.bitrate || bitrateFor(view, scale, quality), framerate: hdr.fps, latencyMode: 'quality',
+    venc.configure({ codec, width: W, height: H, bitrate: more.bitrate || bitrateFor(view, scale, quality), framerate: more.fps || hdr.fps, latencyMode: 'quality',
       ...(quality === 'discord' ? { bitrateMode: 'constant' } : {}), avc: { format: 'avc' } });
     // 2x / 3x, another layout or the buttons: each picture drawn (bigger) with no smoothing (nearest neighbour), on the GPU
     const drawn = scale > 1 || view.blits || inputsOn;
@@ -934,7 +942,7 @@
       rs = new Resampler(hdr.audioRate / 1000, AAC_RATE);
     }
     let picture = -1, base = null;
-    const usPerFrame = 1e6 / hdr.fps;
+    const usPerFrame = hdr.perNum / hdr.perDen; // the converter's grid (a whole number of console refreshes)
     const audioBlock = (s) => { // f32-planar: the format checked on the iPhone (tests/webcodecs)
       const frames = s.length / 2;
       const data = new Float32Array(frames * 2);
@@ -976,8 +984,8 @@
         // timeUs: the picture's capture time (R3D.Converter vfr); without it the frame sits on the fps grid
         const f = timeUs === undefined
           ? new VideoFrame(base, { timestamp: Math.round(index * usPerFrame), duration: Math.round(usPerFrame) })
-          : new VideoFrame(base, { timestamp: Math.round(timeUs), duration: Math.round(usPerFrame) });
-        venc.encode(f, { keyFrame: allKeys || index % (hdr.fps * 2) === 0 });
+          : new VideoFrame(base, { timestamp: index === 0 ? 0 : Math.round(timeUs), duration: Math.round(usPerFrame) });
+        venc.encode(f, { keyFrame: allKeys || index % ((more.fps || hdr.fps) * 2) === 0 });
         f.close();
       },
       audio(s) {
@@ -1061,10 +1069,10 @@
     let t0 = 0, pausedTotal = 0, pausedAt = 0, started = false, paused = true, ended = false, done = false;
     const media = () => (!started ? 0 : (paused ? pausedAt : ctx.currentTime) - t0 - pausedTotal);
     const ctxTime = (m) => t0 + pausedTotal + m;
-    const aheadVideo = () => (lastIndex + 1) / hdr.fps - media();
+    const aheadVideo = () => (lastIndex + 1) / hdr.rate - media();
     // sound is known up to what arrived, and up to ~0.5 s before the last picture: in the file it
     // lags its video by < 0.3 s, and where nothing arrived the recording was silent (not stored)
-    const aheadAudio = () => (hdr.audio ? Math.max(audioIn / rate, (lastIndex + 1) / hdr.fps - 0.5) - media() : 99);
+    const aheadAudio = () => (hdr.audio ? Math.max(audioIn / rate, (lastIndex + 1) / hdr.rate - 0.5) - media() : 99);
     const scheduleAhead = () => {
       const until = media() + LOOKAHEAD;
       while (queue.length && queue[0].pos / rate < until) {
@@ -1121,7 +1129,7 @@
       if (paused && !document.hidden && (ended || (aheadVideo() > 0.8 && aheadAudio() > 0.6))) resume();
       if (!paused) {
         scheduleAhead();
-        const idx = Math.floor(media() * hdr.fps);
+        const idx = Math.floor(media() * hdr.rate);
         let k = -1;
         for (let i = 0; i < pics.length && pics[i].index <= idx; i++) k = i;
         if (k >= 0) { g.putImageData(pics[k].img, 0, 0); pics.splice(0, k); } // keep the shown one
@@ -1161,7 +1169,7 @@
       frame(rgba, index, pic) {
         let inNew = false;
         if (inputsOn) {
-          const st = conv.inputs.at((index * 1e6) / hdr.fps);
+          const st = conv.inputs.at((index * 1e6) / hdr.rate);
           if (!I.same(st, inState)) { inState = { ...st }; inNew = true; }
         }
         if (pic !== picture || inNew) {
@@ -1194,7 +1202,7 @@
   // mode: { fast, label, make(hdr, onTime, conv), inputs (draw the buttons), trim ({ from, to } s, fast only) }
   async function run(mode) {
     const url = keyed('/rec/' + encodeURIComponent(name));
-    let enc = null, hdr = null, firstErr = null;
+    let enc = null, hdr = null, firstErr = null, pipe = null;
     // a part (trim): the frames before it are decoded but not made, the video starts at its start; the
     // reading stops after its end. The sound by its samples (the decoder places them from time 0).
     const cut = mode.fast && mode.trim ? { from: mode.trim.from * 1e6, to: mode.trim.to * 1e6 } : null;
@@ -1204,13 +1212,13 @@
       onHeader: (h) => { hdr = h; ensureEnc(); },
       onFrame: (rgba, i, pic, timeUs) => {
         if (!enc) return;
-        const at = timeUs === undefined ? (i * 1e6) / hdr.fps : timeUs;
+        const at = timeUs === undefined ? (i * 1e6) / hdr.rate : timeUs;
         if (cut) {
           if (at < cut.from) return;
           if (at >= cut.to) { conv.done = true; return; }
           if (firstIndex < 0) firstIndex = i;
         }
-        enc.frame(rgba, cut ? i - firstIndex : i, pic, cut && timeUs !== undefined ? timeUs - cut.from : timeUs, at);
+        (pipe || enc).frame(rgba, cut ? i - firstIndex : i, pic, cut && timeUs !== undefined ? timeUs - cut.from : timeUs, at);
         if (mode.fast && i % 15 === 0) { // live mode reports its own clock
           const sec = (at - (cut ? cut.from : 0)) / 1e6;
           step(2, 'on', totalSec ? (sec / totalSec) * 100 : 0, clock(sec));
@@ -1239,6 +1247,7 @@
       if (enc || !hdr) return;
       if (mode.inputs && !hdr.inputs) show('long', t('noInputs'));
       enc = mode.make(hdr, onTime, conv);
+      if (mode.smooth) pipe = R3DSmooth.pipeline(mode.smooth, hdr, enc.frame); // Smooth 60: frames made between them
     };
     const stash = []; // live: downloaded, not decoded yet
     const feed = mode.fast
@@ -1246,6 +1255,7 @@
         try {
           conv.push(piece);
           ensureEnc();
+          if (pipe) await pipe.drain(enc.wait);
           if (enc) await enc.wait();
         } catch (e) { firstErr = firstErr || e; }
       }
@@ -1290,6 +1300,10 @@
         if (firstErr) throw firstErr;
         conv.finish();
         if (!enc) throw new Error('no video');
+        if (pipe) {
+          const r = await pipe.finish(enc.wait);
+          report(`smooth 60: ${r.made} frames made, ${r.frames} in all, ${r.held} pauses held, ${r.cuts} scene cuts`);
+        }
         const blob = await enc.finish();
         // Discord: still too big (the encoder kept over its rate): once more, the rate cut by as much
         if (mode.fit && blob.size > mode.fit.bytes && !mode.fit.again) {
@@ -1376,6 +1390,8 @@
       $('scale').querySelectorAll('button').forEach((b) => { b.disabled = b.dataset.v !== '1'; });
       if (opts.quality === 'high' || opts.quality === 'edit') opts.quality = 'normal';
       opts.scale = 1;
+      opts.smooth = false; // Smooth 60 needs the fast encoder
+      $('smooth').closest('.opt').hidden = true;
       $('pcOnly').hidden = false;
     }
     $('makeVersion').onclick = () => {
@@ -1576,6 +1592,9 @@
     });
     opts.inputs = opts.inputs === true;
     seg('inputs', () => (opts.inputs ? 1 : 0), (v) => { opts.inputs = v === '1'; });
+    opts.smooth = opts.smooth === true;
+    if (typeof R3DSmooth === 'undefined') $('smooth').closest('.opt').hidden = true;
+    seg('smooth', () => (opts.smooth ? 1 : 0), (v) => { opts.smooth = v === '1'; });
   }
 
   // Cutting a part of the video made from a file: play it, mark the start and the end, make it again
@@ -1759,6 +1778,22 @@
     let codec = await fastSupport(view.w * scale, view.h * scale, fps, info.audio, bitrateFor(view, scale, quality, seconds));
     if (!codec && quality !== 'normal' && quality !== 'discord') { quality = 'normal'; codec = await fastSupport(view.w * scale, view.h * scale, fps, info.audio, bitrateFor(view, scale, quality)); }
     if (!codec && scale > 1) { scale = 1; codec = await fastSupport(view.w, view.h, fps, info.audio, bitrateFor(view, 1, quality, seconds)); } // too big for this encoder
+    let smooth = null;
+    if (codec && custom && opts.smooth && typeof R3DSmooth !== 'undefined') {
+      step(2, 'on', 0, t('waiting'), t('optSmooth'));
+      try {
+        smooth = await R3DSmooth.create(SMOOTH_BASE, report);
+        const ms = await smooth.speed();
+        const extra = Math.round(seconds * 30); // ~30 frames a second made (a 30 fps recording to 59.83)
+        const est = (extra * ms) / 1000;
+        report(`smooth 60: ${smooth.ep}, ${ms.toFixed(1)} ms a frame, ~${extra} frames, ~${Math.round(est)} s`);
+        if (est > 60 || isIOS || isAndroid) show('long', t('smoothSlow', duration(est), extra));
+      } catch (e) {
+        report('smooth 60 failed: ' + why(e));
+        show('long', t('smoothFail', why(e)));
+        smooth = null;
+      }
+    }
     if (codec) {
       const bitrate = bitrateFor(view, scale, quality, seconds);
       report(`browser video: fast, ${JSON.stringify(codec).slice(0, 120)}, ${Math.round(bitrate / 1000)} kbit/s` +
@@ -1766,9 +1801,10 @@
       const size = view.w * scale !== 400 || view.h * scale !== height ? ` · ${view.w * scale}×${view.h * scale}` : '';
       const purpose = { high: 'qHigh', edit: 'qEdit', discord: 'qDiscord' }[quality];
       const fit = quality === 'discord' ? { bytes: DISCORD_BYTES, bitrate, again: false } : null;
-      run({ fast: true, inputs, trim, fit,
-        label: t(LOCAL ? 'fastPc' : 'fast') + size + (purpose ? ' · ' + t(purpose) : '') + (trim ? ' · ' + t('trimLabel', clock(trim.from), clock(trim.to)) : ''),
-        make: (hdr, onTime, conv) => fastConvert(hdr, codec, scale, layout, quality, { conv, inputs, bitrate: fit ? fit.bitrate : bitrate }) });
+      run({ fast: true, inputs, trim, fit, smooth,
+        label: t(LOCAL ? 'fastPc' : 'fast') + size + (purpose ? ' · ' + t(purpose) : '') + (smooth ? ' · ' + t('smoothLabel') : '') +
+          (trim ? ' · ' + t('trimLabel', clock(trim.from), clock(trim.to)) : ''),
+        make: (hdr, onTime, conv) => fastConvert(hdr, codec, scale, layout, quality, { conv, inputs, bitrate: fit ? fit.bitrate : bitrate, fps: smooth ? 60 : 0 }) });
       return;
     }
     const mime = liveType();

@@ -17,9 +17,9 @@
 enum { SCREENS_BOTH, SCREENS_TOP, SCREENS_BOTTOM };
 
 typedef struct {
-    int fps;          /* 30, 20, 15 */
+    int fps;          /* 30, 20, 15; New 3DS: 45, 60 */
     int screens;      /* SCREENS_* */
-    int bottomFps;    /* bottom_fps: the bottom screen's own rate with both screens (15, 10, 5, 1); 0: the same as fps */
+    int bottomFps;    /* bottom_fps: the bottom screen's own rate with both screens (30, 15, 10, 5, 1); 0: the same as fps */
     bool lossless;    /* quality=lossless: every frame exact; auto (the default): 3D frames in half the bytes */
     bool audio;
     int led;          /* 0 off, 1 solid, 2 pulse (1.7's key: the events without their own led_* key follow it) */

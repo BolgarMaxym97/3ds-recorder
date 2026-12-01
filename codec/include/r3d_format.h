@@ -38,6 +38,10 @@
 #include <stdint.h>
 
 #define R3D_MAGIC_FILE   0x42443352u   /* "R3DB" */
+/* The console's screen refresh (59.83 Hz). The recorder stamps a frame with the refresh its swap
+   showed at (sysmod/source/front.h vb_swap_time, from 2026-11-30), so frame times are whole numbers
+   of refreshes apart; readers that need a constant rate use a whole number of refreshes a frame. */
+#define R3D_REFRESH_US   16713u
 #define R3D_MAGIC_FRAME  0x46443352u   /* "R3DF" */
 #define R3D_MAGIC_XFRAME 0x58443352u   /* "R3DX" */
 #define R3D_MAGIC_YFRAME 0x59443352u   /* "R3DY" */

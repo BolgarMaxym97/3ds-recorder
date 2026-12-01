@@ -163,6 +163,7 @@ const char *const TEXT_DE[S_COUNT] = {
     [S_BOTTOM_SAME] = "Wie oben",
     [S_BOTTOM_FPS_NOTE] = "Bildrate unten: Werden beide Bildschirme aufgenommen, kann der untere seltener erfasst werden. Ein unbewegtes Menü dort lässt dann mehr Leistung der Konsole für den oberen Bildschirm übrig (flüssiger auf einem Old 3DS); ein Spiel, das auf dem unteren Bildschirm gespielt wird, ruckelt bei 5 oder 1 fps. Wie oben: die Bildrate des oberen Bildschirms. Mit Hauptbildschirm → Unten gilt sie stattdessen für den oberen Bildschirm.",
     [S_TOP_FPS] = "Bildrate oben",
+    [S_FPS_N3DS_NOTE] = "Bildrate: Auf dem New 3DS gibt es auch 45 und 60 fps. Mit 60 fps wird ein Spiel, das mit 60 läuft, mit jedem Bild aufgenommen, so flüssig, wie du es siehst; auf die SD-Karte kommt etwa doppelt so viel. Kommt die Karte nicht hinterher, geht die Aufnahme von selbst auf 45, dann auf 30 fps und bleibt flüssig. Mit der FPS des unteren Bildschirms bleibt der untere bei 30.",
     [S_TOP_SAME] = "Wie unten",
     [S_MAIN_SCREEN] = "Hauptbildschirm",
     [S_MAIN_SCREEN_NOTE] = "Hauptbildschirm: Bei beiden Bildschirmen bekommt der, auf dem gespielt wird, seine Bilder zuerst; der andere tritt zurück, wenn Konsole oder SD Card nicht hinterherkommen (bis auf 10 Bilder pro Sekunde). Unten: für Spiele, die auf dem Touchscreen gespielt werden.",

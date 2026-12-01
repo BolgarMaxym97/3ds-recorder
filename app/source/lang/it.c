@@ -163,6 +163,7 @@ const char *const TEXT_IT[S_COUNT] = {
     [S_BOTTOM_SAME] = "Uguale al superiore",
     [S_BOTTOM_FPS_NOTE] = "FPS schermo inferiore: registrando entrambi gli schermi, quello inferiore può essere catturato meno spesso. Così un menu fisso lì lascia più risorse della console allo schermo superiore (più fluido su Old 3DS); un gioco che si gioca sullo schermo inferiore appare a scatti a 5 o 1 fps. Uguale al superiore: gli stessi fps dello schermo superiore. Con Schermo principale → Inferiore vale invece per lo schermo superiore.",
     [S_TOP_FPS] = "FPS schermo superiore",
+    [S_FPS_N3DS_NOTE] = "Frequenza fotogrammi: su un New 3DS anche 45 e 60 fps. A 60 fps un gioco che gira a 60 viene registrato con ogni fotogramma, fluido come lo vedi; sulla scheda SD finiscono circa il doppio dei dati. Se la scheda non tiene il passo, la registrazione scende da sola a 45, poi a 30 fps, e resta fluida. Gli FPS dello schermo inferiore possono tenere quello inferiore a 30.",
     [S_TOP_SAME] = "Uguale all'inferiore",
     [S_MAIN_SCREEN] = "Schermo principale",
     [S_MAIN_SCREEN_NOTE] = "Schermo principale: registrando entrambi, lo schermo su cui si gioca tiene per primo i suoi fotogrammi; l’altro cede quando la console o la scheda SD non tengono il passo (fino a 10 fotogrammi al secondo). Inferiore: per i giochi che si giocano sul touch screen.",

@@ -204,6 +204,9 @@ typedef struct {
        what the New 3DS defaults need. */
     bool n3dsTest;
     s8 o3dsCore;        /* o3ds_core=0 or 1 (a test, not in the app): the Old 3DS converter always on that core; -1 auto */
+    s32 axiQos;         /* axi_qos=<hex> (a test, not in the app): GSPGPU SetAxiConfigQoSMode at a recording's start; -1 none */
+    bool o3dsDual;      /* o3ds_dual=on (a test, not in the app): both converters at once on an Old 3DS. Off:
+                           MK7 29.6 / 28.3 fps on one (the game's core, .cores), 29.4 / 21.9 on both (2026-12-01) */
     u32 sdLimitKb;   /* sd_limit_kb=N (not in the app, a test): the card takes at most N KB/s, as a slow one would */
     bool bench;      /* codec_bench=on: CodecBench at start-up (~0.6 s on an Old 3DS), not in the app */
     /* c420h_bench=N (a measurement, not in the app): every Nth C420 frame is also made into C420H
@@ -234,7 +237,7 @@ typedef struct {
                              runs keeps its last replay_sec as the recording's start (RecFromReplay) */
 } Config;
 
-static Config g_cfg = { .o3dsCore = -1, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
+static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
                         .audioDebug = false, .maxFileMb = REC_MAX_FILE_MB, .huff = false, .intra = false, .lossless = false, .c420 = -1, .codecArm = -1, .bench = false, .n3dsBoost = true, .abTest = false,
                         .replay = false, .saveKey = KEY_X | KEY_SELECT, .inputs = true, .replaySec = 30, .mainBottom = false,
                         .shots = true, .shotKey = KEY_Y | KEY_SELECT, .shotTop = true, .shotBottom = true,
@@ -800,6 +803,7 @@ static u32 KeyByName(const char *n)
    while the app wrote it left one: then launch on startup is not touched, AutoApply) */
 static u32 g_cfgKeys;
 
+static bool IsNew3ds(void);
 static void LoadConfig(void)
 {
     g_cfgKeys = 0;
@@ -813,7 +817,7 @@ static void LoadConfig(void)
             fprintf(f, "; 3DS Recorder settings (read when the recorder starts)\n"
                        "; hotkey: buttons joined by +  (A B X Y L R START SELECT UP DOWN LEFT RIGHT)\n"
                        "hotkey=R+SELECT\n"
-                       "; fps: 30, 20 or 15\n"
+                       "; fps: 30, 20 or 15 (New 3DS: 60 and 45 too)\n"
                        "fps=30\n"
                        "; screens: both, top or bottom\n"
                        "screens=both\n"
@@ -832,6 +836,8 @@ static void LoadConfig(void)
     bool ledSet[LED_EV_COUNT] = {false};
     LedEvent ledRead[LED_EV_COUNT];
     g_cfg.o3dsCore = -1;   /* a test key: auto again once it is gone from the file */
+    g_cfg.axiQos = -1;
+    g_cfg.o3dsDual = false;
     while (fgets(line, sizeof(line), f))
     {
         char *p = line;
@@ -896,13 +902,13 @@ static void LoadConfig(void)
         else if (strcasecmp(p, "fps") == 0)
         {
             const u32 fps = (u32)atoi(v);
-            if (fps == 30 || fps == 20 || fps == 15)
-                g_cfg.fps = fps;
+            if (fps == 30 || fps == 20 || fps == 15 || fps == 45 || fps == 60)
+                g_cfg.fps = fps;   /* 45 and 60: a New 3DS only (below) */
         }
         else if (strcasecmp(p, "bottom_fps") == 0)
         {
             const u32 b = (u32)atoi(v);
-            g_cfg.bottomFps = b == 15 || b == 10 || b == 5 || b == 1 ? b : 0;
+            g_cfg.bottomFps = b == 30 || b == 15 || b == 10 || b == 5 || b == 1 ? b : 0;
         }
         else if (strcasecmp(p, "screens") == 0)
         {
@@ -925,6 +931,10 @@ static void LoadConfig(void)
             g_cfg.codecArm = strcasecmp(v, "on") == 0 ? 1 : strcasecmp(v, "off") == 0 ? 0 : -1;
         else if (strcasecmp(p, "o3ds_core") == 0)
             g_cfg.o3dsCore = strcmp(v, "0") == 0 ? 0 : strcmp(v, "1") == 0 ? 1 : -1;
+        else if (strcasecmp(p, "o3ds_dual") == 0)
+            g_cfg.o3dsDual = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(p, "axi_qos") == 0)
+            g_cfg.axiQos = *v ? (s32)(strtoul(v, NULL, 16) & 0xFFFFu) : -1;
         else if (strcasecmp(p, "n3ds_test") == 0)
             g_cfg.n3dsTest = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "sd_limit_kb") == 0)
@@ -964,6 +974,9 @@ static void LoadConfig(void)
         if (ledSet[i])
             g_cfg.ledEv[i] = ledRead[i];
     ledcfg_shot_follows(g_cfg.ledEv, ledSet);
+    /* An Old 3DS has neither the processor nor the card for more than 30 (a config.ini from a New 3DS) */
+    if (g_cfg.fps > 30u && !IsNew3ds())
+        g_cfg.fps = 30;
 }
 
 /* ------------------------------------------------------------------ big buffers */
@@ -1063,6 +1076,7 @@ typedef struct {
     u64 startTick;
     u32 pa;               /* the framebuffer it was read from (a game's new frame is usually in the other one) */
     u8 packed;            /* EncodeSlot packed it to RGB565 in place (Q565): what a screenshot then reads (ShotKeep) */
+    volatile u8 claimed;  /* two converters (g_dual): one of them encodes it */
 } Slot;
 
 /* Each frame's slot starts on a page (EnsureSlots: page-aligned DMA destinations), so the caps are
@@ -1573,6 +1587,11 @@ static void PrepareNextTick(void)
        the file anyway; it is made once the game's capture stops. */
     if ((g_recording && g_lite) || g_rpHold)   /* (g_rpHold: TakeReplayFile) */
         return;
+    /* a recording's file is NEXT_FS itself (one started before this file was begun makes its own):
+       made over it, the recording lost its name (rename rc C92044FA, O3DS 2026-12-01). It is made
+       once the recording stops. */
+    if (g_recording && !g_replay)
+        return;
     g_prepWanted = false;
     PrepareNextNow();
 }
@@ -1824,6 +1843,7 @@ typedef struct {
     u8 *buf;               /* XR32 stream */
     R3dRecHeader h;        /* as it goes into the ring (magic R3DY, len = XR32 bytes) */
     u32 reserve;           /* ring bytes held for it (record + a possible pad) */
+    volatile u32 ready;    /* filled: the packer may take it (two converters claim stages ahead, g_dual) */
 } Stage;
 #define STAGES_MAX 3u
 static Stage g_stage[STAGES_MAX];
@@ -1834,6 +1854,7 @@ static volatile bool g_convWaiting;      /* a frame waits for a staging buffer: 
 static LightEvent g_packEvent;
 static u64 g_packTicks;                  /* time in the packer per frame (Huffman + copy) */
 
+static bool g_huffOn;                    /* the packer Huffman-codes (else it only copies: g_dual) */
 static bool PackerOn(void) { return g_stageN != 0; }
 static bool StagesIdle(void) { return g_stHead == g_stTail; }
 
@@ -2226,6 +2247,7 @@ static void EncodeSlot(Slot *s, bool busy)
         const u32 rec = sizeof(R3dRecHeader) + ((hd.len + 15u) & ~15u);
         st->reserve = g_ringOver ? rec : 2u * rec;
         __atomic_add_fetch(&g_reserved, st->reserve, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&st->ready, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&g_stHead, g_stHead + 1, __ATOMIC_RELEASE);
         LightEvent_Signal(&g_packEvent);
         return;
@@ -2319,7 +2341,7 @@ static void PackStage(void)
     R3dRecHeader hd = st->h;
     size_t coded = 0;
     const bool xr32 = hd.magic == R3D_MAGIC_YFRAME;   /* Q565 frames go in as they are */
-    if (xr32 && raw >= HUFF_MIN_BYTES && !g_convWaiting)
+    if (g_huffOn && xr32 && raw >= HUFF_MIN_BYTES && !g_convWaiting)
     {
         coded = huff_encode(st->buf, raw, payload, raw - raw / 32u);   /* at least ~3% smaller */
         g_huffFrames++;
@@ -2327,7 +2349,7 @@ static void PackStage(void)
         g_huffOut += coded ? coded : raw;
         g_huffKept += coded == 0;
     }
-    else if (xr32 && raw >= HUFF_MIN_BYTES)
+    else if (g_huffOn && xr32 && raw >= HUFF_MIN_BYTES)
         g_huffBusy++;
     if (coded)
     {
@@ -2346,6 +2368,7 @@ static void PackStage(void)
     __atomic_sub_fetch(&g_reserved, st->reserve, __ATOMIC_SEQ_CST);
     VideoStored(sc, at, &hd);
     g_packTicks += Ticks() - t0;
+    __atomic_store_n(&st->ready, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_stTail, g_stTail + 1, __ATOMIC_RELEASE);
 }
 
@@ -3179,6 +3202,212 @@ static void ConverterStep(void)
         svcSleepThread(BOOST_YIELD_US * 1000ull);
 }
 
+/*
+ * Old 3DS: two converters at once (g_dual), one on the system core and one on the game's core at
+ * the lowest priority, where it takes only the time the game leaves idle. One converter at a time
+ * (a probe picked the core) stored 54 frames in 3 s on the system core and 151 on the game's in
+ * Mario Kart 7 (O3DS 2026-11-30): together they have time for both screens at 30, where one fell
+ * short in busy scenes (28.5 / 24.8 a second recorded, the pacer cutting frames).
+ * Each takes the oldest frame of a screen nobody encodes (a screen's frames stay in order: each is
+ * a delta of the one before), with its room in the ring held at once; it encodes into a staging
+ * buffer of its own, and the packer (system core) copies the stages into the ring in the order
+ * they were taken, with the audio. The game's-core one ("the helper") steps aside for HELPER_REST_US
+ * when the game leaves it too little: a frame it holds keeps the ones after it from the ring.
+ */
+#define HELPER_SLOW_US  60000u     /* a frame this slow on the game's core (and 3x the system core's) */
+#define HELPER_REST_US  10000000ull
+static bool g_dual;                /* this recording: two converters */
+static LightLock g_claimLock;
+static volatile bool g_scBusy[2];  /* a converter encodes this screen */
+static volatile u32 g_dualIn;      /* converters inside a frame (StopRecording waits) */
+static u32 g_dualFrames[2], g_helperRests, g_helperSlowN;
+static u32 g_dualAvgUs[2];         /* each converter's time a frame (a running average) */
+static volatile bool g_dualBusy[2]; /* each converter encoding a frame now */
+static u64 g_helperRestUntil;      /* ticks */
+
+static bool ConvIn(void) { return g_convInSlot || __atomic_load_n(&g_dualIn, __ATOMIC_ACQUIRE) != 0; }
+
+/* A recording's end: the converters back to one at a time, none inside a round (the stages and
+   the slots are given back next). */
+static void DualOff(void)
+{
+    if (!g_dual)
+        return;
+    g_dual = false;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    for (u32 i = 0; i < 2000 && __atomic_load_n(&g_dualIn, __ATOMIC_ACQUIRE); i++)
+        svcSleepThread(5 * 1000 * 1000);
+    if (g_dualFrames[0] + g_dualFrames[1])
+        Log("converters: %lu frames on the system core (%lu us on average), %lu on the game's (%lu us), the game's one "
+            "stepped aside %lu times",
+            g_dualFrames[0], g_dualAvgUs[0], g_dualFrames[1], g_dualAvgUs[1], g_helperRests);
+}
+
+/* One round of converter `id` (0 system core, 1 game's core) with g_dual: a wait, or one frame. */
+static void ConverterStepDual(u32 id)
+{
+    if (g_convHold)
+    {
+        svcSleepThread(2 * 1000 * 1000);
+        return;
+    }
+    const bool helper = id != 0;
+    if (helper && Ticks() < g_helperRestUntil)
+    {
+        svcSleepThread(5 * 1000 * 1000);
+        return;
+    }
+    __atomic_add_fetch(&g_dualIn, 1u, __ATOMIC_SEQ_CST);
+    if (g_convHold || !g_dual)
+    {
+        __atomic_sub_fetch(&g_dualIn, 1u, __ATOMIC_SEQ_CST);
+        return;
+    }
+    Slot *next = NULL;
+    Stage *st = NULL;
+    u32 room = 0, ready = 0;
+    bool running = false, wait = false, dropped = false;
+    LightLock_Lock(&g_claimLock);
+    for (u32 i = 0; i < 2 * MAX_SLOTS; i++)
+    {
+        Slot *s = &g_slots[i];
+        running |= s->state == 1;
+        if (s->state != 2 || s->claimed || g_scBusy[s->screen & 1u])
+            continue;
+        ready++;
+        if (!next || s->startTick < next->startTick || (s->startTick == next->startTick && s->screen != SecondScreen()))
+            next = s;
+    }
+    /* the faster converter leads (each one's average time a frame; the system core's at first): the
+       other takes a frame only while the leader is busy or more frames wait. MK7 on an O3DS keeps
+       the system core busy: 31.5 ms a frame there, 7.8 on the game's (2026-12-01). */
+    const u32 me = helper ? 1u : 0u;
+    const u32 lead = g_dualAvgUs[1] && g_dualFrames[1] >= 8u && g_dualAvgUs[1] < g_dualAvgUs[0] &&
+                     Ticks() >= g_helperRestUntil ? 1u : 0u;
+    if (next && me != lead && !g_dualBusy[lead] && ready < 2u)
+        next = NULL;
+    if (next && g_stHead - g_stTail >= g_stageN)
+    {
+        next = NULL;   /* every stage taken: the packer first */
+        wait = true;
+    }
+    if (next)
+    {
+        const int sc = next->screen & 1;
+        const u32 words = (sc == 0 ? 400u : 320u) * 240u;
+        const u32 maxLen = g_prev[sc] ? ((u32)codec_xr32_max_size(words) + 15u) & ~15u
+                                      : ((u32)codec_c420_size(sc == 0 ? 400u : 320u, 240u) + 15u) & ~15u;
+        const u32 need = sizeof(R3dRecHeader) + maxLen;
+        room = g_ringOver ? need : 2u * need;
+        if (RingFree() < room + (g_audioReserve ? g_audioReserveBytes : 0u))
+        {
+            Drop(DROP_RING, sc, 0);   /* SD behind: as EncodeSlot (the reference stays the last stored) */
+            if (!ShotKeep(next))
+                __atomic_store_n(&next->state, 0, __ATOMIC_RELEASE);
+            next = NULL;
+            dropped = true;
+        }
+        else
+        {
+            __atomic_add_fetch(&g_reserved, room, __ATOMIC_SEQ_CST);
+            st = &g_stage[g_stHead % g_stageN];
+            st->ready = 0;
+            st->reserve = room;
+            __atomic_store_n(&g_stHead, g_stHead + 1, __ATOMIC_RELEASE);
+            next->claimed = 1;
+            g_scBusy[sc] = true;
+            g_dualBusy[me] = true;
+        }
+    }
+    LightLock_Unlock(&g_claimLock);
+    if (!next)
+    {
+        __atomic_sub_fetch(&g_dualIn, 1u, __ATOMIC_SEQ_CST);
+        if (dropped)
+            return;
+        if (wait)
+        {
+            LightEvent_Signal(&g_packEvent);
+            svcSleepThread(1000 * 1000);
+        }
+        else if (running || helper)
+            svcSleepThread(helper ? 2 * 1000 * 1000 : 300 * 1000);
+        else
+            LightEvent_WaitTimeout(&g_convEvent, 100ull * 1000 * 1000);
+        return;
+    }
+    const int sc = next->screen & 1;
+    const u32 cols = sc == 0 ? 400u : 320u;
+    svcInvalidateProcessDataCache(CUR_PROCESS_HANDLE, (u32)next->buf, next->size);
+    const u64 t0 = Ticks();
+    const u32 waited = TicksToUs(t0 - next->startTick);
+    g_waitUs[sc] += waited;
+    g_waitN[sc]++;
+    if (waited > g_waitMaxUs[sc])
+        g_waitMaxUs[sc] = waited;
+    u32 fmt = next->fmt;
+    if (next->wide)
+    {
+        g_wideStride = next->stride;   /* the top screen only */
+        fmt |= WIDE_FMT;
+    }
+    const u32 words = cols * 240u;
+    const u32 maxLen = g_prev[sc] ? ((u32)codec_xr32_max_size(words) + 15u) & ~15u
+                                  : ((u32)codec_c420_size(cols, 240u) + 15u) & ~15u;
+    R3dRecHeader hd = { R3D_MAGIC_YFRAME, 0, next->timeUs, (u8)sc, (u8)next->fmt, (u16)cols };
+    u32 magic = 0;
+    bool key = false;
+    hd.len = EncodeFrame(sc, next->buf, fmt, cols, next->stride, st->buf, maxLen, &magic, &key, ready >= 3u);
+    hd.magic = magic;
+    hd.screen = (u8)(sc | (key ? R3D_SCREEN_KEY : 0));
+    st->h = hd;
+    /* the room held to what the record takes */
+    const u32 rec = sizeof(R3dRecHeader) + ((hd.len + 15u) & ~15u), used = g_ringOver ? rec : 2u * rec;
+    if (used < st->reserve)
+    {
+        __atomic_sub_fetch(&g_reserved, st->reserve - used, __ATOMIC_SEQ_CST);
+        st->reserve = used;
+    }
+    const u32 us = TicksToUs(Ticks() - t0);
+    const int codec = magic == R3D_MAGIC_CFRAME && hd.len ? 1 : magic == R3D_MAGIC_YFRAME ? 0 : 2;
+    if (codec < 2)
+    {
+        __atomic_add_fetch(&g_codecUs[codec][sc], us, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_codecN[codec][sc], 1u, __ATOMIC_RELAXED);
+    }
+    if (us > g_encodeMaxUs[sc])
+        g_encodeMaxUs[sc] = us;
+    g_encodeSlow[sc] += us > 1000000u / 30u;
+    g_encodeSumUs[sc] += us;
+    g_dualFrames[id ? 1 : 0]++;
+    g_dualAvgUs[id ? 1 : 0] = g_dualAvgUs[id ? 1 : 0] ? (g_dualAvgUs[id ? 1 : 0] * 7u + us) / 8u : us;
+    __atomic_store_n(&st->ready, 1u, __ATOMIC_RELEASE);
+    LightEvent_Signal(&g_packEvent);
+    LightLock_Lock(&g_claimLock);
+    next->claimed = 0;
+    g_scBusy[sc] = false;
+    g_dualBusy[me] = false;
+    if (!ShotKeep(next))
+        __atomic_store_n(&next->state, 0, __ATOMIC_RELEASE);
+    LightLock_Unlock(&g_claimLock);
+    __atomic_sub_fetch(&g_dualIn, 1u, __ATOMIC_SEQ_CST);
+    if (helper)
+    {
+        /* the game leaves the helper too little: its frames hold up the system core's in the ring */
+        const u32 sysUs = g_dualAvgUs[0] ? g_dualAvgUs[0] : us;
+        g_helperSlowN = us > HELPER_SLOW_US && us > 3u * sysUs ? g_helperSlowN + 1u : 0u;
+        if (g_helperSlowN >= 2u)
+        {
+            g_helperSlowN = 0;
+            g_helperRests++;
+            g_helperRestUntil = Ticks() + HELPER_REST_US * (SYSCLOCK_ARM11 / 1000000u);
+        }
+    }
+    else if (g_boosted)
+        svcSleepThread(BOOST_YIELD_US * 1000ull);
+    LightEvent_Signal(&g_convEvent);   /* the other converter: a screen is free again */
+}
+
 /* Only one converter thread works at a time (g_convOwner): the active one can change while a
    frame is being encoded (a New 3DS program that keeps core 2 busy: main loop). */
 static volatile u32 g_convOwner;
@@ -3188,6 +3417,11 @@ static void ConverterMain(void *arg)
     const u32 id = (u32)arg;
     for (;;)
     {
+        if (g_dual)
+        {
+            ConverterStepDual(id);
+            continue;
+        }
         if (g_convActive != id)
         {
             svcSleepThread(20 * 1000 * 1000);
@@ -3222,7 +3456,8 @@ static void PackerMain(void *arg)
             continue;
         }
         DrainAudio();
-        if (g_stTail != __atomic_load_n(&g_stHead, __ATOMIC_ACQUIRE))
+        if (g_stTail != __atomic_load_n(&g_stHead, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&g_stage[g_stTail % g_stageN].ready, __ATOMIC_ACQUIRE))
         {
             PackStage();
             continue;
@@ -3585,6 +3820,12 @@ typedef struct {
     bool busy;                  /* that swap's capture found the slots busy: it is tried again */
     bool precise;               /* that swap was seen within a poll of happening (lastNewUs is its time) */
     u64 swapGapUs;              /* time between the last two swaps */
+    u64 swapUs;                 /* the last swap's refresh (front.h vb_swap_time): its frame's time */
+    VbGrid vb;                  /* this screen's refresh grid */
+    u32 swaps, swapsUs;         /* swaps seen while recording, the time they span: the game's own rate (log) */
+    u64 firstSwapUs;
+    u64 lastFrameUs;            /* the last captured frame's time (frames of a screen keep their order) */
+    u64 nextDueUs;              /* above 30 fps (New 3DS): the next capture's time on its own grid */
 } Track;
 static Track g_track[2];
 
@@ -3601,6 +3842,7 @@ static bool IsVram(u32 pa) { return pa >= VRAM_PA && pa < VRAM_PA + VRAM_SIZE; }
 #define LATE_AFTER_US     3000u       /* a late capture: this long after a refresh (a swap there has been seen by then) */
 #define LATE_BEFORE_US    6000u       /* and this long before the next (the DMA's time and a poll) */
 #define FAST_SWAP_US      30000u      /* swaps closer than this: the game draws faster than the recording */
+#define SWAP_STALE_US     150000u     /* a frame captured longer than this after its swap gets the capture's time */
 static u64 g_lastPollUs;
 
 /*
@@ -3618,6 +3860,48 @@ static u32 g_paceCut, g_paceAcc[2], g_paceFill, g_paceCutMax;
 static u32 g_paceWaiting, g_paceByBacklog;   /* frames waiting for the converter at the last step; steps they decided */
 static u64 g_paceUs, g_paceCutSum;
 static u32 g_paceTicks;
+
+/*
+ * New 3DS, fps 45 / 60 (Settings): the rate captured now. When the card or the converter cannot keep
+ * up, the pacer would thin 60 a second unevenly (frames held 1, 1, 1, 2 refreshes: a jerky picture);
+ * a lower rate on the refresh grid stays even. So after FPS_DOWN_US with a quarter of the frames cut,
+ * or FPS_DOWN_DROPS lost, the rate steps down for the rest of the recording: 60 -> 45 -> 30.
+ */
+#define FPS_DOWN_US    2000000ull
+#define FPS_DOWN_DROPS 8u
+static u32 g_fpsCap;            /* the rate taken now (g_cfg.fps at the start) */
+static u64 g_fpsBadSince;       /* since when it has been behind (0: it is not) */
+static u32 g_fpsDrops;          /* g_dropped when that began */
+static u32 g_fpsLowered;        /* steps down in this recording */
+
+static void FpsStepDown(u64 nowUs)
+{
+    if (g_fpsCap <= 30u)
+        return;
+    const bool behind = g_paceCut >= PACE_FULL / 4u || g_dropped >= g_fpsDrops + FPS_DOWN_DROPS;
+    if (!behind)
+    {
+        g_fpsBadSince = 0;
+        g_fpsDrops = g_dropped;
+        return;
+    }
+    if (!g_fpsBadSince)
+    {
+        g_fpsBadSince = nowUs ? nowUs : 1u;
+        return;
+    }
+    if (nowUs - g_fpsBadSince < FPS_DOWN_US)
+        return;
+    const u32 from = g_fpsCap;
+    g_fpsCap = from == 60u ? 45u : 30u;
+    g_fpsLowered++;
+    g_paceCut = 0;
+    g_fpsBadSince = 0;
+    g_fpsDrops = g_dropped;
+    if (!g_replay)
+        Log("fps lowered to %lu (from %lu) at %lu s: the card or the converter was behind (pacer cut %lu, %lu dropped)",
+            g_fpsCap, from, (u32)(nowUs / 1000000u), g_paceCut, g_dropped);
+}
 
 static u32 PaceRate(int sc)
 {
@@ -3666,6 +3950,7 @@ static void PaceUpdate(u64 nowUs, u32 fill)
         g_paceCutMax = g_paceCut;
     g_paceCutSum += g_paceCut;
     g_paceTicks++;
+    FpsStepDown(nowUs);
 }
 
 /* Whether this capture of the screen is kept. */
@@ -3724,7 +4009,8 @@ static u32 PollScreens(void)
     /* (main_screen=bottom: the top one is the second, at that rate) */
     const bool bothScreens = g_cfg.top && g_cfg.bottom;
     const int second = SecondScreen();
-    const u32 bottomFps = bothScreens && g_cfg.bottomFps && g_cfg.bottomFps < g_cfg.fps ? g_cfg.bottomFps : g_cfg.fps;
+    const u32 fpsNow = g_fpsCap ? g_fpsCap : g_cfg.fps;
+    const u32 bottomFps = bothScreens && g_cfg.bottomFps && g_cfg.bottomFps < fpsNow ? g_cfg.bottomFps : fpsNow;
     const u32 fill = RingFill();
     u64 wakeUs = nowUs + 20000u;
     if (g_paced)
@@ -3738,7 +4024,7 @@ static u32 PollScreens(void)
         const u32 fmt = REG32(base + 0x70), sel = REG32(base + 0x78) & 1u, stride = REG32(base + 0x90);
         const u32 cur = sel ? b : a;
         Track *t = &g_track[sc];
-        const u32 fps = sc == second ? bottomFps : g_cfg.fps;
+        const u32 fps = sc == second ? bottomFps : fpsNow;
         const u32 gapUs = 1000000u / fps - (fps > 12u ? 8000u : 0u);   /* 30 fps -> 25 ms: tolerates 60 Hz jitter */
         const bool modeChanged = fmt != t->lastFmt || stride != t->lastStride || IsVram(cur) != t->vram;
         if (modeChanged)   /* a mode change (800 px, 3D, a program's own) */
@@ -3764,13 +4050,23 @@ static u32 PollScreens(void)
             t->pend = true;
             t->busy = false;
             t->precise = nowUs - g_lastPollUs <= POLL_REC_US * 3u / 2u;
+            t->swapUs = vb_swap_time(&t->vb, nowUs, t->precise);
+            if (!modeChanged)
+            {
+                if (!t->swaps++)
+                    t->firstSwapUs = t->swapUs;
+                t->swapsUs = (u32)(t->swapUs - t->firstSwapUs);
+            }
             if (sc == 0 && !IsVram(cur))
             {
                 g_appSwapUs = nowUs;
                 g_appSwapSeen = true;
             }
         }
-        const u64 dueUs = t->hasCap ? t->lastCapUs + gapUs : nowUs;
+        /* above 30 a second (New 3DS): a capture grid of its own, a swap taken from half a refresh
+           before its point; 45 of a 60 fps game: 3 swaps of 4, evenly (the gap alone took them all) */
+        const u64 dueUs = !t->hasCap ? nowUs : fps > 30u ? (t->nextDueUs > VBLANK_US / 2u ? t->nextDueUs - VBLANK_US / 2u : 0u)
+                                                          : t->lastCapUs + gapUs;
         if (dueUs < wakeUs + POLL_EARLY_US)
             wakeUs = dueUs > POLL_EARLY_US ? dueUs - POLL_EARLY_US : 0;
         const bool due = !t->hasCap || nowUs >= dueUs;
@@ -3805,6 +4101,18 @@ static u32 PollScreens(void)
             g_unsettled++;
             continue;
         }
+        /* the frame's time: the refresh its swap showed at (a late or retried capture as well), not
+           this poll's; a still screen's re-capture has no swap: now */
+        /* (a swap left waiting longer, through a mode's settling, a launch or both screens at one
+           address, is stamped now: its refresh would lie behind frames already stored) */
+        u64 frameUs = (isNew || t->pend) && t->swapUs && nowUs - t->swapUs <= SWAP_STALE_US ? t->swapUs : nowUs;
+        if (t->hasCap && frameUs <= t->lastFrameUs)
+            frameUs = t->lastFrameUs + 1u;
+        if (fps > 30u)
+        {
+            const u64 period = 1000000u / fps;
+            t->nextDueUs = t->hasCap && t->nextDueUs + period + period >= nowUs ? t->nextDueUs + period : nowUs + period;
+        }
         t->lastCapUs = nowUs;
         t->hasCap = true;
         const bool retry = t->busy && !isNew;
@@ -3812,7 +4120,7 @@ static u32 PollScreens(void)
         t->busy = false;
         /* a bottom screen already at its own low rate (bottom_fps) gives up no more frames when the
            card is behind, only when the ring is nearly full: it costs little, and 5 fps would become 2 */
-        const bool lowBottom = sc == second && bottomFps < g_cfg.fps;
+        const bool lowBottom = sc == second && bottomFps < fpsNow;
         if (g_paced)
         {
             if (!lowBottom && !PaceTake(sc))
@@ -3850,9 +4158,12 @@ static u32 PollScreens(void)
         /* busy: the swap stays pending, taken at the next chance (late, or once the screen has been
            still for STATIC_GAP_US): a game that stopped drawing kept an older picture in the video
            until its next swap (from the Yu edition, Yu08083/3ds-recorder, 2026-11-21) */
-        const CapResult cap = Capture(sc, cur, fmt, stride, (u32)nowUs, isStatic, retry);
+        const CapResult cap = Capture(sc, cur, fmt, stride, (u32)frameUs, isStatic, retry);
         if (cap == CAP_QUEUED)
+        {
             t->lastRealUs = nowUs;
+            t->lastFrameUs = frameUs;
+        }
         else if (cap == CAP_BUSY && !isStatic)
             t->pend = t->busy = true;
     }
@@ -4620,6 +4931,53 @@ static bool g_probeSaid;    /* this recording's first verdict was logged (also w
 static u32 g_convLogged = 0xFFFFFFFFu;  /* the converter last logged: a line only when it changes */
 
 static u32 ApplicationPid(void);
+static u64 ApplicationTid(void);
+static void CoresLoad(void);
+static int CoresFind(u64 tid);
+static void CoresNote(u64 tid, bool gameCore);
+static void CoresFlush(void);
+/*
+ * Old 3DS: the probe's verdict per game, kept on the SD (CORES_FS), so the next start of that game
+ * (a recording or the replay buffer, after a reboot too) begins on its faster core at once. Before,
+ * only the running module knew it, by process id: Mario Kart 7's replay buffer ran its first ~15 s
+ * on the system core (54 frames in 3 s against 151 on the game's) and a clip of them stuttered at
+ * ~15 fps (O3DS 2026-11-30). Written when a recording stops, never while frames are taken.
+ */
+#define CORES_FS   DIR_FS "/.cores"
+#define CORES_MAX  32u
+typedef struct { u32 tidLow; u8 gameCore; u8 pad[3]; } CoreMemo;
+static CoreMemo g_cores[CORES_MAX];
+static u32 g_coresN;
+static bool g_coresDirty, g_coresLoaded;
+
+
+/*
+ * A test (axi_qos in config.ini, nothing by default): the FCRAM bus's quality of service through GSP
+ * (SetAxiConfigQoSMode, 0x00100040: bits 2-0 the tidemark, 15-8 the masters let past it; 3dbrew
+ * guesses ARM11, ARM9, GPU, DSP, CDMA, CSND, AHB). The converter encodes a frame in 5.5 ms on a quiet
+ * console and in 10-18 ms beside a game, which shares FCRAM with the GPU; this measures whether the
+ * bus's order changes that (the "encode avg" lines) and what it costs the game (the "pace" line's
+ * swaps a second). The setting is the whole console's and stays until a reboot: there is no reading
+ * it back, so nothing is put back.
+ */
+static void AxiQos(void)
+{
+    if (g_cfg.axiQos < 0)
+        return;
+    Handle h = 0;
+    Result rc = srvGetServiceHandle(&h, "gsp::Gpu");
+    if (R_SUCCEEDED(rc))
+    {
+        u32 *cmd = getThreadCommandBuffer();
+        cmd[0] = IPC_MakeHeader(0x10, 1, 0);
+        cmd[1] = (u32)g_cfg.axiQos;
+        rc = svcSendSyncRequest(h);
+        if (R_SUCCEEDED(rc))
+            rc = (Result)cmd[1];
+        svcCloseHandle(h);
+    }
+    Log("axi_qos %04lX (a test, the whole console's until a reboot): rc %08lX", (u32)g_cfg.axiQos, (u32)rc);
+}
 
 static void ConvUse(u32 idx, const char *why)
 {
@@ -4653,12 +5011,23 @@ static u32 ConvProbeBegin(void)
         return g_cfg.o3dsCore == 0 ? 1u : 0u;   /* forced (o3ds_core=): no probe */
     const u32 pid = ApplicationPid();
     /* the system core to begin with: it won in every game measured (Smash and Ultra Moon in the
-       launcher plugin too); the game's core only after a probe chose it in this program */
-    const u32 idx = pid && pid == g_probePid && g_probeBest < 2 ? g_probeBest : 0u;
+       launcher plugin too); the game's core only after a probe chose it in this program, or in an
+       earlier start of this game (CORES_FS): then the first probe waits a full PROBE_AGAIN_US */
+    if (!g_coresLoaded && g_sd)
+        CoresLoad();
+    const u32 gameIdx = g_convCores[0] == 0 ? 0u : 1u;
+    const int known = CoresFind(ApplicationTid());
+    u32 idx = 0u;
+    if (pid && pid == g_probePid && g_probeBest < 2)
+        idx = g_probeBest;
+    else if (known >= 0)
+        idx = known ? gameIdx : gameIdx ^ 1u;
     g_probeSaid = false;
     g_probeStep = 1;
     g_probeStart = Ticks();
-    g_probeAt = g_probeStart + PROBE_WAIT_US * (SYSCLOCK_ARM11 / 1000000u);
+    g_probeAt = g_probeStart + (known >= 0 ? PROBE_AGAIN_US : PROBE_WAIT_US) * (SYSCLOCK_ARM11 / 1000000u);
+    if (known >= 0 && !(pid && pid == g_probePid))
+        Log("converter: this game was measured before (%s): on core %ld", CORES_FS, g_convCores[idx]);
     return idx;
 }
 
@@ -4712,6 +5081,7 @@ static void ConvProbeStep(void)
     const u32 best = game > sys + sys / 8u + 3u ? gameIdx : gameIdx ^ 1u;
     g_probeBest = best;
     g_probePid = ApplicationPid();
+    CoresNote(ApplicationTid(), best == gameIdx);
     char why[96];
     snprintf(why, sizeof(why), "%lu frames in %u s on the system core, %lu on the game's", sys,
              (unsigned)(PROBE_US / 1000000u), game);
@@ -5612,6 +5982,59 @@ static bool WriteSmall(const char *path, const void *buf, u32 size)
     return R_SUCCEEDED(rc) && done == size;
 }
 
+/* The application's title id (0: none). */
+static u64 ApplicationTid(void)
+{
+    const u32 pid = ApplicationPid();
+    Handle h = 0;
+    s64 tid = 0;
+    if (!pid || R_FAILED(svcOpenProcess(&h, pid)))
+        return 0;
+    if (R_FAILED(svcGetProcessInfo(&tid, h, 0x10001)))
+        tid = 0;
+    svcCloseHandle(h);
+    return (u64)tid;
+}
+
+static void CoresLoad(void)
+{
+    g_coresLoaded = true;
+    const u32 n = ReadSmall(CORES_FS, g_cores, sizeof(g_cores), false);
+    g_coresN = n / sizeof(CoreMemo);
+}
+
+/* 1: the game's core, 0: the system core, -1: not measured */
+static int CoresFind(u64 tid)
+{
+    for (u32 i = 0; i < g_coresN; i++)
+        if (g_cores[i].tidLow == (u32)tid)
+            return g_cores[i].gameCore;
+    return -1;
+}
+
+static void CoresNote(u64 tid, bool gameCore)
+{
+    if (!tid || CoresFind(tid) == (int)gameCore)
+        return;
+    u32 i = 0;
+    while (i < g_coresN && g_cores[i].tidLow != (u32)tid)
+        i++;
+    if (i == g_coresN)
+    {
+        if (g_coresN == CORES_MAX)   /* full: the oldest goes */
+            memmove(g_cores, g_cores + 1, sizeof(CoreMemo) * --g_coresN), i = g_coresN;
+        g_coresN++;
+    }
+    g_cores[i] = (CoreMemo){ (u32)tid, (u8)gameCore, { 0 } };
+    g_coresDirty = true;
+}
+
+static void CoresFlush(void)
+{
+    if (g_coresDirty && g_sd && WriteSmall(CORES_FS, g_cores, g_coresN * sizeof(CoreMemo)))
+        g_coresDirty = false;
+}
+
 /* ------------------------------------------------------------------ games without the launcher plugin */
 
 /* NO_PLG_FS: a title id a line (16 or 8 hex digits), ';' or '#' starts a comment line. */
@@ -6499,8 +6922,21 @@ static bool StartRecordingAs(bool replay)
        ms a top frame on the game's core in play, which leaves it hardly idle), Kirby 12 -> 23;
        Smash in the plugin a little better on the game's core (13 / 9 against 19 / 16 ms a frame,
        242 against 425 drops in ~45 s), as 0.9.14 found. */
+    /* Old 3DS, a recording in the normal profile: both converters at once (g_dual; ConverterStepDual).
+       Not the replay buffer (StoreAgain writes the ring itself), not the light profiles (no memory
+       for the staging buffers), not with o3ds_core / o3ds_dual=off / a test variant. */
+    const bool dual = !isN3ds && g_convCount > 1 && !replay && !lite && !g_inPlg && g_cfg.o3dsDual && g_cfg.o3dsCore < 0 &&
+                      !g_testVar;
+    g_dual = false;
     if (isN3ds)
         g_convActive = g_convCount > 1 && !(g_core2Behind && g_core2BehindPid == ApplicationPid()) ? 1u : 0u;
+    else if (dual)
+    {
+        g_convActive = 0;   /* the system core's (boost, BOOST_YIELD_US); the game's one helps */
+        g_probeStep = 0;
+        for (u32 i = 0; i < g_convCount; i++)
+            svcSetThreadPriority(threadGetHandle(g_convThreads[i]), CONVERTER_PRIO);
+    }
     else
     {
         g_convActive = ConvProbeBegin();
@@ -6508,8 +6944,9 @@ static bool StartRecordingAs(bool replay)
             svcSetThreadPriority(threadGetHandle(g_convThreads[i]), CONVERTER_PRIO);
     }
     g_convOnGameCore = g_convCores[g_convActive] == 0;
-    if (!isN3ds && g_convCount > 1)
+    if (!isN3ds && g_convCount > 1 && !dual)
         ConvUse(g_convActive, g_cfg.o3dsCore >= 0 ? "o3ds_core in config.ini" : "to begin with, the cores are measured next");
+    AxiQos();
     g_packActive = 0;
     if (g_testVar)
     {
@@ -6560,10 +6997,25 @@ static bool StartRecordingAs(bool replay)
     /* staging buffers for the packer (Huffman on): three in the normal profile, one in the light
        ones (no memory to spare there: the ring gets less) */
     /* not in the replay buffer: the converter is the ring's producer there (StoreAgain) */
-    u32 stages = !replay && (g_testVar ? g_testVar->huff != 0 : g_cfg.huff) ? (lite ? 1u : STAGES_MAX) : 0u;
+    g_huffOn = !replay && (g_testVar ? g_testVar->huff != 0 : g_cfg.huff);
+    u32 stages = g_huffOn || dual ? (lite ? 1u : STAGES_MAX) : 0u;
     for (u32 i = 0; i < stages; i++)
         if (!(g_stage[i].buf = BigAlloc(recMax)))
             stages = i;
+    for (u32 i = 0; i < stages; i++)
+        g_stage[i].ready = 0;
+    /* two converters need two staging buffers at least (one each), else one converter as before */
+    const bool dualOn = dual && stages >= 2u;
+    if (dual && !dualOn)
+        g_convActive = ConvProbeBegin();
+    g_scBusy[0] = g_scBusy[1] = false;
+    g_dualIn = 0;
+    g_dualFrames[0] = g_dualFrames[1] = g_helperRests = g_helperSlowN = 0;
+    g_dualAvgUs[0] = g_dualAvgUs[1] = 0;
+    g_dualBusy[0] = g_dualBusy[1] = false;
+    g_helperRestUntil = 0;
+    for (u32 i = 0; i < 2 * MAX_SLOTS; i++)
+        g_slots[i].claimed = 0;
     g_stHead = g_stTail = 0;
     g_reserved = 0;
     g_convWaiting = false;
@@ -6638,6 +7090,10 @@ static bool StartRecordingAs(bool replay)
     g_stT[2] = Ticks();
     memset(g_slots, 0, sizeof(g_slots));
     memset(g_track, 0, sizeof(g_track));
+    g_fpsCap = g_cfg.fps;
+    g_fpsBadSince = 0;
+    g_fpsDrops = 0;
+    g_fpsLowered = 0;
     g_lastPollUs = 0;
     g_aq = !g_cfg.audio ? NULL : g_inPlg ? plgAq : aqFirst ? aqFirst : BigAlloc(g_aqCap * sizeof(AudioItem));
     g_audioReserve = g_aq != NULL;
@@ -6736,6 +7192,10 @@ static bool StartRecordingAs(bool replay)
     CpuBoost(true);
     g_recStartTick = Ticks();
     g_stageN = stages;   /* the packer takes over the ring (audio too) */
+    g_dual = dualOn;
+    if (dualOn && !replay)
+        Log("converters: both at once, the system core's and the game's (it helps when the system core is busy); %lu staging buffers",
+            stages);
     g_writerActive = true;
     g_recording = true;
     g_batStart = BatteryNow();   /* after the capture began: the MCU's answer is no part of the start */
@@ -7082,10 +7542,22 @@ static void RecFromReplay(void)
    busy game can keep it out that long. Raised for the rest of that frame, then lowered again. */
 static void ConvWaitOut(void)
 {
-    for (u32 i = 0; i < 400 && g_convInSlot; i++)
+    for (u32 i = 0; i < 400 && ConvIn(); i++)
         svcSleepThread(5 * 1000 * 1000);
-    if (!g_convInSlot)
+    if (!ConvIn())
         return;
+    if (g_dual)
+    {
+        /* two converters: both raised for the rest of their frames */
+        for (u32 i = 0; i < g_convCount; i++)
+            svcSetThreadPriority(threadGetHandle(g_convThreads[i]), CONVERTER_PRIO_BOOST);
+        for (u32 i = 0; i < 6000 && ConvIn(); i++)
+            svcSleepThread(5 * 1000 * 1000);
+        for (u32 i = 0; i < g_convCount; i++)
+            svcSetThreadPriority(threadGetHandle(g_convThreads[i]), CONVERTER_PRIO);
+        Log("stop: the converters took over 2 s to leave their frames%s", ConvIn() ? ", still in them after 30 s more" : "");
+        return;
+    }
     /* the thread inside the frame: after a probe's switch it is the one before g_convThread */
     const u32 owner = __atomic_load_n(&g_convOwner, __ATOMIC_SEQ_CST);
     const Handle t = threadGetHandle(owner >= 1 && owner <= g_convCount ? g_convThreads[owner - 1] : g_convThread);
@@ -7094,7 +7566,7 @@ static void ConvWaitOut(void)
         svcSleepThread(5 * 1000 * 1000);
     const bool sysCore = t == threadGetHandle(g_convThreads[0]) && g_convCores[0] == 1;
     svcSetThreadPriority(t, g_boosted && sysCore && t == threadGetHandle(g_convThread) ? CONVERTER_PRIO_BOOST : CONVERTER_PRIO);
-    Log("stop: the converter took over 2 s to leave its frame%s", g_convInSlot ? ", still in it after 30 s more" : "");
+    Log("stop: the converter took over 2 s to leave its frame%s", ConvIn() ? ", still in it after 30 s more" : "");
 }
 
 /* The console powers off (0x108) with a recording or the replay buffer running: capture and card
@@ -7174,7 +7646,7 @@ static void StopRecording(const char *why, bool releaseFirst)
             sl->state = 0;
         }
         Log("stop: converter starved, %lu DMAs stopped, slots cleared%s", stopped,
-            g_convInSlot ? " (converter still inside a frame)" : "");
+            ConvIn() ? " (converter still inside a frame)" : "");
     }
     /* the replay buffer's converter may be storing a still screen's picture again (StoreAgain) */
     if (replay)
@@ -7300,6 +7772,8 @@ static void StopRecording(const char *why, bool releaseFirst)
             LedOff();
         CpuBoost(false);
         SetBoost(false, "replay buffer stopped");
+        if (!g_logHold)   /* not between a clip and its recording (RecFromReplay): no SD work there */
+            CoresFlush();
         g_replay = false;
         g_ring = NULL;
         g_stageN = 0;
@@ -7388,6 +7862,21 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_huffIn ? (u32)(g_huffOut * 100u / g_huffIn) : 0u, packed ? packUs / packed : 0u, g_ringSize / KB,
             g_ringOver / KB, g_block / KB, g_writeFlags ? "" : " (no flush)", g_torn[0], g_torn[1]);
 #define AVG(sum, n) ((n) ? (u32)((sum) / (n)) : 0u)
+        {
+            /* the game's own pace next to the recording's: how far the recording is from the game */
+            u32 gameX10[2], recX10[2];
+            for (int sc = 0; sc < 2; sc++)
+            {
+                const Track *t = &g_track[sc];
+                gameX10[sc] = t->swaps > 1u && t->swapsUs ? (u32)((u64)(t->swaps - 1u) * 10000000ull / t->swapsUs) : 0u;
+                const u32 frames = sc ? g_shared.framesBot : g_shared.framesTop;
+                recX10[sc] = endUs ? (u32)((u64)frames * 10000000ull / endUs) : 0u;
+            }
+            Log("pace: the game showed %lu.%lu / %lu.%lu frames a second (top / bottom swaps), recorded %lu.%lu / %lu.%lu; "
+                "frame times on the refresh grid; fps %lu set, %lu at the end (%lu steps down)",
+                gameX10[0] / 10u, gameX10[0] % 10u, gameX10[1] / 10u, gameX10[1] % 10u, recX10[0] / 10u, recX10[0] % 10u,
+                recX10[1] / 10u, recX10[1] % 10u, g_cfg.fps, g_fpsCap, g_fpsLowered);
+        }
         Log("repeated frames (a measurement): top %lu of %lu the same as the frame before (%llu ms encoding them), %lu "
             "read from the same framebuffer address as the last (%lu of those the same); bottom %lu of %lu (%llu ms), "
             "%lu same address (%lu the same)",
@@ -7413,6 +7902,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     Log("battery %u%% -> %u%% (%lu -> %lu mV%s) in %lu s", g_batStart.pct, batEnd.pct, g_batStart.mv, batEnd.mv,
         g_batStart.charger || batEnd.charger ? ", ON THE CHARGER" : "", seconds);
     LogMemory("recording stopped");
+    CoresFlush();
     CpuBoost(false);
     SetBoost(false, "recording stopped");
     snprintf((char *)g_shared.lastFile, sizeof(g_shared.lastFile), "%s", name);
@@ -7420,6 +7910,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     if (R_FAILED(g_writeRc) || R_FAILED(rn))
         g_shared.lastError = R_FAILED(g_writeRc) ? g_writeRc : rn;
 
+    DualOff();
     g_ring = NULL;
     g_stageN = 0;   /* the stages are empty (waited for above) */
     g_ringOver = 0;
@@ -7644,6 +8135,7 @@ int main(void)
     svcGetProcessId(&g_ownPid, CUR_PROCESS_HANDLE);
     LightEvent_Init(&g_convEvent, RESET_ONESHOT);
     LightEvent_Init(&g_packEvent, RESET_ONESHOT);
+    LightLock_Init(&g_claimLock);
     LightLock_Init(&g_dropLock);
     LightLock_Init(&g_logLock);
     g_logLockOk = true;

@@ -5,6 +5,9 @@
 //             a touch moving across the bottom screen in every other second
 //   --unknown: a record of a type the readers do not know (they must step over it) every second
 //   --still: the picture stays the same from 2 s to 4 s (a menu): the console's MP4 holds it
+//   --refresh: frames every second refresh of 59.83 Hz (33426 us, as the console captures a 60 fps game)
+//   --bottom-lag <us>|mixed: the bottom screen's frame this long after the top one's (default 1000); mixed:
+//             1, 25, 16.7 or 3 ms in turn (the console's polls before frames sat on the refresh grid)
 import { writeFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
@@ -15,6 +18,8 @@ const secs = Number(opt('--secs', 8));
 const fps = Number(opt('--fps', 15));
 const audio = !argv.includes('--no-audio');
 const inputs = argv.includes('--inputs'), unknown = argv.includes('--unknown'), still = argv.includes('--still');
+const refresh = argv.includes('--refresh'), lagOpt = opt('--bottom-lag', '1000');
+const bottomLag = (n) => lagOpt === 'mixed' ? [1000, 25000, 16713, 3000][n % 4] : Number(lagOpt);
 const RATE_MHZ = 32728498;
 const M = { FILE: 0x42443352, FRAME: 0x46443352, AUDIO: 0x41443352, END: 0x45443352, INPUT: 0x49443352, UNKNOWN: 0x5a443352 };
 const KEY = 0x40;
@@ -70,7 +75,7 @@ const rateHz = RATE_MHZ / 1000;
 let audioFrame = 0;
 const frames = secs * fps;
 for (let n = 0; n < frames; n++) {
-  const timeUs = Math.round((n * 1e6) / fps);
+  const timeUs = refresh ? n * 2 * 16713 : Math.round((n * 1e6) / fps);
   // the tone up to this picture's time, 160 samples per record
   while (audio && (audioFrame * 160 * 1e6) / rateHz < timeUs) {
     const pcm = Buffer.alloc(640);
@@ -95,7 +100,7 @@ for (let n = 0; n < frames; n++) {
   if (unknown && n % fps === 0) rec(M.UNKNOWN, Buffer.alloc(32, 0xab), timeUs, 9, 0);
   const pn = still && timeUs >= 2e6 && timeUs < 4e6 ? 2 * fps : n; // --still: the same picture
   if (mode !== 5) rec(M.FRAME, picture(400, pn, 8), timeUs, 0 | KEY, 400);
-  if (mode !== 3) rec(M.FRAME, picture(320, pn + 20, 24), timeUs + 1000, 1 | KEY, 320);
+  if (mode !== 3) rec(M.FRAME, picture(320, pn + 20, 24), timeUs + bottomLag(n), 1 | KEY, 320);
 }
 const end = Buffer.alloc(16);
 end.writeUInt32LE(mode !== 5 ? frames : 0, 0);

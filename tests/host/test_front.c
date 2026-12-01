@@ -181,6 +181,53 @@ int main(void)
         CHECK(!pa_backoff_active(&b, 0x20205490u, 800));
     }
 
+    /* swaps on the refresh grid: polls up to 2 ms late give times exactly a refresh apart */
+    {
+        VbGrid g = { 0 };
+        const uint64_t v0 = 1000000u + 5000u;   /* a refresh */
+        uint64_t prev = 0;
+        int even = 1;
+        for (uint32_t k = 0; k < 200; k++) {
+            const uint64_t v = v0 + (uint64_t)k * 2u * VB_US;                 /* every second refresh (a 30 fps game) */
+            const uint64_t seen = v + 100u + (k * 7919u) % 1900u;             /* polled 0.1-2 ms after */
+            const uint64_t t = vb_swap_time(&g, seen, true);
+            CHECK(t <= seen && seen - t < 2000u);
+            if (k >= 1) {   /* on the grid from the first swap (the first one's offset, 100 us) */
+                CHECK(t >= v && t - v <= 100u + VB_SLACK);
+                even &= t - prev == 2u * VB_US;
+            }
+            prev = t;
+        }
+        CHECK(even);
+        /* a swap seen late (after a sleep): the refresh before it, not ahead of it */
+        const uint64_t late = v0 + 400u * VB_US + 9000u;
+        const uint64_t t = vb_swap_time(&g, late, false);
+        CHECK(t <= late && late - t < VB_US && (t - v0) % VB_US <= 100u + VB_SLACK);
+        /* a refresh a little longer than VB_US (the real clock): the grid follows, steps stay even */
+        {
+            VbGrid d = { 0 };
+            uint64_t p = 0;
+            int ok = 1;
+            for (uint32_t k = 0; k < 4000; k++) {   /* 2 minutes at 30 fps */
+                const uint64_t v = 2000000u + (uint64_t)k * 2u * 16714u;
+                const uint64_t tt = vb_swap_time(&d, v + 100u + (k * 7919u) % 1900u, true);
+                ok &= tt + 600u >= v && tt <= v + 600u;   /* within 0.6 ms of the refresh */
+                if (k)
+                    ok &= tt - p + 200u >= 2u * 16714u && tt - p <= 2u * 16714u + 200u;
+                p = tt;
+            }
+            CHECK(ok);
+        }
+        /* not learned yet and not precise: the time as seen */
+        VbGrid z = { 0 };
+        CHECK(vb_swap_time(&z, 12345u, false) == 12345u && !z.set);
+        /* seen before the grid's refresh: the grid moves earlier, the time never goes past `us` */
+        VbGrid e = { 0 };
+        vb_swap_time(&e, 50000u + 1500u, true);
+        const uint64_t t2 = vb_swap_time(&e, 50000u + VB_US + 200u, true);
+        CHECK(t2 == 50000u + VB_US + 200u);
+    }
+
     /* the second screen gives way to a busy main one, down to a frame a gap (10 fps) */
     {
         CHECK(second_gap_us(false) == 100000u && second_gap_us(true) == 100000u);

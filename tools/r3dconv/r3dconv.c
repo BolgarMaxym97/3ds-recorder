@@ -25,7 +25,8 @@
  *   both    400 x 480 as above        top     400 x 240, the top screen
  *   bottom  320 x 240, the bottom screen at its own size
  *   side    720 x 240, top on the left, bottom on the right
- * The size line "WxH fps" is printed to stderr before the frames.
+ * The size line "WxH fps rate" is printed to stderr before the frames (rate: frames a second as a
+ * fraction for ffmpeg -r; without an fps argument, a whole number of the console's refreshes a frame).
  * Reading stops at the first record that is not plausible (an unclosed file ends in stale SD data,
  * see codec/include/r3d_format.h); a newer record type is stepped over.
  */
@@ -188,10 +189,18 @@ int main(int argc, char **argv)
         fprintf(stderr, "not a .r3d file\n");
         return 1;
     }
-    uint32_t fps = argc > argi + 1 ? (uint32_t)atoi(argv[argi + 1]) : (fh.version >= 3 && fh.fps ? fh.fps : 30);
+    const int fpsGiven = argc > argi + 1;
+    uint32_t fps = fpsGiven ? (uint32_t)atoi(argv[argi + 1]) : (fh.version >= 3 && fh.fps ? fh.fps : 30);
     if (fps == 0 || fps > 60) {
         fps = 30;
     }
+    /* Output frame k is at k * perNum / perDen us. The console captures on its screen's refreshes
+       (59.83 Hz: every second one at 30 fps), so the recording's own rate is a whole number of
+       refreshes a frame, not 30 a second: on a 30-a-second grid a frame repeated every ~12 s and the
+       picture jerked. With no fps asked for, the grid is that refresh rate (printed as a fraction). */
+    uint64_t perNum = 1000000u, perDen = fps;
+    if (!fpsGiven && 60u % fps == 0u)
+        perNum = (uint64_t)R3D_REFRESH_US * (60u / fps), perDen = 1;
     const int bottomOnly = fh.mode == R3D_MODE_FULL_BOTTOM;   /* 400 x 240, the bottom screen centred */
     const int both = fh.mode != R3D_MODE_FULL_TOP && !bottomOnly;
     const int hasTop = !bottomOnly, hasBottom = both || bottomOnly;
@@ -216,7 +225,8 @@ int main(int argc, char **argv)
             return 3;
         }
     }
-    fprintf(stderr, "%ux%u %u\n", outW, outH, fps);
+    fprintf(stderr, "%ux%u %u %llu/%llu\n", outW, outH, fps, (unsigned long long)(1000000u * perDen),
+            (unsigned long long)perNum);   /* the size, the fps asked for, the output rate (for ffmpeg -r) */
     /* the buttons: where the overlay goes for these screens */
     InputTrack *track = malloc(sizeof(InputTrack));
     input_track_init(track);
@@ -336,8 +346,8 @@ int main(int argc, char **argv)
 
         /* emit output frames up to this record's time with the pictures so far */
         if (!info) {
-            while ((uint64_t)emitted * 1000000u / fps < rh.timeUs) {
-                const uint64_t t = (uint64_t)emitted * 1000000u / fps;
+            while ((uint64_t)emitted * perNum / perDen < rh.timeUs) {
+                const uint64_t t = (uint64_t)emitted * perNum / perDen;
                 const InputState *in = input_track_at(track, (uint32_t)t);
                 emitted++;
                 if (t < keepFromUs)

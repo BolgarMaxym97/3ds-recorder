@@ -1,0 +1,8 @@
+{
+  "name": "3ds-recorder-smooth",
+  "private": true,
+  "description": "Smooth 60 (web/smooth.js): the browser runtime copied to GitHub Pages by .github/workflows/pages.yml",
+  "dependencies": {
+    "onnxruntime-web": "1.22.0"
+  }
+}

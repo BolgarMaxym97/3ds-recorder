@@ -171,6 +171,7 @@
     X(S_BOTTOM_SAME, "As top") \
     X(S_BOTTOM_FPS_NOTE, "Bottom Screen FPS: with both screens, the bottom one can be captured less often. A still menu there then leaves more of the console to the top screen (smoother on Old 3DS); a game played on the bottom screen looks choppy at 5 or 1 fps. As top: the top screen's frame rate. With Main Screen → Bottom it sets the top screen's rate instead.") \
     X(S_TOP_FPS, "Top Screen FPS") \
+    X(S_FPS_N3DS_NOTE, "Frame rate: on a New 3DS 45 and 60 fps too. At 60 fps a game that runs at 60 is recorded with every frame, as smooth as you see it; the SD card gets about twice the data. When the card cannot keep up, the recording steps down to 45, then 30 fps by itself and stays smooth. Bottom Screen FPS can keep the bottom screen at 30.") \
     X(S_TOP_SAME, "As bottom") \
     X(S_MAIN_SCREEN, "Main Screen") \
     X(S_MAIN_SCREEN_NOTE, "Main Screen: with both screens, the one the game is played on keeps its frames first; the other one gives way when the console or the SD card falls behind (down to 10 frames a second). Bottom: for games played on the touch screen.") \
