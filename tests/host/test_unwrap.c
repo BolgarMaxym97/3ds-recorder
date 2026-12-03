@@ -3,6 +3,7 @@
    a screen whose key frame comes late, one screen only) and, with a recording as the argument, that
    recording's own stream (the result is left next to the test for a reader to try). */
 #include "unwrap.h"
+#include "clip.h"
 #include "join.h"
 #include "r3d_format.h"
 
@@ -258,6 +259,161 @@ static void join_after(const Stream *s)
     remove("unwrap_join.part");
 }
 
+/* A copy stopped again and again, its files as a stop, a crash or a power-off leaves them, must end
+   up byte for byte the one made in one go (unwrap_test.r3d). */
+static uint32_t g_stopAfter;
+static int stop_after(void *ctx, uint64_t done, uint64_t total)
+{
+    (void)ctx; (void)done; (void)total;
+    return g_stopAfter-- == 0;
+}
+
+static uint8_t *slurp(const char *path, long *size)
+{
+    FILE *f = fopen(path, "rb");
+    *size = -1;
+    if (!f)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    *size = ftell(f);
+    rewind(f);
+    uint8_t *b = malloc((size_t)*size + 1);
+    CHECK(fread(b, 1, (size_t)*size, f) == (size_t)*size);
+    fclose(f);
+    return b;
+}
+
+static void spoil(const char *path, long at, long cut)   /* a byte changed, or the file cut to `cut` */
+{
+    long size;
+    uint8_t *b = slurp(path, &size);
+    if (!b)
+        return;
+    if (at >= 0 && at < size)
+        b[at] ^= 0x5A;
+    FILE *f = fopen(path, "wb");
+    fwrite(b, 1, (size_t)(cut >= 0 && cut < size ? cut : size), f);
+    fclose(f);
+    free(b);
+}
+
+static void check_resume(const char *what)
+{
+    long want, got;
+    uint8_t *whole = slurp("unwrap_test.r3d", &want);
+    for (int how = 0; how < 6; how++) {
+        int rc = UNWRAP_STOPPED, stops = 0;
+        uint64_t resumedAt = 0;
+        for (int i = 0; i < 400 && rc == UNWRAP_STOPPED; i++) {
+            g_stopAfter = 1;   /* a little further each time */
+            rc = r3d_unwrap("unwrap_test.rpl", "unwrap_part.r3d", stop_after, NULL);
+            if (rc != UNWRAP_STOPPED)
+                break;
+            stops++;
+            FILE *f = fopen("unwrap_part.r3d.pos", "rb");
+            CHECK(f != NULL);
+            if (f)
+                fclose(f);
+            if (i > 2)
+                continue;
+            resumedAt++;
+            if (how == 1)   /* bytes written after the point: a crash */
+                { f = fopen("unwrap_part.r3d", "ab"); fwrite("garbage garbage", 1, 15, f); fclose(f); }
+            if (how == 2)   /* one slot is bad: the other, or from the start */
+                spoil("unwrap_part.r3d.pos", 40 + i * 128, -1);
+            if (how == 3)   /* the copy is shorter than the point says */
+                spoil("unwrap_part.r3d", -1, 5000);
+            if (how == 4)   /* another clip's point */
+                spoil("unwrap_part.r3d.pos", 12, -1), spoil("unwrap_part.r3d.pos", 140, -1);
+            if (how == 5)
+                spoil("unwrap_part.r3d.pos", -1, 100);
+        }
+        (void)resumedAt;
+        CHECK(rc == UNWRAP_OK);
+        uint8_t *b = slurp("unwrap_part.r3d", &got);
+        CHECK(b && got == want && memcmp(b, whole, (size_t)want) == 0);
+        if (want > 8 * 1024 * 1024)
+            CHECK(stops > 0);
+        free(b);
+        CHECK(fopen("unwrap_part.r3d.pos", "rb") == NULL);
+        remove("unwrap_part.r3d");
+    }
+    (void)what;
+    free(whole);
+}
+
+/* The clip read as it is (clip.h) must give the records r3d_unwrap writes: the same, in order, at
+   the same times, the rest padding. */
+static uint32_t file_at(void *ctx, uint64_t off, void *buf, uint32_t n)
+{
+    return fseek((FILE *)ctx, (long)off, SEEK_SET) ? 0u : (uint32_t)fread(buf, 1, n, (FILE *)ctx);
+}
+
+static void check_direct(void)
+{
+    long size;
+    uint8_t *whole = slurp("unwrap_test.r3d", &size);
+    FILE *f = fopen("unwrap_test.rpl", "rb");
+    fseek(f, 0, SEEK_END);
+    R3dClip c;
+    CHECK(clip_open(&c, file_at, f, (uint64_t)ftell(f)) == CLIP_OK && c.ring);
+    uint8_t *v = malloc(c.size);
+    for (uint64_t at = 0; at < c.size;) {   /* in pieces of any size, over the ring's end */
+        uint32_t n = 1 + rnd() % 70000;
+        const uint32_t got = clip_read(&c, at, v + at, n);
+        CHECK(got == (c.size - at < n ? c.size - at : n));
+        if (!got)
+            break;
+        at += got;
+    }
+    CHECK(clip_read(&c, c.size, v, 1) == 0);
+    CHECK(memcmp(v, whole, 32) == 0);
+    uint64_t at = 32;
+    long w = 32;
+    int seen[2] = {c.have[0], c.have[1]};
+    while (at + 16 <= c.size) {
+        R3dRecHeader h, k;
+        memcpy(&h, v + at, 16);
+        clip_rec(&c, at, &h);
+        if (h.magic == R3D_MAGIC_END)
+            break;
+        const uint32_t stored = clip_stored(&h);
+        const uint64_t payload = at + 16;
+        at = payload + stored;
+        if (h.magic == R3D_MAGIC_PAD || h.magic == R3D_MAGIC_DSPMEM) {
+            CHECK(h.timeUs == 0);
+            continue;
+        }
+        if (is_video(h.magic)) {   /* the reader's own part: a screen starts at a key frame */
+            const uint32_t sc = h.screen & 1u;
+            if (!seen[sc] && !(h.screen & R3D_SCREEN_KEY))
+                continue;
+            seen[sc] = 1;
+        }
+        memcpy(&k, whole + w, 16);
+        CHECK(memcmp(&h, &k, 16) == 0);
+        CHECK(memcmp(v + payload, whole + w + 16, stored) == 0);
+        w += 16 + (long)stored;
+        if (g_fail)
+            break;
+    }
+    CHECK(w == size - 32);
+    R3dRecHeader e, k;
+    memcpy(&e, v + c.size - 32, 16);
+    memcpy(&k, whole + size - 32, 16);
+    CHECK(memcmp(&e, &k, 16) == 0);
+    /* a recording goes through untouched */
+    fclose(f);
+    f = fopen("unwrap_test.r3d", "rb");
+    CHECK(clip_open(&c, file_at, f, (uint64_t)size) == CLIP_OK && !c.ring && c.size == (uint64_t)size);
+    memcpy(&e, whole + 32, 16);
+    clip_rec(&c, 32, &e);
+    CHECK(memcmp(&e, whole + 32, 16) == 0);
+    fclose(f);
+    free(v);
+    free(whole);
+}
+
 static void run_case(const char *what, Stream *s, uint64_t ringBytes, uint32_t dataOff)
 {
     const uint64_t low = s->size > ringBytes ? s->size - ringBytes : 32;
@@ -265,15 +421,21 @@ static void run_case(const char *what, Stream *s, uint64_t ringBytes, uint32_t d
     CHECK(first < s->n);
     if (first >= s->n)
         return;
-    const uint32_t startUs = s->recs[first].h.timeUs, endUs = s->recs[s->n - 1].h.timeUs + 700000u;
+    uint32_t last = s->n - 1;
+    while (s->recs[last].h.magic != R3D_MAGIC_AUDIO)   /* a pad's time is 0 */
+        last--;
+    const uint32_t startUs = s->recs[first].h.timeUs, endUs = s->recs[last].h.timeUs + 700000u;
     write_ring(s, "unwrap_test.rpl", dataOff, ringBytes, s->recs[first].at, startUs, endUs, 5000000000000ull);
     g_calls = 0;
     const int rc = r3d_unwrap("unwrap_test.rpl", "unwrap_test.r3d", count_progress, NULL);
     CHECK(rc == UNWRAP_OK);
     if (rc == UNWRAP_OK)
         check_clip(s, first, startUs, endUs, 5000000000000ull, "unwrap_test.r3d");
-    if (rc == UNWRAP_OK)
+    if (rc == UNWRAP_OK) {
+        check_direct();
+        check_resume(what);
         join_after(s);
+    }
     printf("  %s: stream %llu KB, ring %llu KB, clip from %llu KB: %s\n", what, (unsigned long long)s->size / 1024,
            (unsigned long long)ringBytes / 1024, (unsigned long long)s->recs[first].at / 1024, rc == UNWRAP_OK ? "ok" : "FAILED");
     free(s->bytes);
@@ -295,6 +457,10 @@ static void test_synthetic(void)
     run_case("bottom screen only", &s, 512u * 1024u, 512u * 1024u);
     synth(&s, R3D_MODE_FULL_BOTH, 123456u, 30, 100000);   /* the bottom screen never gets a key frame */
     run_case("a screen without a key frame", &s, 1024u * 1024u, 512u * 1024u);
+    synth(&s, R3D_MODE_FULL_BOTH, 123456u, 60, 1500);   /* ... or gets its first one late */
+    run_case("a late key frame", &s, 16u * 1024u * 1024u, 512u * 1024u);
+    synth(&s, R3D_MODE_FULL_BOTH, 0xFFFFFFFFu - 20000000u, 70, 25);
+    run_case("a longer clip (stops in the middle)", &s, 12u * 1024u * 1024u, 512u * 1024u);
 }
 
 static void test_refused(void)
@@ -330,7 +496,8 @@ static void test_refused(void)
     const uint32_t k2 = first_key(&s, s.size - 3u * 1024u * 1024u);
     write_ring(&s, "unwrap_test.rpl", 4096, 3u * 1024u * 1024u, s.recs[k2].at, s.recs[k2].h.timeUs, 40000000u, 1);
     CHECK(r3d_unwrap("unwrap_test.rpl", "unwrap_test.r3d", stop_progress, NULL) == UNWRAP_STOPPED);
-    CHECK(fopen("unwrap_test.r3d", "rb") == NULL);
+    r3d_unwrap_forget("unwrap_test.r3d");   /* stopped: the half-made copy stays until then */
+    CHECK(fopen("unwrap_test.r3d", "rb") == NULL && fopen("unwrap_test.r3d.pos", "rb") == NULL);
     remove("unwrap_test.rpl");
 }
 

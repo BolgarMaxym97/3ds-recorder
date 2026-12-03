@@ -151,7 +151,6 @@
     X(S_CLIP_MORE, "%s · %d more") \
     X(S_JOIN_PCT, "Joining recordings %d%%") \
     X(S_JOIN_WAIT, "Joining recordings…") \
-    X(S_MSG_CLIPS, "Clips are being saved: %d. Each appears in the Gallery when it is ready; keep this app open.") \
     X(S_SETTINGS, "Settings") \
     X(S_LANGUAGE, "Language") \
     X(S_UNINSTALL_ROW, "Uninstall recorder…") \
@@ -301,6 +300,8 @@
     X(S_GAL_PREP_READY, "Ready for download") \
     X(S_GAL_PREP_PCT, "Converting %d%%") \
     X(S_GAL_PREP_FAILED, "Could not convert") \
+    X(S_GAL_QUEUED, "In queue") \
+    X(S_GAL_QUEUE_NOTE, "In queue: it will be saved in the background. You can watch it now.") \
     X(S_PLAY_FAILED, "Could not open the recording.") \
     X(S_MSG_NO_DSP, "No sound in this player: the console's DSP firmware has not been dumped. Run DSP1 once (it saves /3ds/dspfirm.cdc). The recordings have their sound.") \
     X(S_MSG_START_OLD_LUMA, "Could not start the recorder (%s, %08lX). Update Luma3DS to the latest release, then try again.") \

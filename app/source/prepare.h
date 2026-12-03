@@ -41,9 +41,9 @@ void prepare_first(const char *name);
 PrepareState prepare_state(const char *name, int *permille);
 /* Before a recording is deleted: drops its job and deletes the files made from it. Blocks until done. */
 void prepare_forget(const char *name);
-/* Replay clips the recorder saved (.rpl) that are not recordings yet: how many, and the progress
-   of the one being made into a recording (permille, -1: waiting). Each becomes an ordinary
-   recording (prep/unwrap.h) before anything else is prepared. */
+/* While a replay clip (.rpl) is copied into an ordinary recording (prep/unwrap.h): how many are left,
+   and the copy's progress (permille); 0: none is being copied. Clips are played and prepared as they
+   are (recfile.h); the copy comes after the MP4s and goes on where it was after a stop. */
 int prepare_clips(int *permille);
 /* How many clips have become recordings since the app started (the gallery reads its list again
    when this changes). */
@@ -51,6 +51,17 @@ u32 prepare_clips_done(void);
 /* Recordings waiting to be joined to the one they continue (join.h): how many, and the progress
    of the one being joined (permille, -1: waiting). */
 int prepare_joins(int *permille);
+/* What the thread does to this recording's own file right now, for its card in the Gallery: PW_CLIP (a
+   replay clip being copied into a recording), PW_JOIN (its continuation being joined to it); permille:
+   the progress. */
+typedef enum { PW_NONE, PW_CLIP, PW_JOIN } PrepareWork;
+PrepareWork prepare_work(const char *name, int *permille);
+/* A replay clip still in its ring file (GalItem.ring): its turn is to come (false: being copied now,
+   could not be copied this session, or with its MP4 paused until a Download). */
+bool prepare_clip_waits(const char *name);
+#ifdef UI_TOUR
+extern PrepareWork g_tourWork;   /* the tour shows it on every recording, at 42% */
+#endif
 /* The continuation `next` ("yyyymmdd_hhmmss.r3d") could not be joined this session: the gallery
    shows it as a recording of its own. */
 bool prepare_join_failed(const char *next);

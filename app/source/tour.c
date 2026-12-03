@@ -10,7 +10,7 @@ static const Str TOUR_MSG[] = {
     S_MSG_STARTED, S_MSG_STOPPED, S_MSG_STOP_FAILED, S_MSG_START_FAILED, S_MSG_SYSTEM_STOP, S_MSG_GAME_STOP,
     S_MSG_RECOVERED, S_MSG_SOON, S_MSG_AUTO_ON, S_MSG_AUTO_OFF, S_MSG_AUTO_PATCHING, S_MSG_AUTO_SD_ERROR,
     S_MSG_AUTO_UNSUPPORTED, S_MSG_AUTO_FAILED, S_MSG_AUTO_LATER, S_MSG_REPLAY_ON, S_MSG_REPLAY_OFF,
-    S_MSG_REPLAY_WRITE, S_MSG_REPLAY_SPACE, S_MSG_CLIPS, S_MSG_BOTTOM_BOTH, S_MSG_MAIN_BOTH, S_SDT_BUSY, S_DELETED, S_DEL_FAILED,
+    S_MSG_REPLAY_WRITE, S_MSG_REPLAY_SPACE, S_MSG_BOTTOM_BOTH, S_MSG_MAIN_BOTH, S_SDT_BUSY, S_DELETED, S_DEL_FAILED,
 };
 #define TOUR_N_MSG ((int)(sizeof(TOUR_MSG) / sizeof(*TOUR_MSG)))
 #define TOUR_ROWS (GROUP_MAX * GRP_LANG)   /* every row of every group in focus (its note on the top screen) */
@@ -35,7 +35,7 @@ static const struct { const char *name; UpdPhase phase; UpdCheck check; UpdError
 #define TS_UPD_N ((int)(sizeof(TOUR_UPD) / sizeof(*TOUR_UPD)))
 enum {
     TS_LANG_FIRST, TS_GUIDE, TS_PANEL = TS_GUIDE + GUIDE_PAGES, TS_PANEL_REPLAY, TS_PANEL_READY, TS_PANEL_REC, TS_FIRSTRUN, TS_SETTINGS, TS_GROUP,
-    TS_LANG = TS_GROUP + TOUR_ROWS, TS_HELP, TS_HOTKEY = TS_HELP + HELP_TOPICS + 1, TS_HOTKEY2, TS_HK_HOLD, TS_HK_BAD, TS_HK_OK, TS_GALLERY, TS_GAL_DELETE,
+    TS_LANG = TS_GROUP + TOUR_ROWS, TS_HELP, TS_HOTKEY = TS_HELP + HELP_TOPICS + 1, TS_HOTKEY2, TS_HK_HOLD, TS_HK_BAD, TS_HK_OK, TS_GALLERY, TS_GAL_SAVING, TS_GAL_JOINING, TS_GAL_DELETE,
     TS_PLAYER, TS_PHONE, TS_GAL_SHOTS, TS_GAL_FLAT, TS_SHOT_VIEW, TS_SHOT_LUMA, TS_PHONE_SHOT, TS_HOTKEY3, TS_LED, TS_LED_EV,
     TS_LED_SHOT, TS_SDTEST, TS_UPDATE = TS_SDTEST + TS_SDT_N, TS_UNINSTALL = TS_UPDATE + TS_UPD_N, TS_UNINSTALLED, TS_UN_PARTIAL, TS_MSG,
     TS_PER_LANG = TS_MSG + TOUR_N_MSG
@@ -57,6 +57,7 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
     update_tour(UPD_NONE, UPD_CHK_NOT, UPD_ERR_NONE);
     g_tourFake = false;
     g_tourFreeze = false;
+    g_tourWork = PW_NONE;
     int wait = 3;
     if (step == TS_LANG_FIRST) {
         a->langFirst = true;
@@ -132,6 +133,21 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
         open_gallery(a, NULL);
         wait = 90; /* the list is read in the background */
         snprintf(name, cap, "gallery");
+    } else if (step == TS_GAL_SAVING || step == TS_GAL_JOINING) {   /* a clip being copied, recordings being joined */
+        g_tourWork = step == TS_GAL_SAVING ? PW_CLIP : PW_JOIN;
+        a->galFilter = GF_ALL;
+        gal_lock();
+        const GalList *l = gal_list();
+        for (int i = 0; l->loaded && i < l->count; i++)
+            if (!gal_is_shot(&l->items[i])) {   /* the newest recording */
+                a->galSel = i;
+                snprintf(name, cap, "%s", l->items[i].name);
+                break;
+            }
+        gal_unlock();
+        gal_want_preview(name);
+        wait = 60;
+        snprintf(name, cap, step == TS_GAL_SAVING ? "gallery-saving" : "gallery-joining");
     } else if (step == TS_GAL_DELETE) {
         if (a->screen != SCR_GALLERY)
             open_gallery(a, NULL);
@@ -250,8 +266,6 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
         const Str m = TOUR_MSG[step - TS_MSG];
         if (m == S_MSG_START_FAILED)
             snprintf(a->msg, sizeof(a->msg), T(m), "pm:app", 0xD8E06406ul);
-        else if (m == S_MSG_CLIPS)
-            snprintf(a->msg, sizeof(a->msg), T(m), 3);
         else if (m == S_MSG_REPLAY_ON)
             snprintf(a->msg, sizeof(a->msg), T(m), "X+SELECT", "30 s");
         else if (m == S_MSG_REPLAY_SPACE)

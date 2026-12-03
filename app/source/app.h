@@ -72,7 +72,6 @@ typedef struct {
     bool phoneFromShot;     /* Download was opened from the viewer: back there */
     u32 shotsSeen;          /* the module's screenshot count last seen: a new one says so */
     u32 galShotsSeen;       /* the same, when the Gallery read its list: a new one reads it again */
-    bool clipsTold;         /* "clips are being saved" was shown this session */
     u32 galClipsDone;       /* prepare_clips_done() when the gallery read its list */
     bool replayWarned;      /* "no room for the replay" was shown this session */
     u32 autoWait;           /* launch on startup was switched on: the module's answer is awaited until this frame (0: not) */

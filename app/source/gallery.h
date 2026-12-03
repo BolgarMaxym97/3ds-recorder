@@ -33,6 +33,7 @@ typedef struct {
     bool readable;        /* header valid */
     bool audio, both, bottomOnly;
     bool clip;            /* a replay clip (the last seconds), not a recording the user started and stopped */
+    bool ring;            /* still the recorder's ring file (.rpl): prepare.c has yet to copy it (set with the list) */
     bool inputs;          /* the buttons pressed were kept (R3D_FILE_INPUT) */
     u8 fps;
     u32 durationMs;       /* from R3DE, or estimated from the file's last records */

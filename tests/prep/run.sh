@@ -56,4 +56,19 @@ read -r r g b <<< "$(px "$OUT/still.mp4" 0.5)"   # the black strip beside the bo
 echo "still: $plain frames (key frame at $ktime s), buttons: SELECT drawn"
 resumedKeys=$(check keysresumed --threads 2 --inputs 1 --interrupt 600 | tail -1)
 [ "$resumedKeys" = "$keys" ] || { echo "buttons, resumed: $resumedKeys frames, $keys without stopping"; exit 1; }
+
+# A replay clip read as it is (.rpl, prep/include/clip.h): the same MP4, byte for byte, as from the
+# recording r3d_unwrap makes of it; stopped and resumed too
+make -s -C "$REPO/tests/prep" ../../build/host_unwrap
+python3 "$REPO/tests/prep/make-rpl.py" "$STILL" "$OUT/replay.rpl"
+rm -f "$OUT/replay.r3d"
+"$REPO/build/host_unwrap" "$OUT/replay.rpl" "$OUT/replay.r3d"
+for inputs in 0 1; do
+    IN="$OUT/replay.rpl"; check clipdirect$inputs --threads 1 --inputs $inputs >/dev/null
+    IN="$OUT/replay.r3d"; check clipcopy$inputs --threads 1 --inputs $inputs >/dev/null
+    cmp "$OUT/clipdirect$inputs.mp4" "$OUT/clipcopy$inputs.mp4" || { echo "a clip's MP4 differs from its recording's"; exit 1; }
+done
+IN="$OUT/replay.rpl"; a=$(check clipwhole --threads 2 | tail -1); b=$(check clipresumed --threads 2 --interrupt 600 | tail -1)
+[ "$a" = "$b" ] || { echo "a clip, resumed: $b frames, $a without stopping"; exit 1; }
+echo "replay clip: the MP4 from the .rpl is the same ($a frames)"
 echo "prep: ok"

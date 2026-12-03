@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "gallery.h"
+#include "recfile.h"
 #include "recorder.h"
 #include "srvtoken.h"
 
@@ -171,12 +172,11 @@ static char *rec_json(void)
     GalItem it;
     memset(&it, 0, sizeof(it));
     snprintf(it.name, sizeof(it.name), "%.31s", g_offer);
-    char path[96];
-    snprintf(path, sizeof(path), REC_FILES_FS "/%.31s", g_offer);
     Handle f = 0;
-    if (R_SUCCEEDED(FSUSER_OpenFile(&f, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0))) {
-        FSFILE_GetSize(f, &it.bytes);
-        FSFILE_Close(f);
+    RecFile rec;
+    if (recfile_open(&rec, g_offer)) {
+        it.bytes = rec.clip.size;
+        recfile_close(&rec);
     }
     gal_read_info(&it);
     /* the MP4 the console prepares from it (prepare.c) */

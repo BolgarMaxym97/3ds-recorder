@@ -1,4 +1,5 @@
 #include "recorder.h"
+#include "recfile.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -546,13 +547,10 @@ void recorder_files(RecFiles *out)
     u32 n = 0;
     while (R_SUCCEEDED(FSDIR_Read(dir, &n, 16, e)) && n > 0) {
         for (u32 i = 0; i < n; i++) {
-            if ((e[i].attributes & FS_ATTRIBUTE_DIRECTORY) || strcmp(e[i].shortExt, "R3D") != 0)
+            char name[20];
+            bool clip;
+            if (!recfile_entry(&e[i], name, &clip))   /* (a replay clip counts as the recording it is shown as) */
                 continue;
-            char name[48];
-            u32 k = 0;
-            for (; k + 1 < sizeof(name) && e[i].name[k]; k++)
-                name[k] = (char)e[i].name[k]; /* names are ASCII: yyyymmdd_hhmmss.r3d */
-            name[k] = 0;
             out->count++;
             out->bytes += e[i].fileSize;
             if (strcmp(name, out->newest) > 0) {

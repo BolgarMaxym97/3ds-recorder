@@ -13,6 +13,9 @@ static C3D_Tex g_thumbTex[GAL_ROWS];
 static const u16 *g_thumbSrc[GAL_ROWS];     /* which thumbnail each row's texture holds */
 static bool g_galTexOk;
 
+/* Changes when a clip was saved (it is in the list at once) or its copy finished. */
+static u32 clips_seen(const App *a) { return prepare_clips_done() + a->st.clips; }
+
 void open_gallery(App *a, const char *select)
 {
     a->galDeleting = false; /* a deletion left running when the gallery closed has ended with it */
@@ -29,7 +32,7 @@ void open_gallery(App *a, const char *select)
     a->galConfirm = false;
     snprintf(a->galOpen, sizeof(a->galOpen), "%s", select ? select : "");
     a->galAutoPlay = false;
-    a->galClipsDone = prepare_clips_done();
+    a->galClipsDone = clips_seen(a);
     a->galShotsSeen = a->st.shots;
     gal_start();
     go(a, SCR_GALLERY, 0);
@@ -224,8 +227,8 @@ void update_gallery(App *a, const Input *in)
         refresh(a, true);
     }
     /* a replay clip became a recording: the list is read again, the selection stays on its recording */
-    if ((prepare_clips_done() != a->galClipsDone || a->st.shots != a->galShotsSeen) && !a->galConfirm && !a->galDeleting) {
-        a->galClipsDone = prepare_clips_done();
+    if ((clips_seen(a) != a->galClipsDone || a->st.shots != a->galShotsSeen) && !a->galConfirm && !a->galDeleting) {
+        a->galClipsDone = clips_seen(a);
         a->galShotsSeen = a->st.shots;
         gal_lock();
         const GalList *old = gal_list();
@@ -493,6 +496,24 @@ static void format_duration(char *buf, size_t cap, const GalItem *it)
         snprintf(buf, cap, "%s%02lu:%02lu", about, (unsigned long)(t / 60), (unsigned long)(t % 60));
 }
 
+/* "Saving clip 42%" / "Joining recordings 42%" for a recording whose file is being made; false: none */
+static bool work_text(const GalItem *it, char *buf, size_t cap, int *permille, bool *join)
+{
+    const PrepareWork w = gal_is_shot(it) ? PW_NONE : prepare_work(it->name, permille);
+    if (w == PW_NONE)
+        return false;
+    *join = w == PW_JOIN;
+    snprintf(buf, cap, T(*join ? S_JOIN_PCT : S_CLIP_PCT), *permille / 10);
+    return true;
+}
+
+static void work_bar(float x, float y, float w, float h, int permille, bool join)
+{
+    ui_rrect(x, y, w, h, h / 2, COL_BG);
+    if (permille > 10)
+        ui_rrect(x, y, w * permille / 1000.0f, h, h / 2, join ? COL_WARN_FILL : COL_REPLAY);
+}
+
 void draw_gallery_top(App *a)
 {
     char buf[96], v[48];
@@ -521,6 +542,10 @@ void draw_gallery_top(App *a)
     const GalItem *it = &l->items[a->galSel];
     const bool mine = strcmp(p->name, it->name) == 0 && g_galTexOk;
     const bool failed = mine && !p->ok;
+    char work[96];
+    int workPm = 0;
+    bool workJoin = false;
+    const bool working = work_text(it, work, sizeof(work), &workPm, &workJoin);   /* this one's card tells it */
     if (it->info && it->bottomOnly)   /* the bottom screen in the top one's place */
         frame_box(27, 14, 120, 90, &g_galTex[1], 320, mine && p->hasBottom, failed || (mine && !p->hasBottom));
     else {
@@ -540,7 +565,7 @@ void draw_gallery_top(App *a)
         format_gb(v, sizeof(v), (u32)(l->bytes >> 20));
         snprintf(tot, sizeof(tot), T(S_GAL_TOTAL), v);
         char line[192];
-        if (!clips_text(line, sizeof(line)))
+        if (working || !clips_text(line, sizeof(line)))
             snprintf(line, sizeof(line), "%s · %s", nth, tot);
         ui_text_fit(x, 13, 388 - x, 9, FONT_REG, COL_MUTED, line);
     }
@@ -579,7 +604,16 @@ void draw_gallery_top(App *a)
                  T(it->both ? S_BOTH_SCREENS : it->bottomOnly ? S_BOTTOM_SCREEN : S_TOP_SCREEN), it->inputs ? " · " : "",
                  it->inputs ? T(S_WITH_BUTTONS) : "");
         ui_text(x, 176, 9, FONT_REG, COL_SOFT, buf);
-        if (!it->ended) { /* cut off (power, a crash): hard to miss */
+        if (working) {
+            ui_card(x, 188, 212, 25, 6, COL_SURFACE);
+            ui_spinner(x + 12, 197, 4, workJoin ? COL_WARN : COL_REPLAY_SOFT);
+            ui_text_fit(x + 22, 192, 182, 8.5f, FONT_BOLD, workJoin ? COL_WARN : COL_REPLAY_SOFT, work);
+            work_bar(x + 8, 206, 196, 3, workPm, workJoin);
+        } else if (it->ended && it->ring && prepare_clip_waits(it->name)) { /* a clip whose copy is to come */
+            ui_card(x, 188, 212, 25, 6, COL_REPLAY_BG);
+            ui_spinner(x + 12, 200.5f, 4.5f, COL_REPLAY_SOFT);
+            ui_text_wrap_lines(x + 24, 190, 184, 8, FONT_REG, COL_REPLAY_SOFT, T(S_GAL_QUEUE_NOTE), 2);
+        } else if (!it->ended) { /* cut off (power, a crash): hard to miss */
             ui_card(x, 188, 212, 25, 6, COL_WARN_BG);
             ui_icon(ICON_WARN, x + 12, 200.5f, 12, COL_WARN_FILL);
             ui_text_wrap(x + 24, 191, 184, 8.5f, FONT_BOLD, COL_WARN, T(S_NOT_CLOSED));
@@ -690,9 +724,14 @@ static void draw_gal_item(App *a, const GalItem *it, Rect r, int slot, bool sel)
     /* the MP4 for the phone, on the right; the line on the left gets what is left of the row */
     int pm = -1;
     const PrepareState ps = prepare_state(it->name, &pm);
-    char st[48] = "";
+    char st[96] = "";
     u32 stCol = COL_SOFT;
-    if (ps == PS_READY)
+    int workPm = 0;
+    bool workJoin = false;
+    const bool working = work_text(it, st, sizeof(st), &workPm, &workJoin);
+    if (working) /* its file is being made: that first, the MP4 after it */
+        stCol = workJoin ? COL_WARN : COL_REPLAY_SOFT;
+    else if (ps == PS_READY)
         snprintf(st, sizeof(st), "%s", T(S_GAL_PREP_READY)), stCol = COL_OK;
     else if (ps == PS_FAILED)
         snprintf(st, sizeof(st), "%s", T(S_GAL_PREP_FAILED)), stCol = COL_FAINT;
@@ -700,7 +739,16 @@ static void draw_gal_item(App *a, const GalItem *it, Rect r, int slot, bool sel)
         snprintf(st, sizeof(st), T(S_GAL_PREP_PCT), pm / 10);
         stCol = ps == PS_WORKING ? COL_WARN : COL_FAINT;
     }
-    const float right = r.x + r.w - 8, stW = st[0] ? ui_text_width(9, FONT_REG, st) + 6 : 0;
+    /* a clip with work to come: a clock before what its MP4 is at, "In queue" when that is nothing yet */
+    const bool queued = !working && it->ring && prepare_clip_waits(it->name);
+    const bool spin = working || (queued && !st[0]);   /* (the clock: the MP4's state is told, the copy is to come) */
+    if (queued && !st[0])
+        snprintf(st, sizeof(st), "%s", T(S_GAL_QUEUED)), stCol = COL_REPLAY_SOFT;
+    const float right = r.x + r.w - 8, stW = st[0] ? ui_text_width(9, FONT_REG, st) + (queued || spin ? 18 : 6) : 0;
+    if (spin)
+        ui_spinner(right - stW + 9, r.y + 26, 4, stCol);
+    else if (queued)
+        ui_icon(ICON_CLOCK, right - stW + 9, r.y + 26, 9, COL_REPLAY_SOFT);
     if (st[0])
         ui_text_right(right, r.y + 20, 9, FONT_REG, stCol, st);
     if (cut)
@@ -719,6 +767,8 @@ static void draw_gal_item(App *a, const GalItem *it, Rect r, int slot, bool sel)
         format_duration(buf, sizeof(buf), it);
         ui_text_right(right, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
     }
+    if (working)
+        work_bar(r.x + 62, r.y + r.h - 3, r.w - 70, 2, workPm, workJoin);
     if (sel)
         focus_ring(r, 7);
 }
