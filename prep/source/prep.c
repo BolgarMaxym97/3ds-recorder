@@ -18,6 +18,7 @@
 
 #include "audio_eq.h"
 #include "audio_place.h"
+#include "clip.h"
 #include "codec.h"
 #include "huff.h"
 #include "inputs.h"
@@ -152,6 +153,10 @@ struct PrepJob {
     FILE *src, *part, *tbl, *prep;
     char *srcBuf, *tblBuf;
     R3dFileHeader fh;
+    R3dClip clip;                       /* the recording as it is on the card: src_get */
+    uint64_t clipPos, clipBufAt;        /* [P] a replay clip: where src_get is, what srcBuf holds */
+    uint32_t clipBufLen;
+    int srcFd;
     int both, bottomOnly, H, fps, audio, skipCk, finished;
     /* [P] held pictures: the last one queued (pic[lastPic], waiting in it), when it began, the last
        resume point's tick; lastYuv: that picture without the buttons (to tell a repeat) */
@@ -210,6 +215,7 @@ struct PrepJob {
 #define STORE(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
 
 #include "parts/helpers.c"
+#include "parts/source.c"
 #include "parts/queue.c"
 #include "parts/yuv.c"
 #include "parts/output.c"
@@ -337,17 +343,33 @@ PrepJob *prep_open(const char *src, const char *base, const PrepOptions *opt, ch
         j->obuf[i] = malloc(OUT_BUF);
     j->tblBuf = malloc(TBL_BUF);
     j->src = fopen(src, "rb");
-    if (j->src && j->srcBuf)
-        setvbuf(j->src, j->srcBuf, _IOFBF, SRC_BUF);
-    if (!j->src || fread(&j->fh, 1, sizeof(j->fh), j->src) != sizeof(j->fh) || j->fh.magic != R3D_MAGIC_FILE) {
+    if (!j->src || !j->srcBuf) {
         fail(j, "not a recording");
         goto error;
     }
+    setvbuf(j->src, j->srcBuf, _IOFBF, SRC_BUF);
     /* 64-bit offsets: a recording over 2 GB (7 minutes of a 3D game) has no size or place that fits
        a long on the console; ftell gave -1 there (progress stayed at 0%) and the seek to a resume
        point past 2 GB failed (the job started over) */
     fseeko(j->src, 0, SEEK_END);
-    const uint64_t srcSize = (uint64_t)ftello(j->src);
+    const uint64_t fileSize = (uint64_t)ftello(j->src);
+    if (clip_open(&j->clip, src_file, j->src, fileSize) != CLIP_OK) {
+        fail(j, "not a recording");
+        goto error;
+    }
+    if (j->clip.ring) {   /* a replay clip: the buffer is src_get's own */
+        fclose(j->src);
+        j->src = fopen(src, "rb");
+        if (!j->src) {
+            fail(j, "not a recording");
+            goto error;
+        }
+        j->srcFd = fileno(j->src);   /* only through it from here */
+        j->clip.read = clip_read_fd;
+        j->clip.ctx = &j->srcFd;
+    }
+    j->fh = j->clip.fh;
+    const uint64_t srcSize = j->clip.size;
     j->both = j->fh.mode != R3D_MODE_FULL_TOP && j->fh.mode != R3D_MODE_FULL_BOTTOM;
     j->bottomOnly = j->fh.mode == R3D_MODE_FULL_BOTTOM;   /* 400 x 240, the bottom screen centred */
     j->H = j->both ? 480 : 240;
@@ -430,7 +452,7 @@ PrepJob *prep_open(const char *src, const char *base, const PrepOptions *opt, ch
             j->aacDiscard = 0;
         }
     }
-    if (fseeko(j->src, (off_t)j->s.srcOffset, SEEK_SET)) {
+    if (src_seek(j, j->s.srcOffset)) {
         fail(j, "cannot read the recording");
         goto error;
     }

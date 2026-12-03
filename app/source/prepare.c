@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 
 #include "join.h"
+#include "recfile.h"
 #include "prep.h"
 #include "unwrap.h"
 #include "recorder.h"
@@ -108,21 +109,21 @@ static void scan(void)
     u32 got = 0;
     while (n < MAX_ENTRIES && R_SUCCEEDED(FSDIR_Read(dir, &got, 16, e)) && got > 0)
         for (u32 i = 0; i < got && n < MAX_ENTRIES; i++) {
-            if ((e[i].attributes & FS_ATTRIBUTE_DIRECTORY) || strcmp(e[i].shortExt, "R3D") != 0)
-                continue;
             Entry *it = &found[n];
-            u32 k = 0;
-            for (; k + 1 < sizeof(it->name) && e[i].name[k]; k++)
-                it->name[k] = (char)e[i].name[k];
-            it->name[k] = 0;
-            if (k != 19)
-                continue;   /* not ours */
+            bool clip;   /* a replay clip is prepared as it is, under its recording's name */
+            if (!recfile_entry(&e[i], it->name, &clip))
+                continue;
             it->state = PS_QUEUED;
             it->permille = -1;
             n++;
         }
     FSDIR_Close(dir);
     qsort(found, n, sizeof(Entry), cmp_newest);
+    int uniq = 0;   /* a clip and its finished copy: one */
+    for (int i = 0; i < n; i++)
+        if (!uniq || strcmp(found[uniq - 1].name, found[i].name) != 0)
+            found[uniq++] = found[i];
+    n = uniq;
     /* keep what is known; look at the card only for new names */
     for (int i = 0; i < n; i++) {
         LightLock_Lock(&g_lock);
@@ -188,7 +189,7 @@ static bool recording(void)
 static void delete_outputs(const char *name, int n)
 {
     /* "join": its link to the recording it continues (join.h), which goes with it */
-    static const char *const ext[] = {"mp4", "mp4.part", "ptbl", "prep", "join"};
+    static const char *const ext[] = {"mp4", "mp4.part", "ptbl", "prep", "join", "r3d.part", "r3d.part.pos"};
     for (int i = 0; i < n; i++) {
         char path[96];
         prepare_path(path, sizeof(path), name, ext[i]);
@@ -196,7 +197,7 @@ static void delete_outputs(const char *name, int n)
     }
 }
 
-static void delete_made(const char *name) { delete_outputs(name, 5); }
+static void delete_made(const char *name) { delete_outputs(name, 7); }
 
 /* A request to forget `name` (gallery delete): answered when its job is not open. */
 static bool take_forget(const char *open)
@@ -225,23 +226,41 @@ static u64 now_us(void)
     return svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000000);
 }
 
-/* ---- replay clips: the recorder's ring files (.rpl) into ordinary recordings */
+/* ---- replay clips: the recorder's ring files (.rpl) into ordinary recordings. Everything in the
+   app reads a clip as it is (recfile.h); the copy gives the card its space back (the ring file
+   keeps its full size), serves the .r3d download and is what a continuation joins. So it is made
+   last, when no MP4 waits, and goes on from where it was after a stop. */
 
 static volatile int g_clips, g_clipPermille = -1;
 static volatile u32 g_clipsDone;
 
 u32 prepare_clips_done(void) { return g_clipsDone; }
 static char g_clipFailed[20];   /* not tried again this session */
+static char g_clipNow[20];      /* being copied ("yyyymmdd_hhmmss.r3d"); written under g_lock (the UI reads it) */
+static int g_clipFrom;          /* where this copy began or went on from, permille */
+static volatile bool g_clipNeeded;   /* a join waits for it: not put off for an MP4 */
 static bool held(void);
 
 int prepare_clips(int *permille)
 {
+    const int pm = g_clipPermille;
     if (permille)
-        *permille = g_clipPermille;
-    return g_clips;
+        *permille = pm;
+    return pm >= 0 ? (g_clips > 0 ? g_clips : 1) : 0;   /* only while one is copied: they can be played before */
 }
 
-/* The oldest clip on the card (they become recordings in the order they were saved). */
+/* The recording asked for (the Download screen) waits for its MP4. */
+static bool first_waits(void)
+{
+    LightLock_Lock(&g_lock);
+    const Entry *e = g_first[0] ? find(g_first) : NULL;
+    const bool waits = e && e->state == PS_QUEUED;
+    LightLock_Unlock(&g_lock);
+    return waits;
+}
+
+/* The oldest clip on the card, one whose MP4 is under way left out: the copy has another size and
+   the MP4 would start over. */
 static bool find_clip(char *name)
 {
     Handle dir = 0;
@@ -262,55 +281,88 @@ static bool find_clip(char *name)
             it[k] = 0;
             if (k != 19 || e[i].name[k] || strcmp(it, g_clipFailed) == 0)
                 continue;   /* not ours (yyyymmdd_hhmmss.rpl), or could not be read */
+            char rec[20];
+            snprintf(rec, sizeof(rec), "%.15s.r3d", it);
+            int pm = -1;
+            if (prepare_state(rec, &pm) == PS_QUEUED && pm >= 0)
+                continue;
             n++;
             if (!name[0] || strcmp(it, name) < 0)
                 snprintf(name, 20, "%s", it);
         }
     FSDIR_Close(dir);
-    g_clips = n;
+    g_clips = n;   /* (shown while one is copied: prepare_clips) */
     return n > 0;
 }
 
 /* Waits while the work is held (the player, a transfer, a recording, the app in the background);
-   a recording deleted meanwhile is forgotten from here. Stops only when the app quits. */
+   a recording deleted meanwhile is forgotten from here. Stops when the app quits, when this clip is
+   deleted, and for an MP4 asked for: the copy goes on from there later. */
 static int clip_progress(void *ctx, uint64_t done, uint64_t total)
 {
     (void)ctx;
     g_clipPermille = total ? (int)(done * 1000u / total) : 0;
-    while (!g_quit && held())
+    if (g_clipFrom < 0)
+        g_clipFrom = g_clipPermille;
+    while (!take_forget(g_clipNow) && !g_quit && held())
         svcSleepThread(200 * 1000 * 1000);
-    take_forget(NULL);
-    return g_quit;
+    if (take_forget(g_clipNow))
+        return 1;   /* answered once the files are closed (thread_main) */
+    return g_quit || (!g_clipNeeded && done < total && first_waits());
 }
 
-/* One clip into a recording next to it; true when there was one to work on. */
-static bool unwrap_clip(void)
+/* One clip ("yyyymmdd_hhmmss.rpl") into a recording next to it. */
+static void unwrap_named(const char *name)
 {
-    char name[20];
-    if (!find_clip(name))
-        return false;
     char src[96], part[96], dst[96];
     prepare_path(src, sizeof(src), name, "rpl");
     prepare_path(part, sizeof(part), name, "r3d.part");
     prepare_path(dst, sizeof(dst), name, "r3d");
+    if (exists(dst)) {   /* finished before, the clip only not removed */
+        if (remove(src) != 0)
+            snprintf(g_clipFailed, sizeof(g_clipFailed), "%s", name);
+        g_clipsDone++;
+        return;
+    }
     g_clipPermille = 0;
+    LightLock_Lock(&g_lock);
+    snprintf(g_clipNow, sizeof(g_clipNow), "%.15s.r3d", name);
+    LightLock_Unlock(&g_lock);
+    g_clipFrom = -1;
     const u64 t0 = osGetTime();
     const int rc = r3d_unwrap(src, part, clip_progress, NULL);
+    LightLock_Lock(&g_lock);
+    g_clipNow[0] = 0;
+    LightLock_Unlock(&g_lock);
     if (rc == UNWRAP_OK && rename(part, dst) == 0) {
         remove(src);
         g_clipsDone++;
-        app_log("clip %s: a recording now, %llu s", name, (unsigned long long)((osGetTime() - t0) / 1000));
+        app_log("clip %s: a recording now, %llu s (from %d%%)", name, (unsigned long long)((osGetTime() - t0) / 1000),
+                g_clipFrom > 0 ? g_clipFrom / 10 : 0);
     } else if (rc == UNWRAP_BAD) {
         remove(src);   /* no frame to keep in it: nothing to show */
+        g_clipsDone++;   /* (the gallery reads its list again) */
         app_log("clip %s: nothing to keep in it, removed", name);
-    } else if (rc != UNWRAP_STOPPED) {
-        remove(part);
+    } else if (rc == UNWRAP_STOPPED)
+        app_log("clip %s: the copy stopped at %d%% after %llu s, it goes on later", name, g_clipPermille / 10,
+                (unsigned long long)((osGetTime() - t0) / 1000));
+    else {
+        r3d_unwrap_forget(part);
         snprintf(g_clipFailed, sizeof(g_clipFailed), "%s", name);   /* the card is full, or cannot be read: next time */
         app_log("clip %s: could not be made into a recording (%d)", name, rc);
     }
     g_clipPermille = -1;
     if (g_clips > 0)
         g_clips--;
+}
+
+/* The oldest clip; true when there was one to work on. */
+static bool unwrap_clip(void)
+{
+    char name[20];
+    if (!find_clip(name))
+        return false;
+    unwrap_named(name);
     return true;
 }
 
@@ -408,7 +460,7 @@ static bool find_join(char *next, char *first, bool *tight)
     return true;
 }
 
-static char g_joinFirst[20], g_joinNext[20];   /* the pair being joined */
+static char g_joinFirst[20], g_joinNext[20];   /* the pair being joined; written under g_lock (the UI reads it) */
 
 /* The pair is one the gallery wants deleted: the join stops first, then the request is answered. */
 static bool join_forgotten(void)
@@ -557,8 +609,17 @@ static bool join_one(void)
     if (tight && !exists(a)) {
         char clip[96];
         prepare_path(clip, sizeof(clip), first, "rpl");
+        char clipName[20];
+        snprintf(clipName, sizeof(clipName), "%.15s.rpl", first);
+        if (exists(clip) && strcmp(clipName, g_clipFailed) != 0) {   /* its replay clip is copied now: the join needs a .r3d */
+            g_clips = 1;
+            g_clipNeeded = true;
+            unwrap_named(clipName);
+            g_clipNeeded = false;
+            return true;
+        }
         if (exists(clip)) {
-            /* its replay clip is not a recording yet (unwrap_clip could not make it one): not now */
+            /* it could not be made a recording: not now */
             join_fail(next);
             kept_apart(next);
             app_log("join %s: its clip %s is not a recording yet: not now", next, first);
@@ -580,8 +641,10 @@ static bool join_one(void)
                 (unsigned long long)(freeB >> 20));
         return true;
     }
+    LightLock_Lock(&g_lock);
     snprintf(g_joinFirst, sizeof(g_joinFirst), "%s", first);
     snprintf(g_joinNext, sizeof(g_joinNext), "%s", next);
+    LightLock_Unlock(&g_lock);
     const u64 t0 = osGetTime();
     g_joinPermille = 0;
     int rc = r3d_join(a, b, part, tight, join_progress, NULL);
@@ -616,7 +679,9 @@ static bool join_one(void)
         kept_apart(next);
         app_log("join %s + %s: reading or writing failed: kept apart this time", first, next);
     }
+    LightLock_Lock(&g_lock);
     g_joinFirst[0] = g_joinNext[0] = 0;
+    LightLock_Unlock(&g_lock);
     g_joinPermille = -1;
     if (g_joins > 0)
         g_joins--;
@@ -829,15 +894,7 @@ static void thread_main(void *arg)
             svcSleepThread(200 * 1000 * 1000);
             continue;
         }
-        if (!job && osGetTime() - clipLook > 5000) { /* clips first: they are recordings only after this */
-            if (unwrap_clip()) {
-                g_idleSince = 0;
-                scanned = 0;
-                continue;
-            }
-            clipLook = osGetTime();
-        }
-        if (!job && osGetTime() - joinLook > 5000) { /* then continuations: one recording before its MP4 */
+        if (!job && osGetTime() - joinLook > 5000) { /* continuations first: one recording before its MP4 */
             if (join_one()) {
                 g_idleSince = 0;
                 scanned = 0;
@@ -851,6 +908,14 @@ static void thread_main(void *arg)
         }
         if (!job) {
             if (!pick(name)) {
+                if (osGetTime() - clipLook > 5000) { /* no MP4 to make: a replay clip's copy */
+                    if (unwrap_clip()) {
+                        g_idleSince = 0;
+                        scanned = 0;
+                        continue;
+                    }
+                    clipLook = osGetTime();
+                }
                 mark_idle();
                 set_busy(false);
                 svcSleepThread(500 * 1000 * 1000);
@@ -859,6 +924,8 @@ static void thread_main(void *arg)
             g_idleSince = 0;
             char src[96], base[96], err[128];
             prepare_path(src, sizeof(src), name, "r3d");
+            if (!exists(src))
+                prepare_path(src, sizeof(src), name, "rpl");
             base_of(base, sizeof(base), name);
             opt.inputs = g_inputs;   /* Buttons In Video, as it is when the job opens */
             opt.profile = g_profile;
@@ -1087,6 +1154,44 @@ PrepareState prepare_state(const char *name, int *permille)
     if (permille)
         *permille = p;
     return st;
+}
+
+#ifdef UI_TOUR
+PrepareWork g_tourWork;
+#endif
+
+PrepareWork prepare_work(const char *name, int *permille)
+{
+    PrepareWork w = PW_NONE;
+#ifdef UI_TOUR
+    if (g_tourWork) {
+        *permille = 420;
+        return g_tourWork;
+    }
+#endif
+    if (!g_thread)
+        return w;
+    LightLock_Lock(&g_lock);
+    if (g_clipNow[0] && strcmp(name, g_clipNow) == 0)
+        w = PW_CLIP;
+    else if (g_joinFirst[0] && strcmp(name, g_joinFirst) == 0)
+        w = PW_JOIN;
+    LightLock_Unlock(&g_lock);
+    const int pm = w == PW_JOIN ? g_joinPermille : g_clipPermille;
+    *permille = pm < 0 ? 0 : pm;
+    return w;
+}
+
+bool prepare_clip_waits(const char *name)
+{
+    if (!g_thread)
+        return false;
+    LightLock_Lock(&g_lock);
+    const Entry *e = find(name);
+    const bool paused = !g_auto && e && e->state == PS_QUEUED && e->permille >= 0 && strcmp(name, g_first) != 0;
+    const bool waits = !paused && strcmp(name, g_clipNow) != 0 && strncmp(name, g_clipFailed, 15) != 0;
+    LightLock_Unlock(&g_lock);
+    return waits;
 }
 
 void prepare_forget(const char *name)

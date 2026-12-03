@@ -9,6 +9,7 @@
 #include "codec.h"
 #include "huff.h"
 #include "r3d_format.h"
+#include "recfile.h"
 #include "recorder.h"
 #include "shots_core.h"
 
@@ -74,14 +75,9 @@ static void to_thumb(const u16 *frame, u16 *thumb, u32 texW, u32 texH, u32 k)
 
 /* ------------------------------------------------------------------ files */
 
-static Handle open_rec(const char *name)
+static bool rec_at(const RecFile *r, u64 off, void *buf, u32 len)
 {
-    char path[96];
-    snprintf(path, sizeof(path), REC_FILES_FS "/%s", name);
-    Handle f = 0;
-    if (R_FAILED(FSUSER_OpenFile(&f, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0)))
-        return 0;
-    return f;
+    return recfile_read(r, off, buf, len) == len;
 }
 
 static bool read_at(Handle f, u64 off, void *buf, u32 len)
@@ -102,35 +98,34 @@ static bool plausible(const R3dRecHeader *h)
    in its tail (records are 16-byte aligned, so a record header starts on one of those). */
 static void read_info(GalItem *it)
 {
-    Handle f = open_rec(it->name);
-    if (!f)
+    RecFile f;
+    if (!recfile_open(&f, it->name))
         return;
-    R3dFileHeader fh;
-    if (read_at(f, 0, &fh, sizeof(fh)) && fh.magic == R3D_MAGIC_FILE) {
-        it->readable = true;
-        it->fps = fh.fps;
-        it->both = fh.mode == R3D_MODE_FULL_BOTH;
-        it->bottomOnly = fh.mode == R3D_MODE_FULL_BOTTOM;
-        it->audio = fh.audioRate != 0;
-        it->clip = (fh.flags & R3D_FILE_CLIP) != 0;
-        it->inputs = (fh.flags & R3D_FILE_INPUT) != 0;
-    }
+    const R3dFileHeader fh = f.clip.fh;
+    const u64 bytes = f.clip.size;   /* (a replay clip's file is larger: it->bytes, what it takes on the card) */
+    it->readable = true;
+    it->fps = fh.fps;
+    it->both = fh.mode == R3D_MODE_FULL_BOTH;
+    it->bottomOnly = fh.mode == R3D_MODE_FULL_BOTTOM;
+    it->audio = fh.audioRate != 0;
+    it->clip = (fh.flags & R3D_FILE_CLIP) != 0;
+    it->inputs = (fh.flags & R3D_FILE_INPUT) != 0;
     struct {
         R3dRecHeader h;
         R3dEndInfo e;
     } end;
-    if (it->readable && it->bytes >= sizeof(fh) + sizeof(end) &&
-        read_at(f, it->bytes - sizeof(end), &end, sizeof(end)) && end.h.magic == R3D_MAGIC_END &&
+    if (bytes >= sizeof(fh) + sizeof(end) &&
+        rec_at(&f, bytes - sizeof(end), &end, sizeof(end)) && end.h.magic == R3D_MAGIC_END &&
         end.h.len == sizeof(R3dEndInfo)) {
         it->ended = true;
         it->durationMs = end.h.timeUs / 1000;
         it->dropped = end.e.dropped;
-    } else if (it->readable && it->bytes > sizeof(fh) + 16) {
-        u64 from = it->bytes > sizeof(fh) + TAIL_SCAN ? it->bytes - TAIL_SCAN : sizeof(fh);
+    } else if (bytes > sizeof(fh) + 16) {
+        u64 from = bytes > sizeof(fh) + TAIL_SCAN ? bytes - TAIL_SCAN : sizeof(fh);
         from = sizeof(fh) + ((from - sizeof(fh)) & ~15ull);
-        const u32 len = (u32)((it->bytes - from) & ~15ull);
+        const u32 len = (u32)((bytes - from) & ~15ull);
         u8 *buf = malloc(len);
-        if (buf && read_at(f, from, buf, len)) {
+        if (buf && rec_at(&f, from, buf, len)) {
             u32 last = 0;
             for (u32 p = 0; p + sizeof(R3dRecHeader) <= len; p += 16) {
                 const R3dRecHeader *h = (const R3dRecHeader *)(buf + p);
@@ -141,7 +136,7 @@ static void read_info(GalItem *it)
         }
         free(buf);
     }
-    FSFILE_Close(f);
+    recfile_close(&f);
 }
 
 /* Finds the first keyframe of the screens in `want` (bit 0 top, bit 1 bottom), decodes each into
@@ -149,16 +144,17 @@ static void read_info(GalItem *it)
 static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int screen, const u16 *frame, void *ctx),
                      void *ctx)
 {
-    Handle f = open_rec(name);
-    if (!f)
+    RecFile f;
+    if (!recfile_open(&f, name))
         return 0;
     int found = 0;
     u8 *payload = NULL;
     u64 off = sizeof(R3dFileHeader);
     while (found != want && off < SCAN_LIMIT) {
         R3dRecHeader h;
-        if (!read_at(f, off, &h, sizeof(h)))
+        if (!rec_at(&f, off, &h, sizeof(h)))
             break;
+        clip_rec(&f.clip, off, &h);
         off += sizeof(h);
         const u32 m = h.magic;
         const bool delta = m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME;
@@ -176,7 +172,7 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
         if (key && (want & (1 << sc)) && !(found & (1 << sc)) && h.cols == cols) {
             if (!payload && !(payload = malloc(MAX_RECORD)))
                 break;
-            int bad = !read_at(f, off, payload, h.len);
+            int bad = !rec_at(&f, off, payload, h.len);
             if (!bad) {
                 if (m == R3D_MAGIC_FRAME) {
                     bad = h.len < words * 2;
@@ -203,7 +199,7 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
         off += stored;
     }
     free(payload);
-    FSFILE_Close(f);
+    recfile_close(&f);
     return found;
 }
 
@@ -435,13 +431,22 @@ static void read_list(void)
                         nj++;
                     continue;
                 }
-                if ((e[i].attributes & FS_ATTRIBUTE_DIRECTORY) || strcmp(e[i].shortExt, "R3D") != 0)
+                char name[20];
+                bool clip;
+                if (!recfile_entry(&e[i], name, &clip))
                     continue;
+                if (clip) {   /* its copy is there too (prepare.c was stopped between the two): one item */
+                    char path[96];
+                    snprintf(path, sizeof(path), REC_FILES_FS "/%s", name);
+                    Handle made = open_path(path);
+                    if (made) {
+                        FSFILE_Close(made);
+                        continue;
+                    }
+                }
                 GalItem *it = &items[n++];
-                u32 k = 0;
-                for (; k + 1 < sizeof(it->name) && e[i].name[k]; k++)
-                    it->name[k] = (char)e[i].name[k]; /* ASCII: yyyymmdd_hhmmss.r3d */
-                it->name[k] = 0;
+                snprintf(it->name, sizeof(it->name), "%s", name);
+                it->ring = clip;
                 snprintf(it->stamp, sizeof(it->stamp), "%.15s", it->name);
                 it->bytes = e[i].fileSize;
                 bytes += it->bytes;
@@ -518,14 +523,19 @@ static bool do_delete(void)
         }
     } else {
         prepare_forget(name); /* the MP4 made from it (and a half-made one) goes too */
-        char path[96];
-        snprintf(path, sizeof(path), REC_FILES_FS "/%s", name);
-        Handle probe = 0;
-        ok = R_SUCCEEDED(FSUSER_DeleteFile(recorder_archive(), fsMakePath(PATH_ASCII, path)));
-        if (!ok && R_FAILED(FSUSER_OpenFile(&probe, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0)))
-            ok = true; /* already gone (deleted twice): that is what was asked */
-        else if (probe)
-            FSFILE_Close(probe);
+        static const char *const ext[2] = {"r3d", "rpl"};   /* a replay clip, its copy, or both */
+        ok = true;
+        for (int i = 0; i < 2; i++) {
+            char path[96];
+            snprintf(path, sizeof(path), REC_FILES_FS "/%.15s.%s", name, ext[i]);
+            if (R_SUCCEEDED(FSUSER_DeleteFile(recorder_archive(), fsMakePath(PATH_ASCII, path))))
+                continue;
+            Handle probe = open_path(path);   /* not there (or deleted twice): that is what was asked */
+            if (probe) {
+                FSFILE_Close(probe);
+                ok = false;
+            }
+        }
     }
     LightLock_Lock(&g_lock);
     GalItem *it = ok ? find(name) : NULL;

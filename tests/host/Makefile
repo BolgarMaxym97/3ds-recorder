@@ -7,6 +7,7 @@ TESTS   := test_bench test_convert test_codec test_audio test_huff test_fused te
 
 test: $(TESTS)
 	@for t in $(TESTS); do ./$$t || exit 1; done
+	@python3 test_banner.py
 
 test_bench: test_bench.c ../../libbench/source/bench.c ../../libbench/include/bench.h
 	$(CC) $(CFLAGS) -o $@ test_bench.c ../../libbench/source/bench.c -lm
@@ -26,8 +27,8 @@ test_fused: test_fused.c ../../codec/source/codec.c ../../codec/source/convert.c
 test_audio: test_audio.c ../../tools/r3dconv/audio_place.h ../../tools/r3dconv/audio_order.h ../../codec/include/r3d_format.h
 	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -o $@ test_audio.c -lm
 
-test_unwrap: test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/join.c ../../prep/include/unwrap.h ../../prep/include/join.h ../../codec/include/r3d_format.h
-	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -I../../prep/include -o $@ test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/join.c
+test_unwrap: test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/clip.c ../../prep/source/join.c ../../prep/include/unwrap.h ../../prep/include/clip.h ../../prep/include/join.h ../../codec/include/r3d_format.h
+	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -DUNWRAP_POINT_BYTES=700000u -I../../prep/include -o $@ test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/clip.c ../../prep/source/join.c
 
 clean:
 	rm -f $(TESTS)

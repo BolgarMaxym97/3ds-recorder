@@ -166,10 +166,11 @@ static int produce(PrepJob *j)
         const uint64_t recStart = s->srcOffset;
         uint64_t t0 = now_us(j);
         R3dRecHeader rh;
-        if (fread(&rh, 1, sizeof(rh), j->src) != sizeof(rh))
+        if (src_get(j, &rh, sizeof(rh)))
             return produce_end(j);
+        clip_rec(&j->clip, recStart, &rh);
         if (rh.magic == R3D_MAGIC_PAD || rh.magic == R3D_MAGIC_DSPMEM) {
-            if (fseeko(j->src, (off_t)rh.len, SEEK_CUR))
+            if (src_skip(j, rh.len))
                 return produce_end(j);
             s->srcOffset += sizeof(rh) + rh.len;
             j->st.readMs += ms_since(j, t0);
@@ -182,7 +183,7 @@ static int produce(PrepJob *j)
         }
         if (rh.magic == R3D_MAGIC_AUDIO) {
             const uint32_t bytes = (uint32_t)rh.cols * 4u;
-            if (rh.len < bytes || rh.len > 4096 || fread(j->payload, 1, rh.len, j->src) != rh.len)
+            if (rh.len < bytes || rh.len > 4096 || src_get(j, j->payload, rh.len))
                 return produce_end(j);
             s->srcOffset += sizeof(rh) + rh.len;
             j->st.readMs += ms_since(j, t0);
@@ -207,10 +208,10 @@ static int produce(PrepJob *j)
             if (rh.len > R3D_SKIP_MAX || (rh.len & 15))
                 return produce_end(j);
             if (rh.magic == R3D_MAGIC_INPUT && j->in) {
-                if (rh.len > codec_xr32_max_size(TOP_N) || fread(j->payload, 1, rh.len, j->src) != rh.len)
+                if (rh.len > codec_xr32_max_size(TOP_N) || src_get(j, j->payload, rh.len))
                     return produce_end(j);
                 input_track_add(j->in, &rh, j->payload, rh.len);
-            } else if (fseeko(j->src, (off_t)rh.len, SEEK_CUR)) {
+            } else if (src_skip(j, rh.len)) {
                 return produce_end(j);
             }
             s->srcOffset += sizeof(rh) + rh.len;
@@ -221,7 +222,13 @@ static int produce(PrepJob *j)
         if ((rh.magic != R3D_MAGIC_FRAME && !delta) || sc > 1 || rh.len > codec_xr32_max_size(TOP_N) + 16)
             return produce_end(j);   /* end of valid data */
         const uint32_t stored = delta ? ((rh.len + 15) & ~15u) : rh.len;
-        if (fread(j->payload, 1, stored, j->src) != stored)
+        if (j->clip.ring && s->needKey[sc] && !(rh.screen & R3D_SCREEN_KEY) && rh.magic != R3D_MAGIC_FRAME) {
+            if (src_skip(j, stored))   /* a clip's screen before its first key frame (clip.h) */
+                return produce_end(j);
+            s->srcOffset += sizeof(rh) + stored;
+            continue;
+        }
+        if (src_get(j, j->payload, stored))
             return produce_end(j);
         j->st.readMs += ms_since(j, t0);
         /* frames of the grid before this record show the pictures so far */

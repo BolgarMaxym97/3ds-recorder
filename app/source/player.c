@@ -10,6 +10,7 @@
 #include "huff.h"
 #include "inputs.h"
 #include "r3d_format.h"
+#include "recfile.h"
 #include "recorder.h"
 
 #define READ_BUF (512u << 10)       /* file reads: larger than any record */
@@ -46,7 +47,7 @@ static LightEvent g_wake;
 static volatile bool g_quit;
 
 /* file */
-static Handle g_file;
+static RecFile g_file;   /* .f 0: closed */
 static u64 g_size;
 static R3dFileHeader g_hdr;
 /* the buttons (R3DI): read ahead with the rest by the thread, asked for at the clock by the UI */
@@ -131,10 +132,8 @@ static void pre_main(void *arg)
             LightEvent_WaitTimeout(&g_preWake, 50 * 1000 * 1000);
             continue;
         }
-        u32 got = 0;
         const u64 left = g_size - g_preOff;
-        if (R_FAILED(FSFILE_Read(g_file, &got, g_preOff, g_pre, (u32)(left < READ_BUF ? left : READ_BUF))))
-            got = 0;
+        const u32 got = recfile_read(&g_file, g_preOff, g_pre, (u32)(left < READ_BUF ? left : READ_BUF));
         g_preLen = got;
         __atomic_store_n(&g_preState, 2, __ATOMIC_RELEASE);
     }
@@ -180,8 +179,8 @@ static bool fill(u32 need)
             continue;
         }
         pre_drop();   /* another place in the file, or nothing read */
-        u32 got = 0;
-        if (R_FAILED(FSFILE_Read(g_file, &got, end, g_buf + g_bufLen, want)) || !got)
+        const u32 got = recfile_read(&g_file, end, g_buf + g_bufLen, want);
+        if (!got)
             break;
         g_bufLen += got;
     }
@@ -575,26 +574,30 @@ static bool seek_aborted(void) { return g_quit || g_seekTo >= 0; }
 static bool find_record(u64 off, u64 *found, u32 *timeUs)
 {
     off = sizeof(R3dFileHeader) + ((off - sizeof(R3dFileHeader)) & ~15ull);
-    u32 len = 0;
-    if (off >= g_size || R_FAILED(FSFILE_Read(g_file, &len, off, g_buf, FIND_BLOCK)) || len < 64)
+    const u32 len = off < g_size ? recfile_read(&g_file, off, g_buf, FIND_BLOCK) : 0;
+    if (len < 64)
         return false;
     for (u32 p = 0; p + sizeof(R3dRecHeader) <= len; p += 16) {
         u32 q = p;
         int ok = 0;
-        u32 prevT = 0;
+        u32 prevT = 0, firstT = 0;
         for (; ok < 3 && q + sizeof(R3dRecHeader) <= len; ok++) {
-            const R3dRecHeader *h = (const R3dRecHeader *)(g_buf + q);
-            if (!plausible(h))
+            R3dRecHeader h;
+            memcpy(&h, g_buf + q, sizeof(h));
+            clip_rec(&g_file.clip, off + q, &h);
+            if (!plausible(&h))
                 break;
             /* neighbours in the file are close in time (audio lags video by ~0.2 s) */
-            if (ok && (h->timeUs > prevT + 2000000u || h->timeUs + 2000000u < prevT))
+            if (ok && (h.timeUs > prevT + 2000000u || h.timeUs + 2000000u < prevT))
                 break;
-            prevT = h->timeUs;
-            q += sizeof(R3dRecHeader) + stored_len(h);
+            if (!ok)
+                firstT = h.timeUs;
+            prevT = h.timeUs;
+            q += sizeof(R3dRecHeader) + stored_len(&h);
         }
         if (ok == 3 || (ok == 2 && q + sizeof(R3dRecHeader) > len)) {
             *found = off + p;
-            *timeUs = ((const R3dRecHeader *)(g_buf + p))->timeUs;
+            *timeUs = firstT;
             return true;
         }
     }
@@ -657,11 +660,12 @@ static bool header_at(u64 off, R3dRecHeader *h)
 {
     if (off < g_hopOff || off + sizeof(*h) > g_hopOff + g_hopLen) {
         g_hopOff = off;
-        g_hopLen = 0;
-        if (R_FAILED(FSFILE_Read(g_file, &g_hopLen, off, g_buf, HOP_BLOCK)) || g_hopLen < sizeof(*h))
+        g_hopLen = recfile_read(&g_file, off, g_buf, HOP_BLOCK);
+        if (g_hopLen < sizeof(*h))
             return false;
     }
     memcpy(h, g_buf + (off - g_hopOff), sizeof(*h));
+    clip_rec(&g_file.clip, off, h);
     return true;
 }
 
@@ -707,12 +711,12 @@ static void do_seek(u32 targetUs)
         if (broken[sc] || !n[sc])
             continue; /* no keyframe in range: this screen waits for its next one */
         for (int i = 0; i < n[sc] && !seek_aborted(); i++) {
-            u32 got = 0;
-            if (R_FAILED(FSFILE_Read(g_file, &got, chain[sc][i], g_buf, sizeof(h))) || got != sizeof(h))
+            if (recfile_read(&g_file, chain[sc][i], g_buf, sizeof(h)) != sizeof(h))
                 break;
             memcpy(&h, g_buf, sizeof(h));
+            clip_rec(&g_file.clip, chain[sc][i], &h);
             const u32 len = stored_len(&h);
-            if (len > READ_BUF || R_FAILED(FSFILE_Read(g_file, &got, chain[sc][i] + sizeof(h), g_buf, len)) || got != len)
+            if (len > READ_BUF || recfile_read(&g_file, chain[sc][i] + sizeof(h), g_buf, len) != len)
                 break;
             video_frame(&h, g_buf, i == n[sc] - 1);
         }
@@ -796,6 +800,7 @@ static bool read_ahead(u32 now)
     }
     R3dRecHeader h;
     memcpy(&h, g_buf + g_pos, sizeof(h));
+    clip_rec(&g_file.clip, g_bufOff + g_pos, &h);
     if (!plausible(&h)) { /* R3DE, or the end of what a cut-off file holds */
         finish();
         return false;
@@ -898,18 +903,10 @@ static void thread_main(void *arg)
 
 bool player_start(const char *name, u32 durationMs)
 {
-    char path[96];
-    snprintf(path, sizeof(path), REC_FILES_FS "/%s", name);
-    if (R_FAILED(FSUSER_OpenFile(&g_file, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0)))
+    if (!recfile_open(&g_file, name))
         return false;
-    FSFILE_GetSize(g_file, &g_size);
-    u32 got = 0;
-    if (R_FAILED(FSFILE_Read(g_file, &got, 0, &g_hdr, sizeof(g_hdr))) || got != sizeof(g_hdr) ||
-        g_hdr.magic != R3D_MAGIC_FILE) {
-        FSFILE_Close(g_file);
-        g_file = 0;
-        return false;
-    }
+    g_size = g_file.clip.size;
+    g_hdr = g_file.clip.fh;
     g_durationMs = durationMs;
     LightLock_Init(&g_lock);
     LightLock_Init(&g_inLock);
@@ -1039,9 +1036,7 @@ void player_stop(void)
         g_keys[sc] = NULL;
         g_nKeys[sc] = 0;
     }
-    if (g_file)
-        FSFILE_Close(g_file);
-    g_file = 0;
+    recfile_close(&g_file);
 }
 
 void player_toggle_pause(void)

@@ -148,12 +148,6 @@ void refresh(App *a, bool files)
         a->st = g_tourSt;
 #endif
     autostart_tick(a);
-    if (!a->clipsTold && a->cfg.guideSeen && prepare_clips(NULL) > 0) {
-        char msg[256];
-        a->clipsTold = true;
-        snprintf(msg, sizeof(msg), T(S_MSG_CLIPS), prepare_clips(NULL));
-        say(a, msg);
-    }
     if (a->st.replayOn && (a->st.replayError == REC_REPLAY_NO_SPACE || a->st.replayError == REC_REPLAY_WRITE_ERROR) &&
         !a->replayWarned) {
         a->replayWarned = true;
