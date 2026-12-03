@@ -355,6 +355,7 @@ void __ctru_exit(int rc)
 #include "parts/record_start.c"
 #include "parts/record_stop.c"
 #include "parts/loop_helpers.c"
+#include "parts/netbench.c"
 
 int main(void)
 {
@@ -646,7 +647,12 @@ int main(void)
            panic in ptm came at a power-off with a recording running three times (pc FFF1C1D8, its
            kernel stack FF441EC0: O3DS 2026-11-16, field 2026-11-21 and 2026-11-23), while this asked
            ptm:u ten times a second; the lid means nothing any more then */
-        if ((g_recording || lidClosed) && ptmu && !g_shutdownSeen && Ticks() - lastLidPoll > SYSCLOCK_ARM11 / 10)   /* every 100 ms */
+#ifdef REC_NETBENCH
+        const bool lidWatch = g_recording || lidClosed || g_nbActive;   /* it reads the LCD registers too */
+#else
+        const bool lidWatch = g_recording || lidClosed;
+#endif
+        if (lidWatch && ptmu && !g_shutdownSeen && Ticks() - lastLidPoll > SYSCLOCK_ARM11 / 10)   /* every 100 ms */
         {
             lastLidPoll = Ticks();
             u8 open = 1;
@@ -906,6 +912,9 @@ int main(void)
                 cmd = REC_CMD_EXIT;
             }
         }
+#ifdef REC_NETBENCH
+        NetBenchTick(nid, lidClosed, appOnScreen);
+#endif
         if (cmd == REC_CMD_RELOAD)
             reloadPending = true;
         if (cmd >= REC_CMD_LED_PREVIEW && cmd < REC_CMD_LED_PREVIEW + LED_EV_COUNT)
@@ -1070,6 +1079,8 @@ int main(void)
                     StopRecording("settings changed", false);
                 else if (appOnScreen)
                     StopRecording("the app is on the screen", false);
+                else if (NB_HOLD)
+                    StopRecording("stream mode (netbench)", false);
                 else if (!g_frontPid)
                 {
                     /* HOME Menu alone: nothing to keep (its banners move all the time, and the card and
@@ -1135,7 +1146,7 @@ int main(void)
            recording is about to go on (lid, HOME), nor while the next recording's file is still
            being made (its steps keep the card busy for seconds), nor while a program is still
            starting (front.h). */
-        if (g_cfg.replay && !g_replayFailed && !g_shutdownSeen && !lidClosed && !lidResume && !homeResume && !appOnScreen &&
+        if (g_cfg.replay && !g_replayFailed && !g_shutdownSeen && !lidClosed && !lidResume && !homeResume && !appOnScreen && !NB_HOLD &&
             g_frontPid && !ag_lite(&g_guard) &&
             !FrontQuiet() && Ticks() >= replayAt && (!g_prepThread || g_prepDone))
         {
@@ -1155,6 +1166,9 @@ int main(void)
         g_shared.state = REC_STATE_EXITED;
         svcExitProcess();
     }
+#ifdef REC_NETBENCH
+    NetBenchEnd();
+#endif
     BootTryDone(NULL);
     /* exit (uninstall / update from the app): nothing may stay behind */
     if (g_prepThread || g_prepFile)
