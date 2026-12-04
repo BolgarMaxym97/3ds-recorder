@@ -6,6 +6,7 @@
 
 #include "audio_eq.h"
 #include "audio_place.h"
+#include "voice_mix.h"
 #include "codec.h"
 #include "huff.h"
 #include "inputs.h"
@@ -85,6 +86,9 @@ static u64 g_doneSamples;            /* played since the clock base */
 static AudioPlacer g_place;
 static AudioEq g_eq;
 static s16 g_lastFrame[320];
+static VoiceMix g_mix;               /* the voice (R3D_FILE_VOICE), after the treble cut */
+static bool g_voice;
+static int g_micPct = VOICE_MIC_PCT, g_gamePct = VOICE_GAME_PCT, g_micFilter = 1;
 static bool g_haveLast;
 
 /* clock */
@@ -321,6 +325,8 @@ static void audio_put(const s16 *pcm, u64 n)
         } else
             memset(dst, 0, k * 4);
         audio_eq_run(&g_eq, dst, k);
+        if (g_voice)
+            voice_run(&g_mix, dst, k);
         g_fillN += (int)k;
         n -= k;
         if (g_fillN == WAVE_SAMPLES) {
@@ -365,6 +371,29 @@ static void audio_frame(const R3dRecHeader *h, const s16 *pcm)
     g_haveLast = true;
 }
 
+/* One R3DV record: waits in g_mix for the game's sound, which gets silence when it has none. */
+static void voice_record(const R3dRecHeader *h, const s16 *pcm)
+{
+    const u32 pad = voice_due(&g_mix, g_place.out, h->timeUs);
+    if (pad) {
+        u32 t = 0;
+        if (g_haveLast) {
+            static s16 tail[320];
+            t = audio_tail(g_lastFrame, 160, pad, tail);
+            audio_put(tail, t);
+        }
+        audio_put(NULL, pad - t);
+        g_place.out += pad;
+        g_haveLast = false;
+    }
+    voice_add(&g_mix, h->timeUs, pcm, h->cols, h->srcFormat + 1u);
+}
+
+void player_set_voice(int micPct, int gamePct, bool filter)
+{
+    g_micPct = micPct, g_gamePct = gamePct, g_micFilter = filter;
+}
+
 /* Keeps the sound running through stretches the recording has no sound in (it is the clock). */
 static void audio_pad(u32 timeUs)
 {
@@ -395,6 +424,7 @@ static void audio_reset(u32 atUs)
     audio_placer_init(&g_place, rate_mhz());
     g_place.out = (u64)atUs * rate_mhz() / 1000000000ull;
     audio_eq_init(&g_eq, rate_mhz() / 1000.0, AUDIO_EQ_FREQ_HZ, AUDIO_EQ_GAIN_DB, AUDIO_EQ_Q);
+    voice_init(&g_mix, rate_mhz(), g_place.out, g_micPct, g_gamePct, g_micFilter);
     g_haveLast = false;
 }
 
@@ -810,7 +840,8 @@ static bool read_ahead(u32 now)
         skip(sizeof(h) + len);
         return true;
     }
-    if (h.magic == R3D_MAGIC_INPUT || !(h.magic == R3D_MAGIC_AUDIO || is_frame(h.magic))) {
+    const bool voice = h.magic == R3D_MAGIC_VOICE && g_voice && g_audio && h.len <= VOICE_MAX_IN * 2u && h.cols * 2u <= h.len;
+    if (!voice && (h.magic == R3D_MAGIC_INPUT || !(h.magic == R3D_MAGIC_AUDIO || is_frame(h.magic)))) {
         if (h.magic == R3D_MAGIC_INPUT && g_in) {
             if (!fill(sizeof(h) + len)) {
                 finish();
@@ -823,7 +854,7 @@ static bool read_ahead(u32 now)
         skip(sizeof(h) + len);
         return true;
     }
-    const bool video = h.magic != R3D_MAGIC_AUDIO;
+    const bool video = h.magic != R3D_MAGIC_AUDIO && !voice;
     if (h.timeUs > now + LEAD_US || (video && queue_full(h.len))) {
         /* The sound is the clock: across a stretch with no records at all (the recorder skips
            unchanged frames) it must keep playing, or the clock never reaches the next record. */
@@ -839,7 +870,9 @@ static bool read_ahead(u32 now)
         return false;
     }
     const u8 *payload = g_buf + g_pos + sizeof(h);
-    if (!video) {
+    if (voice)
+        voice_record(&h, (const s16 *)payload);
+    else if (!video) {
         if (g_audio)
             audio_frame(&h, (const s16 *)payload);
     } else {
@@ -911,6 +944,7 @@ bool player_start(const char *name, u32 durationMs)
     LightLock_Init(&g_lock);
     LightLock_Init(&g_inLock);
     g_in = (g_hdr.flags & R3D_FILE_INPUT) ? malloc(sizeof(InputTrack)) : NULL;
+    g_voice = (g_hdr.flags & R3D_FILE_VOICE) != 0;
     if (g_in)
         input_track_init(g_in);
     LightEvent_Init(&g_wake, RESET_ONESHOT);

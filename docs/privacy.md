@@ -17,7 +17,8 @@ recording to a phone, the browser that opened the page (its user agent: browser,
 screen size, language) and the recording's name (its date).
 
 **What is not:** IP address (it is not stored, and LAN addresses in the logs are blanked on the console), country,
-serial number, Friend Code, name, Mii.
+serial number, Friend Code, name, Mii, and never your voice (Settings → Recorder → Microphone keeps it only in the
+recording on the SD card).
 
 **How long:** log text and crash reports are deleted after 180 days. The short figures taken from them (console
 model, versions, settings, title IDs, frame counts) stay for the statistics.

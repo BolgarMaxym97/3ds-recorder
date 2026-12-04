@@ -290,13 +290,23 @@ static void DrainAudioImpl(void);
 
 static void DrainInputs(void);
 static volatile bool g_inOn;   /* this recording keeps the buttons (InputStart) */
+static void DrainMic(void);
+static bool MicAhead(u32 us, u32 nowUs);
+static volatile bool g_micOn;  /* this recording has the microphone (MicStart) */
 
 static void DrainAudio(void)
 {
     g_convInAudio = true;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (g_aq)
-        DrainAudioImpl();
+    u32 tail;
+    do   /* in turn, by time (DrainMic): a late converter finds seconds of both */
+    {
+        tail = g_aqTail;
+        if (g_micOn)
+            DrainMic();
+        if (g_aq)
+            DrainAudioImpl();
+    } while (g_micOn && g_aq && g_aqTail != tail);
     if (g_inOn)
         DrainInputs();
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -308,6 +318,8 @@ static void DrainAudioImpl(void)
     while (g_aqTail != __atomic_load_n(&g_aqHead, __ATOMIC_ACQUIRE))
     {
         const AudioItem *it = &g_aq[g_aqTail % g_aqCap];
+        if (!MicAhead(it->timeUs, TicksToUs(Ticks() - g_recStartTick)))
+            break;
         u32 adv = 0;
         R3dRecHeader *h = RingReserve(AUDIO_BYTES + AUDIO_TRAILER, &adv);
         if (h)

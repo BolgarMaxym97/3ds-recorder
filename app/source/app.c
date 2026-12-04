@@ -328,6 +328,9 @@ void app_init(App *a, const char *selfPath)
     prepare_set_inputs(a->cfg.mp4Inputs);   /* Buttons In Video (the console's MP4s, and the phone page's) */
     prepare_set_profile(a->cfg.prepProfile);
     server_set_inputs(a->cfg.mp4Inputs);
+    prepare_set_voice(a->cfg.micVolume, a->cfg.gameVolume, a->cfg.micFilter);   /* the voice (recordings with one) */
+    server_set_voice(a->cfg.micVolume, a->cfg.gameVolume, a->cfg.micFilter);
+    player_set_voice(a->cfg.micVolume, a->cfg.gameVolume, a->cfg.micFilter);
     prepare_start(n3ds, n3ds && a->cfg.mp4Slices, a->cfg.convertAuto); /* recordings become MP4s for the phone in the background */
 #ifndef UI_TOUR /* the screen tour runs in Azahar: its logs are no console's */
     stats_start(a->cfg.stats); /* new log lines to the developer, quietly (stats.h) */

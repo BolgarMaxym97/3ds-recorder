@@ -158,7 +158,7 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
         off += sizeof(h);
         const u32 m = h.magic;
         const bool delta = m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME;
-        if (m == R3D_MAGIC_PAD || m == R3D_MAGIC_AUDIO || m == R3D_MAGIC_DSPMEM || m == R3D_MAGIC_INPUT ||
+        if (m == R3D_MAGIC_PAD || m == R3D_MAGIC_AUDIO || m == R3D_MAGIC_DSPMEM || m == R3D_MAGIC_INPUT || m == R3D_MAGIC_VOICE ||
             (m != R3D_MAGIC_FRAME && !delta && m != R3D_MAGIC_END && r3d_skippable(m, h.len))) {   /* the buttons, a newer type */
             off += h.len;
             continue;

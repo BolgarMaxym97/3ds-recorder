@@ -83,8 +83,8 @@ void update_help(App *a, const Input *in)
         open_guide(a, SCR_HELP);
 }
 
-static const Str HELP_TITLE[HELP_TOPICS] = {S_H1, S_H2, S_H3, S_H4, S_H5, S_H6, S_H7, S_H8, S_H9, S_H10, S_H11, S_H12};
-static const Str HELP_BODY[HELP_TOPICS] = {S_H1_BODY, S_H2_BODY, S_H3_BODY, S_H4_BODY, S_H5_BODY, S_H6_BODY, S_H7_BODY, S_H8_BODY, S_H9_BODY, S_H10_BODY, S_H11_BODY, S_H12_BODY};
+static const Str HELP_TITLE[HELP_TOPICS] = {S_H1, S_H2, S_H3, S_H4, S_H5, S_H6, S_H7, S_H8, S_H9, S_H10, S_H11, S_H12, S_H13};
+static const Str HELP_BODY[HELP_TOPICS] = {S_H1_BODY, S_H2_BODY, S_H3_BODY, S_H4_BODY, S_H5_BODY, S_H6_BODY, S_H7_BODY, S_H8_BODY, S_H9_BODY, S_H10_BODY, S_H11_BODY, S_H12_BODY, S_H13_BODY};
 #define HELP_COMPUTER 10   /* "On a computer": the converter's address as a code to scan */
 
 /* The author's Telegram channel (news, questions), opposite "Y How to use". */

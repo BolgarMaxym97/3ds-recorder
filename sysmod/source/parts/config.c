@@ -132,6 +132,10 @@ static void LoadConfig(void)
             g_cfg.led = strcasecmp(v, "off") == 0 ? 0 : strcasecmp(v, "solid") == 0 ? 1 : 2;
         else if (strcasecmp(p, "audio") == 0)
             g_cfg.audio = strcasecmp(v, "off") != 0;
+        else if (strcasecmp(p, "mic") == 0)
+            g_cfg.mic = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(p, "mic_gain") == 0)
+            g_cfg.micGain = *v >= '0' && *v <= '9' && atoi(v) <= 119 ? (u32)atoi(v) : MIC_GAIN_DEFAULT;
         else if (strcasecmp(p, "huffman") == 0)
             g_cfg.huff = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "intra") == 0)

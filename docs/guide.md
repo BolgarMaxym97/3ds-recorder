@@ -71,6 +71,12 @@ turned on or restarts, with Replay as you left it, and you never have to open th
   console's MP4s, **Buttons** on the converter page, `--inputs` in r3d2video. With both screens they sit in the strips
   beside the bottom screen and cover none of the game; with one screen, in a small panel in a corner. A touch is a ring
   where you touched.
+- **Your voice** (Settings → Recorder → **Microphone**, off at first): talk over the game in normal recordings (not
+  in Replay clips). The player and the console's MP4s mix it with the game quieter (**Voice Volume**, **Game Volume**)
+  and take the steady hiss out of it (**Noise Filter**); the recording keeps both sounds as they were, so the converter
+  page can mix it again its own way. In HOME Menu your voice sounds a bit muffled (HOME Menu listens to the
+  microphone itself, at a lower quality, and the recorder takes its sound). A program that uses the microphone (3DS
+  Sound, a voice chat) has it until you close it: your voice is there only while that program listens. Headphones keep the game's sound out of it.
 - **A part only:** on the converter page, play the video it made, pause where the part starts → **Start here**, where
   it ends → **End here**, then **Make this part**. **Discord** makes a video under 10 MB (Discord's limit without Nitro).
 - **Smooth 60** (converter page): a game that runs at 60 is recorded at 30 at most; a small neural network (RIFE,

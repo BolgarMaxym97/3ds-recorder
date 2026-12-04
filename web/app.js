@@ -41,7 +41,7 @@
   const keyed = (u) => u + (u.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(KEY);
   let info = null;
   let localFile = null; // local mode: the File being converted
-  const opts = { scale: 1, eq: true, layout: 'auto', quality: 'normal', inputs: false, smooth: false }; // local mode: size, sound, screens, purpose, buttons (remembered in the browser)
+  const opts = { scale: 1, eq: true, layout: 'auto', quality: 'normal', inputs: false, smooth: false, mic: R3D.VOICE.MIC_PCT, game: R3D.VOICE.GAME_PCT, clean: true }; // local mode: size, sound, screens, purpose, buttons, the voice (remembered in the browser)
   let trim = null; // local mode: { from, to } in seconds of the recording, the part being made (not remembered)
   let lastFast = false; // the video on the page was made the fast way (a part of it can be cut)
   // Smooth 60's runtime and network (web/smooth.js): beside the page on GitHub Pages; the console's
@@ -157,7 +157,8 @@
         }
         enc.audio(s);
       },
-    }, { vfr: !!mode.fast, eq: !LOCAL || opts.eq, inputs: !!mode.inputs }); // the fast way stamps frames itself; the live one draws on its own clock
+    }, { vfr: !!mode.fast, eq: !LOCAL || opts.eq, inputs: !!mode.inputs, // the fast way stamps frames itself; the live one draws on its own clock
+      ...(custom ? { mic: opts.mic, game: opts.game, clean: opts.clean } : info.voice || {}) }); // the voice: as the console's settings unless asked
     const totalSec = cut ? (cut.to - cut.from) / 1e6 : info.ms / 1000;
     step(1, 'on', 0, '0%');
     step(2, 'on', 0, '', mode.label);
@@ -329,7 +330,7 @@
       if (consoleDl) { consoleDl.error = new Error('another version'); consoleDl = null; }
       custom = true;
       trim = null;
-      report(`another version: ${opts.quality} ${opts.scale}x ${opts.layout} buttons ${opts.inputs}`);
+      report(`another version: ${opts.quality} ${opts.scale}x ${opts.layout} buttons ${opts.inputs} voice ${opts.mic}/${opts.game}/${opts.clean}`);
       $('versions').hidden = true;
       $('result').hidden = true;
       $('long').hidden = true;
@@ -522,6 +523,15 @@
     });
     opts.inputs = opts.inputs === true;
     seg('inputs', () => (opts.inputs ? 1 : 0), (v) => { opts.inputs = v === '1'; });
+    // the voice (recordings made with the microphone on): volumes in percent, the noise filter
+    if (![0, 50, 100, 150, 200].includes(opts.mic)) opts.mic = R3D.VOICE.MIC_PCT;   // 0: the voice left out
+    if (![0, 10, 20, 50, 100].includes(opts.game)) opts.game = R3D.VOICE.GAME_PCT;
+    opts.clean = opts.clean !== false;
+    const voiceRows = () => ['gameRow', 'cleanRow'].forEach((id) => $(id).classList.toggle('off', opts.mic === 0)); // nothing to mix without the voice
+    seg('mic', () => opts.mic, (v) => { opts.mic = Number(v); voiceRows(); });
+    voiceRows();
+    seg('game', () => opts.game, (v) => { opts.game = Number(v); });
+    seg('clean', () => (opts.clean ? 1 : 0), (v) => { opts.clean = v === '1'; });
     opts.smooth = opts.smooth === true;
     if (typeof R3DSmooth === 'undefined') $('smooth').closest('.opt').hidden = true;
     seg('smooth', () => (opts.smooth ? 1 : 0), (v) => { opts.smooth = v === '1'; });

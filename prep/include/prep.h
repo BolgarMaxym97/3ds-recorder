@@ -57,6 +57,8 @@ typedef struct {
     int profile;
     uint64_t (*ticks)(void);
     uint32_t ticksPerMs;
+    int micPct, gamePct;     /* volumes in a recording with a voice (R3DV), percent: voice_mix.h */
+    int voiceClean;          /* the voice's noise filter (voice_clean.h) */
 } PrepOptions;
 
 /* the stages of PrepStats.h264Ms (minih264e.h H264E_PROF): input copy, inter (motion search),

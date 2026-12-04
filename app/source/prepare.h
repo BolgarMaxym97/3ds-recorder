@@ -29,6 +29,8 @@ void prepare_set_auto(bool autoAll);
 /* Buttons In Video (config mp4_inputs): MP4s made from now on show the buttons pressed. A job that
    was started the other way starts over. */
 void prepare_set_inputs(bool on);
+/* The voice in recordings that have one (mic_volume, game_volume, mic_filter): for MP4s made from now on */
+void prepare_set_voice(int micPct, int gamePct, bool filter);
 /* prep_profile (config, by hand): jobs opened from now on time the H.264 encoder's stages and log
    them when done (a few % slower) */
 void prepare_set_profile(bool on);

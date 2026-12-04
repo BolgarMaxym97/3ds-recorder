@@ -166,6 +166,7 @@ int r3d_join(const char *first, const char *next, const char *part, int tight, J
     /* the first recording's header and records as they are (checked on the way); a clip with the
        recording after it is a recording */
     ha.flags &= (uint8_t)~R3D_FILE_CLIP;
+    ha.flags |= hb.flags & R3D_FILE_VOICE;   /* a replay clip has none, the recording after it may */
     if (fwrite(&ha, 1, sizeof(ha), out) != sizeof(ha))
         return finish(a, b, out, buf, part, JOIN_IO);
     done = sizeof(ha);

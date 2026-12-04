@@ -33,6 +33,7 @@
 #include "audio_eq.h"
 #include "audio_order.h"
 #include "audio_place.h"
+#include "voice_mix.h"
 #include "codec.h"
 #include "huff.h"
 #include "inputs.h"
@@ -79,11 +80,30 @@ static void wav_header(FILE *w, uint32_t rate, uint32_t dataBytes)
 /* --trim: the samples kept, [g_keepFrom, g_keepTo) of the whole sound */
 static uint64_t g_wavPos, g_keepFrom, g_keepTo = UINT64_MAX;
 
+/* The voice (R3DV records, the whole recording's), mixed in by wav_write when the recording has one */
+typedef struct { uint32_t timeUs; uint16_t n, div; int16_t pcm[VOICE_MAX_IN]; } VoiceRec;
+static VoiceRec *g_voice;
+static uint32_t g_voiceCount, g_voiceNext;
+static VoiceMix *g_mix;
+
+static void voice_mix_in(int16_t *pcm, uint32_t n)
+{
+    for (; g_voiceNext < g_voiceCount; g_voiceNext++) {
+        const VoiceRec *r = &g_voice[g_voiceNext];
+        if (voice_sample_at(g_mix, r->timeUs) > g_mix->at + n + 2u * VOICE_JUMP + VOICE_HOP * 4u)
+            break;
+        voice_add(g_mix, r->timeUs, r->pcm, r->n, r->div);
+    }
+    voice_run(g_mix, pcm, n);
+}
+
 /* Writes `n` stereo samples, through the treble cut when `eq` is set (filters `pcm` in place). */
 static void wav_write(FILE *w, AudioEq *eq, int16_t *pcm, uint32_t n)
 {
     if (eq)
         audio_eq_run(eq, pcm, n);
+    if (g_mix)
+        voice_mix_in(pcm, n);
     const uint64_t a = g_wavPos > g_keepFrom ? g_wavPos : g_keepFrom;
     const uint64_t b = g_wavPos + n < g_keepTo ? g_wavPos + n : g_keepTo;
     if (b > a)
@@ -136,6 +156,8 @@ int main(int argc, char **argv)
     const char *wavPath = NULL;
     int repair = 0;   /* --repair: drop partial frames and re-sequence (recordings before the cache fix) */
     int useEq = 1;    /* --no-eq: no treble cut */
+    int micPct = VOICE_MIC_PCT, gamePct = VOICE_GAME_PCT;   /* --mic, --game: volumes, only with a voice */
+    int clean = 1;    /* --no-clean: the voice without the noise filter */
     const char *layoutName = NULL;   /* --layout: both, top, bottom, side (default: what the file holds) */
     int drawInputs = 0;               /* --inputs */
     double trimFrom = 0, trimTo = -1; /* --trim, seconds */
@@ -145,6 +167,12 @@ int main(int argc, char **argv)
     for (;;) {
         if (argc > argi && strcmp(argv[argi], "--info") == 0) {
             info = 1;
+            argi++;
+        } else if (argc > argi + 1 && (strcmp(argv[argi], "--mic") == 0 || strcmp(argv[argi], "--game") == 0)) {
+            *(argv[argi][2] == 'm' ? &micPct : &gamePct) = atoi(argv[argi + 1]);
+            argi += 2;
+        } else if (argc > argi && strcmp(argv[argi], "--no-clean") == 0) {
+            clean = 0;
             argi++;
         } else if (argc > argi && strcmp(argv[argi], "--no-eq") == 0) {
             useEq = 0;
@@ -174,7 +202,7 @@ int main(int argc, char **argv)
         }
     }
     if (argc <= argi) {
-        fprintf(stderr, "usage: %s [--info] [--repair] [--no-eq] [--layout both|top|bottom|side] [--inputs] [--trim START END] "
+        fprintf(stderr, "usage: %s [--info] [--repair] [--no-eq] [--layout both|top|bottom|side] [--inputs] [--mic PCT (0: no voice)] [--game PCT] [--no-clean] [--trim START END] "
                         "[--wav out.wav] <file.r3d> [fps]\n",
                 argv[0]);
         return 2;
@@ -295,6 +323,24 @@ int main(int argc, char **argv)
             input_track_add(track, &rh, payload, rh.len);
             continue;
         }
+        if (rh.magic == R3D_MAGIC_VOICE) {
+            if (rh.len > R3D_SKIP_MAX || (rh.len & 15) || rh.len > VOICE_MAX_IN * 2u || rh.cols * 2u > rh.len ||
+                fread(payload, 1, rh.len, f) != rh.len)
+                break;
+            if ((g_voiceCount & 4095u) == 0) {
+                g_voice = realloc(g_voice, (g_voiceCount + 4096u) * sizeof(VoiceRec));
+                if (!g_voice) {
+                    fprintf(stderr, "out of memory\n");
+                    return 1;
+                }
+            }
+            VoiceRec *r = &g_voice[g_voiceCount++];
+            r->timeUs = rh.timeUs;
+            r->n = rh.cols;
+            r->div = (uint16_t)(rh.srcFormat + 1u);
+            memcpy(r->pcm, payload, rh.cols * 2u);
+            continue;
+        }
         if (rh.magic == R3D_MAGIC_AUDIO) {
             const uint32_t bytes = (uint32_t)rh.cols * 4u;
             if (rh.len < bytes || rh.len > 4096 || fread(payload, 1, rh.len, f) != rh.len)
@@ -400,6 +446,13 @@ int main(int argc, char **argv)
         s->frames++;
     }
     fclose(f);
+
+    static VoiceMix mix;
+    if ((fh.flags & R3D_FILE_VOICE) && micPct > 0) {   /* --mic 0: the voice left out, the game's sound as recorded */
+        voice_init(&mix, ap.rateMilliHz, 0, micPct, gamePct, clean);
+        g_mix = &mix;
+        fprintf(stderr, "voice: %u records, microphone %d%%, game %d%%, noise filter %s\n", g_voiceCount, micPct, gamePct, clean ? "on" : "off");
+    }
 
     /* audio: drop unfinished frames, playback order, then the timeline */
     uint32_t partial = 0;

@@ -28,9 +28,9 @@
 
   const M = {
     FILE: 0x42443352, FRAME: 0x46443352, XFRAME: 0x58443352, YFRAME: 0x59443352, HFRAME: 0x48443352, QFRAME: 0x51443352, CFRAME: 0x43443352,
-    PAD: 0x50443352, AUDIO: 0x41443352, DSPMEM: 0x4d443352, END: 0x45443352, INPUT: 0x49443352,
+    PAD: 0x50443352, AUDIO: 0x41443352, DSPMEM: 0x4d443352, END: 0x45443352, INPUT: 0x49443352, VOICE: 0x56443352,
   };
-  const FILE_INPUT = 2;
+  const FILE_INPUT = 2, FILE_VOICE = 4;
   // a record of a type this reader does not know that it may step over (r3d_format.h r3d_skippable)
   const skippable = (magic, len) => (magic & 0xffffff) === 0x443352 && (len & 15) === 0 && len <= (1 << 20);
   const SCREEN_KEY = 0x40;
@@ -272,6 +272,182 @@
     }
   }
 
+  // voice_mix.h: the player's voice (R3DV) into the game's sound, the same arithmetic
+  const VOICE = { RING: 16384, MAX_IN: 1024, JUMP: 655, STRETCH: 2, LAG_US: 200000, CUT_HZ: 90.0, BASE_Q12: 16345,
+    MIC_PCT: 100, GAME_PCT: 20, MIC_MAX: 300, HOP: 256 };
+
+  // voice_clean.h: the steady noise taken out of the voice
+  const VC = { FFT: 512, BINS: 257, PARTS: 8, PART_HOPS: 12, MIN: 0.2, OVER: 2.0 };
+  class VoiceClean {
+    constructor() {
+      const F = VC.FFT, arr = (n, v) => new Float64Array(n).fill(v);
+      this.win = arr(F, 0).map((_, i) => Math.sin(Math.PI * (i + 0.5) / F));
+      this.tc = arr(F / 2, 0).map((_, i) => Math.cos(2.0 * Math.PI * i / F));
+      this.ts = arr(F / 2, 0).map((_, i) => -Math.sin(2.0 * Math.PI * i / F));
+      this.re = arr(F, 0); this.im = arr(F, 0);
+      this.prev = arr(F / 2, 0); this.ola = arr(F / 2, 0);
+      this.pow = arr(VC.BINS, 0); this.low = arr(VC.BINS, 1e30); this.gp = arr(VC.BINS, 1);
+      this.part = Array.from({ length: VC.PARTS }, () => arr(VC.BINS, 1e30));
+      this.hops = this.at = 0;
+      this.warm = false;
+    }
+    fft(dir) {
+      const { re, im, tc, ts } = this, F = VC.FFT;
+      for (let i = 1, j = 0; i < F; i++) {
+        let b = F >> 1;
+        for (; j & b; b >>= 1) j ^= b;
+        j ^= b;
+        if (i < j) {
+          const r = re[i], m = im[i];
+          re[i] = re[j]; im[i] = im[j];
+          re[j] = r; im[j] = m;
+        }
+      }
+      for (let len = 2; len <= F; len <<= 1) {
+        const half = len >> 1, step = F / len;
+        for (let k = 0; k < half; k++) {
+          const wr = tc[k * step], wi = dir * ts[k * step];
+          for (let i = k; i < F; i += len) {
+            const j = i + half;
+            const r = re[j] * wr - im[j] * wi, m = re[j] * wi + im[j] * wr;
+            re[j] = re[i] - r; im[j] = im[i] - m;
+            re[i] += r; im[i] += m;
+          }
+        }
+      }
+    }
+    learn() {
+      const { re, im, pow, low } = this;
+      for (let k = 0; k < VC.BINS; k++) {
+        const p = re[k] * re[k] + im[k] * im[k];
+        pow[k] = this.warm ? 0.85 * pow[k] + 0.15 * p : p;
+        if (pow[k] < low[k]) low[k] = pow[k];
+      }
+      this.warm = true;
+      if (++this.hops < VC.PART_HOPS) return;
+      this.hops = 0;
+      this.part[this.at].set(low);
+      this.at = (this.at + 1) % VC.PARTS;
+      low.set(pow);
+    }
+    gain(k) {
+      let floor = this.low[k];
+      for (const p of this.part) if (p[k] < floor) floor = p[k];
+      const over = (this.re[k] * this.re[k] + this.im[k] * this.im[k]) / (floor * VC.OVER + 1e-3);
+      const xi = 0.96 * this.gp[k] + 0.04 * (over > 1.0 ? over - 1.0 : 0.0);
+      let g = xi / (1.0 + xi);
+      g = g < VC.MIN ? VC.MIN : g;
+      this.gp[k] = g * g * over;
+      return g;
+    }
+    hop(s) { // Int32Array(256) in place: in, the next samples; out, the cleaned ones before them
+      const { re, im, win, prev, ola } = this, F = VC.FFT, H = F / 2;
+      let sound = 0;
+      for (let i = 0; i < H; i++) {
+        re[i] = prev[i] * win[i];
+        re[H + i] = s[i] * win[H + i];
+        prev[i] = s[i];
+        if (s[i] > 1 || s[i] < -1) sound++;
+      }
+      im.fill(0);
+      this.fft(1);
+      if (sound > H / 2) this.learn();
+      for (let k = 0; k < VC.BINS; k++) {
+        const g = this.gain(k);
+        re[k] *= g; im[k] *= g;
+        if (k && k < H) { re[F - k] = re[k]; im[F - k] = -im[k]; }
+      }
+      this.fft(-1);
+      for (let i = 0; i < H; i++) {
+        let y = ola[i] + re[i] / F * win[i];
+        ola[i] = re[H + i] / F * win[H + i];
+        y = y > 32767.0 ? 32767.0 : y < -32768.0 ? -32768.0 : y;
+        s[i] = rint(y);
+      }
+    }
+  }
+
+  class VoiceMix {
+    constructor(rateMilliHz, micPct, gamePct, clean) {
+      this.clean = clean ? new VoiceClean() : null;
+      this.rate = BigInt(rateMilliHz);
+      this.micQ = Math.trunc(VOICE.BASE_Q12 * Math.min(VOICE.MIC_MAX, Math.max(0, micPct)) / 100);
+      this.gameQ = Math.trunc(4096 * Math.min(100, Math.max(0, gamePct)) / 100);
+      this.at = 0;
+      this.next = 0;
+      this.started = false;
+      this.last = 0;
+      this.ring = new Int16Array(VOICE.RING);
+      const w0 = 2.0 * Math.PI * VOICE.CUT_HZ / (rateMilliHz / 2000.0);
+      const c = Math.cos(w0), alpha = Math.sin(w0) / (2.0 * 0.70710678), a0 = 1.0 + alpha;
+      this.b0 = this.b2 = (1.0 + c) / 2.0 / a0;
+      this.b1 = -(1.0 + c) / a0;
+      this.a1 = -2.0 * c / a0;
+      this.a2 = (1.0 - alpha) / a0;
+      this.z1 = this.z2 = 0;
+    }
+    sampleAt(timeUs) { return Number(BigInt(timeUs) * this.rate / 1000000000n); }
+    add(timeUs, pcm, div) {
+      if (pcm.length > VOICE.MAX_IN || pcm.length % VOICE.HOP || div > 4) return;
+      const at = this.sampleAt(timeUs);
+      for (let i = 0; i < pcm.length; i += VOICE.HOP) this.hop(at + i * div, pcm.subarray(i, i + VOICE.HOP), div);
+    }
+    hop(due, pcm, div) {
+      const n = VOICE.HOP;
+      if (this.clean) due -= n * div; // what comes out of the filter is the hop before
+      let d = due - this.next;
+      if (!this.started || Math.abs(d) > VOICE.JUMP) {
+        this.started = true;
+        this.next = due;
+        this.last = 0;
+        if (this.clean) { this.clean.prev.fill(0); this.clean.ola.fill(0); }
+        d = 0;
+      }
+      const out = n * div + Math.min(VOICE.STRETCH, Math.max(-VOICE.STRETCH, d));
+      const inp = new Int32Array(n + 1);
+      inp[0] = this.last;
+      for (let i = 0; i < n; i++) {
+        const x = pcm[i];
+        let y = this.b0 * x + this.z1;
+        this.z1 = this.b1 * x - this.a1 * y + this.z2;
+        this.z2 = this.b2 * x - this.a2 * y;
+        y = y > 32767.0 ? 32767.0 : y < -32768.0 ? -32768.0 : y;
+        inp[i + 1] = rint(y);
+      }
+      if (this.clean) this.clean.hop(inp.subarray(1));
+      this.last = inp[n];
+      for (let k = 0; k < out; k++) {
+        const q = this.next + k;
+        if (q < this.at || q - this.at >= VOICE.RING) continue;
+        const p = (k + 1) * n, f = p % out, i = (p - f) / out;
+        const a = inp[i], b = i < n ? inp[i + 1] : a;
+        this.ring[q % VOICE.RING] = a + Math.trunc((b - a) * f / out);
+      }
+      this.next += out;
+    }
+    run(s) { // Int16Array stereo, in place
+      for (let i = 0; i < s.length; i += 2) {
+        const at = this.at++ % VOICE.RING, m = (this.ring[at] * this.micQ) >> 12;
+        this.ring[at] = 0;
+        s[i] = voiceSoft(((s[i] * this.gameQ) >> 12) + m);
+        s[i + 1] = voiceSoft(((s[i + 1] * this.gameQ) >> 12) + m);
+      }
+    }
+    // samples of silence the game's sound (`placed` so far) needs before a voice record at timeUs
+    due(placed, timeUs) {
+      if (timeUs < VOICE.LAG_US) return 0;
+      const to = this.sampleAt(timeUs - VOICE.LAG_US);
+      return to >= placed + 160 ? to - placed : 0;
+    }
+  }
+
+  function voiceSoft(x) {
+    const m = x < 0 ? -x : x;
+    if (m <= 24576) return x;
+    const d = m - 24576, y = 24576 + Math.trunc(d * 8191 / (d + 8191));
+    return x < 0 ? -y : y;
+  }
+
   class Placer {
     constructor(rateMilliHz) {
       this.rate = BigInt(rateMilliHz);
@@ -386,6 +562,10 @@
       this.cb = cb;
       this.vfr = !!(opt && opt.vfr);
       this.eqOn = !(opt && opt.eq === false);
+      // volumes in a recording with a voice, percent (voice_mix.h)
+      this.micPct = opt && opt.mic !== undefined ? opt.mic : VOICE.MIC_PCT;
+      this.cleanOn = !(opt && opt.clean === false); // the voice's noise filter (voice_clean.h)
+      this.gamePct = opt && opt.game !== undefined ? opt.game : VOICE.GAME_PCT;
       this.dirty = 4;        // vfr: screens changed since the last frame, bits 1 top, 2 bottom, 4 buttons (time 0: a frame)
       this.dirtySince = 0;   // ... first at this time (us)
       this.buf = new Uint8Array(1 << 20);
@@ -444,14 +624,16 @@
         const delta = h.magic === M.XFRAME || h.magic === M.YFRAME || h.magic === M.HFRAME || h.magic === M.QFRAME ||
           h.magic === M.CFRAME;
         const known = delta || h.magic === M.FRAME || h.magic === M.PAD || h.magic === M.AUDIO || h.magic === M.DSPMEM ||
-          h.magic === M.INPUT;
+          h.magic === M.INPUT || h.magic === M.VOICE;
         // the end of a cut-off file; a newer record type is stepped over
         if (!known && !skippable(h.magic, h.len)) { this.done = true; break; }
         const stored = delta ? (h.len + 15) & ~15 : h.len;
         if (h.magic === M.AUDIO && (h.len < h.cols * 4 || h.len > 4096)) { this.done = true; break; }
         if (h.magic === M.INPUT && (h.len < h.cols * 8 || h.cols > 64 || (h.len & 15))) { this.done = true; break; }
+        if (h.magic === M.VOICE && (h.len < h.cols * 2 || h.cols > VOICE.MAX_IN || (h.len & 15))) { this.done = true; break; }
         if (this.len - p - 16 < stored) return; // wait for the rest
         if (h.magic === M.INPUT) this.input(h, this.buf.subarray(p + 16, p + 16 + h.len));
+        else if (h.magic === M.VOICE) this.voice(h, this.buf.subarray(p + 16, p + 16 + h.len));
         else if (known && h.magic !== M.PAD && h.magic !== M.DSPMEM) this.record(h, this.buf.subarray(p + 16, p + 16 + h.len));
         this.pos = p + 16 + stored;
       }
@@ -465,12 +647,13 @@
       const bottomOnly = mode === MODE_FULL_BOTTOM; // 400 x 240, the bottom screen centred
       const both = mode !== MODE_FULL_TOP && !bottomOnly;
       const inputs = (d.getUint8(19) & FILE_INPUT) !== 0;
+      const voice = audioRate !== 0 && (d.getUint8(19) & FILE_VOICE) !== 0;
       // the constant-rate grid: frame k at floor(k * perNum / perDen) us. The console captures on its
       // refreshes (59.83 Hz, every second one at 30 fps), so a whole number of refreshes a frame, as
       // tools/r3dconv does without an fps asked for (on a 30-a-second grid a frame repeated every ~12 s)
       const refreshes = 60 % fps === 0 ? 60 / fps : 0;
       const perNum = refreshes ? REFRESH_US * refreshes : 1000000, perDen = refreshes ? 1 : fps;
-      this.hdr = { fps, rate: 1e6 * perDen / perNum, perNum, perDen, both, bottomOnly, inputs, audio: audioRate !== 0,
+      this.hdr = { fps, rate: 1e6 * perDen / perNum, perNum, perDen, both, bottomOnly, inputs, voice, audio: audioRate !== 0,
         audioRate: audioRate || AUDIO_RATE_MHZ, width: 400, height: both ? 480 : 240 };
       this.scr = [
         { cols: 400, px: new Uint16Array(400 * 240), needKey: true, seen: false, ox: 0, oy: 0, shown: !bottomOnly },
@@ -480,6 +663,8 @@
       for (let i = 3; i < this.rgba.length; i += 4) this.rgba[i] = 255;
       this.placer = new Placer(this.hdr.audioRate);
       this.eq = new Eq(this.hdr.audioRate / 1000.0);
+      this.mix = voice && this.micPct > 0 ? new VoiceMix(   // 0: the voice left out, the game's sound as recorded
+        this.hdr.audioRate, this.micPct, this.gamePct, this.cleanOn) : null;
       this.audioSamples = 0;
       this.picture = 0;
       this.cb.onHeader && this.cb.onHeader(this.hdr);
@@ -614,8 +799,29 @@
       this.lastWritten = pcm;
     }
 
+    // a voice record waits in the mix for the game's sound, which gets silence when it has none
+    voice(h, payload) {
+      if (!this.mix) return;
+      const pad = this.mix.due(Number(this.placer.out), h.timeUs);
+      if (pad) {
+        let t = 0;
+        if (this.lastWritten !== null) {
+          const fade = tail(this.lastWritten, 160, pad);
+          t = fade.length / 2;
+          this.out(fade);
+        }
+        this.silence(pad - t);
+        this.placer.out += BigInt(pad);
+        this.lastWritten = null;
+      }
+      const pcm = new Int16Array(h.cols);
+      for (let i = 0; i < h.cols; i++) pcm[i] = (payload[2 * i] | (payload[2 * i + 1] << 8)) << 16 >> 16;
+      this.mix.add(h.timeUs, pcm, h.srcFormat + 1);
+    }
+
     out(s) {
       if (this.eqOn) this.eq.run(s);
+      if (this.mix) this.mix.run(s);
       this.audioSamples += s.length / 2;
       this.cb.onAudio && this.cb.onAudio(s);
     }
@@ -669,7 +875,7 @@
       const magic = d.getUint32(0, true), len = d.getUint32(4, true), timeUs = d.getUint32(8, true);
       if (magic === M.END) return timeUs;
       const delta = magic === M.XFRAME || magic === M.YFRAME || magic === M.HFRAME || magic === M.QFRAME || magic === M.CFRAME;
-      const known = delta || magic === M.FRAME || magic === M.PAD || magic === M.AUDIO || magic === M.DSPMEM || magic === M.INPUT;
+      const known = delta || magic === M.FRAME || magic === M.PAD || magic === M.AUDIO || magic === M.DSPMEM || magic === M.INPUT || magic === M.VOICE;
       if (!known && !skippable(magic, len)) break;
       if (len > (16 << 20)) break;
       if (magic !== M.PAD && timeUs > last) last = timeUs;
@@ -678,6 +884,6 @@
     return last;
   }
 
-  root.R3D = { Converter, xr32Decode, probeLength };
+  root.R3D = { Converter, xr32Decode, probeLength, VOICE };
   if (typeof module !== 'undefined') module.exports = root.R3D;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

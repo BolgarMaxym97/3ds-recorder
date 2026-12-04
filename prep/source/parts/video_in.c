@@ -201,6 +201,16 @@ static int produce(PrepJob *j)
                 return PREP_ERROR;
             continue;
         }
+        if (rh.magic == R3D_MAGIC_VOICE && j->voice) {
+            int16_t pcm[VOICE_MAX_IN];
+            if (rh.len > sizeof(pcm) || (rh.len & 15) || rh.cols * 2u > rh.len || src_get(j, pcm, rh.len))
+                return produce_end(j);
+            s->srcOffset += sizeof(rh) + rh.len;
+            j->st.readMs += ms_since(j, t0);
+            if (voice_record(j, &rh, pcm))
+                return PREP_ERROR;
+            continue;
+        }
         const int delta = rh.magic == R3D_MAGIC_XFRAME || rh.magic == R3D_MAGIC_YFRAME || rh.magic == R3D_MAGIC_HFRAME ||
                           rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
         /* the buttons (drawn when asked), or a newer record type: stepped over */

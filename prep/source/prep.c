@@ -18,6 +18,7 @@
 
 #include "audio_eq.h"
 #include "audio_place.h"
+#include "voice_mix.h"
 #include "clip.h"
 #include "codec.h"
 #include "huff.h"
@@ -91,7 +92,7 @@ static uint64_t g_profT[PREP_PROF_STAGES];
 #define OUT_RATE 32000              /* AAC sample rate (index 5) */
 #define AAC_DELAY 1600              /* vo-aacenc: 1024 + 576 block-switch look-ahead (measured on host) */
 #define SLOT_MAGIC 0x50455250u      /* "PREP" */
-#define SLOT_VERSION 5u              /* 4: the video's clock in ms (GRID_HZ), State.dirtySince; 5: buttons, held pictures */
+#define SLOT_VERSION 6u              /* 4: the video's clock in ms (GRID_HZ), State.dirtySince; 5: buttons, held pictures; 6: the voice */
 #define IN_SAVED 48u                 /* button samples read ahead of the picture kept in a resume point */
 #define FTYP_SIZE 32u
 #define MDAT_START (FTYP_SIZE + 8u) /* first sample byte */
@@ -132,6 +133,8 @@ typedef struct {
     /* [P] the buttons (PrepOptions.inputs): drawn on the last picture, the state now, the samples ahead */
     uint32_t inputs, inQueued;
     InputState inDrawn, inNow, inQ[IN_SAVED];
+    int32_t micPct, gamePct, voiceClean; /* [P] what this MP4 is made with */
+    VoiceMix mix;                       /* [P] the voice waiting for the game's sound */
 } State;
 
 /* a slot: State, the two screens' byte counts, then both screens as XR32 keyframes (the
@@ -157,7 +160,7 @@ struct PrepJob {
     uint64_t clipPos, clipBufAt;        /* [P] a replay clip: where src_get is, what srcBuf holds */
     uint32_t clipBufLen;
     int srcFd;
-    int both, bottomOnly, H, fps, audio, skipCk, finished;
+    int both, bottomOnly, H, fps, audio, voice, skipCk, finished;
     /* [P] held pictures: the last one queued (pic[lastPic], waiting in it), when it began, the last
        resume point's tick; lastYuv: that picture without the buttons (to tell a repeat) */
     int lastPic, pendingPic;
@@ -233,6 +236,8 @@ static void state_init(PrepJob *j)
     memset(s, 0, sizeof(*s));
     audio_placer_init(&s->ap, j->fh.audioRate ? j->fh.audioRate : R3D_AUDIO_RATE_MHZ);
     audio_eq_init(&s->eq, s->ap.rateMilliHz / 1000.0, AUDIO_EQ_FREQ_HZ, AUDIO_EQ_GAIN_DB, AUDIO_EQ_Q);
+    s->micPct = j->opt.micPct, s->gamePct = j->opt.gamePct, s->voiceClean = j->opt.voiceClean;
+    voice_init(&s->mix, s->ap.rateMilliHz, 0, s->micPct, s->gamePct, s->voiceClean);
     s->needKey[0] = s->needKey[1] = 1;
     s->dirty = 3;   /* tick 0 is a frame (black until the first pictures) */
     s->partSize = MDAT_START;
@@ -377,6 +382,7 @@ PrepJob *prep_open(const char *src, const char *base, const PrepOptions *opt, ch
     if (j->fps > 60)
         j->fps = 30;
     j->audio = j->fh.version >= 4 && j->fh.audioRate;
+    j->voice = j->audio && (j->fh.flags & R3D_FILE_VOICE);
     j->inRate = (j->fh.audioRate ? j->fh.audioRate : R3D_AUDIO_RATE_MHZ) / 1000.0;
     j->rsStep = j->inRate / OUT_RATE;
     j->px[0] = malloc(TOP_N * 2);
@@ -413,7 +419,9 @@ PrepJob *prep_open(const char *src, const char *base, const PrepOptions *opt, ch
     memset(j->yuv, 16, 400 * (size_t)j->H);
     memset(j->yuv + 400 * j->H, 128, 400 * (size_t)j->H / 2);
     int resumed = try_resume(j, srcSize);
-    if (resumed && j->s.inputs != (j->in != NULL)) {   /* made with the buttons on, now off (or back): over */
+    /* made with the buttons on, now off (or back), or a voice with other settings: over */
+    if (resumed && (j->s.inputs != (j->in != NULL) ||
+                    (j->voice && (j->s.micPct != opt->micPct || j->s.gamePct != opt->gamePct || j->s.voiceClean != opt->voiceClean)))) {
         fclose(j->prep), fclose(j->part), fclose(j->tbl);
         j->prep = j->part = j->tbl = NULL;
         resumed = 0;

@@ -80,7 +80,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--profile"))
             profile = atoi(argv[i + 1]);
     }
-    PrepOptions o = {0, 0, now_us, sleep_us, threads, run_jobs, NULL, inputs, profile, now_us, 1000};
+    PrepOptions o = {0, 0, now_us, sleep_us, threads, run_jobs, NULL, inputs, profile, now_us, 1000, 100, 20, 1};
     char err[128];
     int opens = 0, r = PREP_MORE;
     const uint64_t t0 = now_us();

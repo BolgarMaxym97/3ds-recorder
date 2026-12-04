@@ -67,13 +67,15 @@ static bool RecordFits(const R3dRecHeader *h, u32 prevUs, bool haveTime, u64 at,
         return h->len < 64u * MB && at + sizeof(*h) + h->len <= size;
     if (m != R3D_MAGIC_FRAME && m != R3D_MAGIC_XFRAME && m != R3D_MAGIC_YFRAME && m != R3D_MAGIC_HFRAME &&
         m != R3D_MAGIC_QFRAME && m != R3D_MAGIC_CFRAME &&
-        m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT)
+        m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && m != R3D_MAGIC_VOICE)
         return false;
     if (h->len > 2u * MB || at + sizeof(*h) + h->len > size)
         return false;
     if (m == R3D_MAGIC_INPUT && (h->len & 15u || h->cols == 0 || h->cols > R3D_INPUT_MAX || h->screen != R3D_STREAM_INPUT))
         return false;
-    if (m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && (h->screen & 0x3F) > 1)
+    if (m == R3D_MAGIC_VOICE && (h->len & 15u || h->cols == 0 || h->cols > R3D_VOICE_MAX || h->screen != R3D_STREAM_VOICE))
+        return false;
+    if (m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && m != R3D_MAGIC_VOICE && (h->screen & 0x3F) > 1)
         return false;
     return !haveTime || (h->timeUs + 2000000u >= prevUs && h->timeUs <= prevUs + 60000000u);
 }

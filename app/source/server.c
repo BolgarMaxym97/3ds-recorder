@@ -54,6 +54,10 @@ typedef struct {
 /* Buttons In Video (mp4_inputs): the page draws the buttons when the browser makes the video */
 static volatile bool g_keys;
 void server_set_inputs(bool on) { g_keys = on; }
+/* The voice's settings (config.h mic_volume ...): the page mixes a recording with a voice the same way */
+static volatile int g_micPct = 100, g_gamePct = 20;
+static volatile bool g_micFilter = true;
+void server_set_voice(int micPct, int gamePct, bool filter) { g_micPct = micPct, g_gamePct = gamePct, g_micFilter = filter; }
 
 static Thread g_thread;
 static volatile bool g_quit;
@@ -196,10 +200,10 @@ static char *rec_json(void)
     if (out)
         snprintf(out, 768,
                  "{\"name\":\"%s\",\"size\":%llu,\"ms\":%lu,\"closed\":%s,\"both\":%s,\"audio\":%s,\"fps\":%u,"
-                 "\"keys\":%s,\"ok\":%s,\"prep\":\"%s\",\"prepPct\":%d,\"mp4\":%llu,%s}",
+                 "\"keys\":%s,\"voice\":{\"mic\":%d,\"game\":%d,\"clean\":%s},\"ok\":%s,\"prep\":\"%s\",\"prepPct\":%d,\"mp4\":%llu,%s}",
                  it.name, (unsigned long long)it.bytes, (unsigned long)it.durationMs, it.ended ? "true" : "false",
                  it.both ? "true" : "false", it.audio ? "true" : "false", (unsigned)it.fps,
-                 g_keys && it.inputs ? "true" : "false",
+                 g_keys && it.inputs ? "true" : "false", g_micPct, g_gamePct, g_micFilter ? "true" : "false",
                  it.readable && it.bytes ? "true" : "false", prepName[ps], permille < 0 ? 0 : permille,
                  (unsigned long long)mp4, g_info);
     return out;

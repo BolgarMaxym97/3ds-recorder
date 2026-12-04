@@ -407,6 +407,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     g_aq = NULL;   /* the converter stops touching the ring for audio ... */
     const bool hadInputs = g_inOn;
     g_inOn = false;   /* ... and for the buttons ... */
+    g_micOn = false;  /* ... and the microphone ... */
     g_audioReserve = false;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     while (g_convInAudio)   /* ... once it leaves DrainAudio */
@@ -417,6 +418,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     if (g_inRc)
         Log("buttons: hid:USER refused (%08lX)", (unsigned long)g_inRc);
     HidClose();   /* a session only while recording */
+    MicClose();   /* its thread and memory too: only while recording */
     bool ringDropped = false;
     u64 dropFrom = 0;
     if (releaseFirst && SlotsIdle() && StagesIdle())

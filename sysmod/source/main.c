@@ -158,6 +158,7 @@ static inline u64 ReplayBytesFor(u32 sec)
 #define DSP_COUNTER_OFF 0x7FFEu       /* frame counter, written by the game */
 #define AUDIO_FRAME     160u          /* stereo samples per DSP frame (~4.9 ms) */
 #define AUDIO_BYTES     (AUDIO_FRAME * 4u)
+#define MIC_GAIN_DEFAULT 64u          /* 43 (the console's) is quiet, 100 clips (O3DS 2026-12-03) */
 #define AUDIO_QUEUE     512u          /* frames between the audio thread and the converter (~2.5 s; raw mode ~0.3 s) */
 #define AUDIO_QUEUE_LITE 256u
 #define AUDIO_POLL_US   1000u         /* a region holds a frame ~9.8 ms; two equal reads needed */
@@ -181,6 +182,8 @@ typedef struct {
     u32 led;         /* 0 off, 1 solid, 2 pulse: 1.7's key, what the events without their own led_* key follow */
     LedEvent ledEv[LED_EV_COUNT];   /* LED Studio (ledcfg.h): each event's light */
     bool audio;      /* record the DSP output */
+    bool mic;        /* mic=on (off by default): the microphone goes into recordings (R3DV, mic.c) */
+    u32 micGain;     /* mic_gain=0..119 (a test, not in the app): the chip's gain while recording */
     bool audioDebug; /* diagnostics: no video, raw DSP output polls every 250 us */
     u32 maxFileMb;   /* a recording goes on in a new file past this (tests set less: max_file_mb) */
     /* Huffman stage (huffman=on, not in the app). Off: on an Old 3DS neither core had the time for
@@ -240,6 +243,7 @@ typedef struct {
 } Config;
 
 static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
+                        .mic = false, .micGain = MIC_GAIN_DEFAULT,
                         .audioDebug = false, .maxFileMb = REC_MAX_FILE_MB, .huff = false, .intra = false, .lossless = false, .c420 = -1, .codecArm = -1, .bench = false, .n3dsBoost = true, .abTest = false,
                         .replay = false, .saveKey = KEY_X | KEY_SELECT, .inputs = true, .replaySec = 30, .mainBottom = false,
                         .shots = true, .shotKey = KEY_Y | KEY_SELECT, .shotTop = true, .shotBottom = true,
@@ -350,6 +354,7 @@ void __ctru_exit(int rc)
 #include "parts/boost_watch.c"
 #include "parts/plugin_loader.c"
 #include "parts/autostart.c"
+#include "parts/mic.c"
 #include "parts/recovery.c"
 #include "parts/plugmem.c"
 #include "parts/record_start.c"
@@ -860,6 +865,7 @@ int main(void)
             CtgpWatchStart(LogStarted());
         }
         CtgpWatchPoll(nid);
+        MicStep(nid);
         if (nid == PTMNOTIFID_SHUTDOWN || nid == 0x100)
         {
             g_powerOffNow = nid == PTMNOTIFID_SHUTDOWN || g_powerOffSeen;

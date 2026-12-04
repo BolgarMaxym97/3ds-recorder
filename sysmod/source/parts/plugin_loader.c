@@ -135,15 +135,24 @@ static int PluginLoader(int set)
 /* The applet APT has in front (GetAppletManInfo): 0x101 HOME Menu, 0x300 the application; 0 not
    known. Back from HOME in a game with no launcher plugin of ours: Rosalina's plugin status word
    does not change there (it stays 0), so it cannot say that. */
+/* The applet in front (0x101 HOME Menu, 0x300 the application), 0 when APT cannot say. APT:U often has
+   no session left in HOME Menu (D0401834, O3DS 2026-12-04): APT:A (its own limit; Luma's sm does not
+   check the service list), then a copy of an existing session. */
 static u32 AptActiveApplet(void)
 {
+    static const char *const ports[2] = {"APT:A", "APT:U"};
     static bool failLogged;
     Handle h = 0;
-    const Result rc = srvGetServiceHandle(&h, "APT:U");
-    if (R_FAILED(rc))
+    Result rc = -1;
+    for (u32 i = 0; i < 2 && !h; i++)
+        if (R_FAILED(rc = srvGetServiceHandle(&h, ports[i])))
+            h = 0;
+    for (u32 i = 0; i < 2 && !h; i++)
+        h = StealSession(ports[i]);
+    if (!h)
     {
         if (!failLogged)
-            Log("APT: no session (rc %08lX): no way to see the game back after HOME", (u32)rc);
+            Log("APT: no session (rc %08lX): the applet in front is not known", (u32)rc);
         failLogged = true;
         return 0;
     }
