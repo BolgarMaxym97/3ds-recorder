@@ -12,13 +12,14 @@ u32 replay_need_mb(int sec)
 }
 
 #define GROUP_VIEW 7   /* rows on the screen at once; a longer page scrolls with the focus */
-static const int GROUP_ROWS[GRP_LANG][GROUP_MAX] = {
-    [GRP_RECORDING] = {ROW_HOTKEY, ROW_FPS, ROW_SCREENS, ROW_MAIN_SCREEN, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_INPUTS,
-                       ROW_AUTOSTART},
+static const int GROUP_ROWS[GRP_PAGES][GROUP_MAX] = {
+    [GRP_RECORDING] = {ROW_HOTKEY, ROW_FPS, ROW_SCREENS, ROW_MAIN_SCREEN, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_MIC,
+                       ROW_INPUTS, ROW_AUTOSTART},
     [GRP_REPLAY] = {ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_REPLAY_LEN, ROW_REC_FROM_REPLAY},
     [GRP_SHOTS] = {ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS},
     [GRP_LEDS] = {ROW_LED},
     [GRP_APP] = {ROW_UPDATES, ROW_CONVERT, ROW_MP4_INPUTS, ROW_GAL_DAYS, ROW_LID, ROW_STATS, ROW_SDTEST, ROW_UNINSTALL},
+    [GRP_MIC] = {ROW_MIC_ON, ROW_MIC_VOL, ROW_GAME_VOL, ROW_MIC_FILTER},
 };
 
 static Rect grp_card(int i) { return (Rect){10, 33 + i * 34.0f, 300, 31}; }   /* 6 groups: down to y 234 */
@@ -132,9 +133,38 @@ const char *replay_len_label(int sec, char *buf, size_t cap)
 
 static void step_replay_len(App *a, int dir, bool wrap);
 
+/* Microphone: the volumes the player and the MP4s mix a voice with (voice_mix.h), percent */
+static const int MIC_VOL[4] = {50, 100, 150, 200};
+static const int GAME_VOL[5] = {0, 10, 20, 50, 100};
+static const char *const MIC_VOL_LABEL[4] = {"50%", "100%", "150%", "200%"};
+static const char *const GAME_VOL_LABEL[5] = {"0%", "10%", "20%", "50%", "100%"};
+
+static int vol_index(const int *v, int n, int now, int dflt)
+{
+    for (int i = 0; i < n; i++)
+        if (v[i] == now)
+            return i;
+    return dflt;
+}
+
+/* the voice's settings to the player, the MP4s and the phone page */
+static void voice_apply(const App *a)
+{
+    prepare_set_voice(a->cfg.micVolume, a->cfg.gameVolume, a->cfg.micFilter);
+    server_set_voice(a->cfg.micVolume, a->cfg.gameVolume, a->cfg.micFilter);
+    player_set_voice(a->cfg.micVolume, a->cfg.gameVolume, a->cfg.micFilter);
+}
+
 static bool row_seg(const App *a, int row, Seg *g)
 {
     switch (row) {
+    case ROW_MIC_VOL:
+        *g = (Seg){{MIC_VOL_LABEL[0], MIC_VOL_LABEL[1], MIC_VOL_LABEL[2], MIC_VOL_LABEL[3]}, 4, vol_index(MIC_VOL, 4, a->cfg.micVolume, 1), -1};
+        return true;
+    case ROW_GAME_VOL:
+        *g = (Seg){{GAME_VOL_LABEL[0], GAME_VOL_LABEL[1], GAME_VOL_LABEL[2], GAME_VOL_LABEL[3], GAME_VOL_LABEL[4]}, 5,
+                   vol_index(GAME_VOL, 5, a->cfg.gameVolume, 2), -1};
+        return true;
     case ROW_FPS:
         if (a->new3ds)
             *g = (Seg){{FPS_LABEL_N3DS[0], FPS_LABEL_N3DS[1], FPS_LABEL_N3DS[2], FPS_LABEL_N3DS[3], FPS_LABEL_N3DS[4]}, 5, fps_index(a), -1};
@@ -166,6 +196,17 @@ static bool row_seg(const App *a, int row, Seg *g)
 static void choose(App *a, int row, int opt)
 {
     switch (row) {
+    case ROW_MIC_VOL:
+    case ROW_GAME_VOL: {
+        const int v = row == ROW_MIC_VOL ? MIC_VOL[opt] : GAME_VOL[opt];
+        if (v != (row == ROW_MIC_VOL ? a->cfg.micVolume : a->cfg.gameVolume)) {
+            char s[8];
+            snprintf(s, sizeof(s), "%d", v);
+            apply_setting(a, row == ROW_MIC_VOL ? "mic_volume" : "game_volume", s);
+            voice_apply(a);
+        }
+        break;
+    }
     case ROW_FPS:
         if (FPS_VALUE[opt] != a->cfg.fps) {
             char v[8];
@@ -277,12 +318,32 @@ static void set_stats(App *a, bool on)
     stats_set_enabled(on); /* on again: from the next launch */
 }
 
+static void set_mic(App *a, bool on)
+{
+    if (on != a->cfg.mic)
+        apply_setting(a, "mic", on ? "on" : "off");
+}
+
+static void set_mic_filter(App *a, bool on)
+{
+    if (on == a->cfg.micFilter)
+        return;
+    apply_setting(a, "mic_filter", on ? "on" : "off");
+    voice_apply(a);
+}
+
 static void settings_activate(App *a, int row)
 {
     Seg g;
     if (row_seg(a, row, &g)) {
         choose(a, row, (g.sel + 1) % g.n);
-    } else if (row == ROW_BOTTOM_FPS)
+    } else if (row == ROW_MIC) {
+        a->setGroup = GRP_MIC;
+        go(a, SCR_SETGROUP, 0);
+    } else if (row == ROW_MIC_ON)
+        set_mic(a, !a->cfg.mic);
+    else if (row == ROW_MIC_FILTER)
+        set_mic_filter(a, !a->cfg.micFilter); else if (row == ROW_BOTTOM_FPS)
         step_bottom_fps(a, 1, true);
     else if (row == ROW_REPLAY_LEN)
         step_replay_len(a, 1, true);
@@ -321,7 +382,7 @@ static void settings_activate(App *a, int row)
 /* the row in focus in the open group (ROW_*), -1 on the groups' list */
 static int set_focus_row(const App *a)
 {
-    if (a->screen != SCR_SETGROUP || a->setGroup >= GRP_LANG || a->focus < 0 || a->focus >= GROUP_N[a->setGroup])
+    if (a->screen != SCR_SETGROUP || a->setGroup == GRP_LANG || a->setGroup >= GRP_PAGES || a->focus < 0 || a->focus >= GROUP_N[a->setGroup])
         return -1;
     return GROUP_ROWS[a->setGroup][a->focus];
 }
@@ -403,6 +464,10 @@ void update_setgroup(App *a, const Input *in)
             apply_setting(a, "gallery_days", on ? "on" : "off");
         else if (row == ROW_REC_FROM_REPLAY && on != a->cfg.recFromReplay)
             apply_setting(a, "rec_from_replay", on ? "on" : "off");
+        else if (row == ROW_MIC_ON)
+            set_mic(a, on);
+        else if (row == ROW_MIC_FILTER)
+            set_mic_filter(a, on);
     }
     if (d & KEY_A)
         settings_activate(a, row);
@@ -436,7 +501,9 @@ void update_setgroup(App *a, const Input *in)
             panel_activate(a, 0);
     }
     if ((d & KEY_B) || hit(SET_BACK, in)) {
-        if (a->setFromHome) /* back to the card whose gear opened it */
+        if (a->setGroup == GRP_MIC)   /* a page under Recording */
+            open_group_at(a, GRP_RECORDING, ROW_MIC);
+        else if (a->setFromHome) /* back to the card whose gear opened it */
             go(a, SCR_PANEL, a->setGroup == GRP_REPLAY ? FOCUS_REPLAY_GEAR : a->setGroup == GRP_SHOTS ? FOCUS_SHOT_GEAR : FOCUS_REC_GEAR);
         else
             go(a, SCR_SETTINGS, a->setGroup);
@@ -537,6 +604,12 @@ void draw_settings_top(App *a)
         snprintf(note, sizeof(note), "%s", T(S_REC_FROM_REPLAY_NOTE));
     else if (row == ROW_LED)
         snprintf(note, sizeof(note), "%s", T(S_H2_BODY));
+    else if (row == ROW_MIC || row == ROW_MIC_ON)
+        snprintf(note, sizeof(note), "%s", T(S_MIC_NOTE));
+    else if (row == ROW_MIC_VOL || row == ROW_GAME_VOL)
+        snprintf(note, sizeof(note), "%s", T(S_MIC_VOL_NOTE));
+    else if (row == ROW_MIC_FILTER)
+        snprintf(note, sizeof(note), "%s", T(S_MIC_FILTER_NOTE));
     else
         snprintf(note, sizeof(note), T(S_SETTINGS_NOTE), (unsigned)(perMin ? 4096 / perMin : 0));
     /* right under the stat cards (the toast takes the bottom of the screen); a note too long for that
@@ -574,7 +647,7 @@ static const Str GROUP_NAME[GRP_COUNT] = {S_TILE_RECORDER, S_GAL_CLIP, S_SHOTS, 
 
 static const char *group_name(int group)
 {
-    return group == GRP_LANG ? language_label() : T(GROUP_NAME[group]);
+    return group == GRP_LANG ? language_label() : group == GRP_MIC ? T(S_MIC) : T(GROUP_NAME[group]);
 }
 
 /* what a group holds now, one line under its name */
@@ -585,8 +658,9 @@ static void group_summary(const App *a, int grp, char *buf, size_t cap)
     switch (grp) {
     case GRP_RECORDING:
         hk_label(hk_mask(a->cfg.hotkey), hk, sizeof(hk));
-        snprintf(buf, cap, "%d fps · %s · %s · %s · %s%s%s", a->cfg.fps, T(SCREENS[a->cfg.screens]),
-                 T(a->cfg.lossless ? S_Q_LOSSLESS : S_Q_AUTO), T(a->cfg.audio ? S_SOUND_ON : S_SOUND_OFF), hk,
+        snprintf(buf, cap, "%d fps · %s · %s · %s%s%s · %s%s%s", a->cfg.fps, T(SCREENS[a->cfg.screens]),
+                 T(a->cfg.lossless ? S_Q_LOSSLESS : S_Q_AUTO), T(a->cfg.audio ? S_SOUND_ON : S_SOUND_OFF),
+                 a->cfg.mic ? " · " : "", a->cfg.mic ? T(S_MIC) : "", hk,
                  a->cfg.autostart ? " · " : "", a->cfg.autostart ? T(S_AUTOSTART) : "");
         break;
     case GRP_REPLAY: {
@@ -659,6 +733,8 @@ void draw_setgroup_bottom(App *a)
         [ROW_REPLAY] = S_GAL_CLIP,         [ROW_REPLAY_HOTKEY] = S_HK_CLIP_ROW,
         [ROW_SHOTS] = S_SHOTS,             [ROW_SHOT_HOTKEY] = S_HK_SHOT_ROW, [ROW_SHOT_SCREENS] = S_SCREENS,
         [ROW_GAL_DAYS] = S_GAL_DAYS,       [ROW_REC_FROM_REPLAY] = S_REC_FROM_REPLAY,
+        [ROW_MIC] = S_MIC,                 [ROW_MIC_ON] = S_MIC_ON,       [ROW_MIC_VOL] = S_MIC_VOL,
+        [ROW_GAME_VOL] = S_GAME_VOL,       [ROW_MIC_FILTER] = S_MIC_FILTER,
     };
     settings_header(group_name(a->setGroup));
     /* the page's mode on the right of the title: its switch (Recorder: the module, Replay) */
@@ -666,7 +742,7 @@ void draw_setgroup_bottom(App *a)
         ui_toggle_c(SET_MODE.x, SET_MODE.y, a->st.running && a->st.state != REC_STATE_EXITED, COL_REC);
     const int n = GROUP_N[a->setGroup], top = group_top(n, a->focus), shown = n < GROUP_VIEW ? n : GROUP_VIEW;
     /* a switch's colour: the page's role (red recording, teal Replay), green elsewhere */
-    const u32 onColor = a->setGroup == GRP_RECORDING ? COL_REC : a->setGroup == GRP_REPLAY ? COL_REPLAY
+    const u32 onColor = a->setGroup == GRP_RECORDING || a->setGroup == GRP_MIC ? COL_REC : a->setGroup == GRP_REPLAY ? COL_REPLAY
                         : a->setGroup == GRP_SHOTS                                   ? COL_SHOT
                                                                                      : COL_OK_FILL;
     if (n > GROUP_VIEW) { /* a scroll bar on the right */
@@ -678,7 +754,8 @@ void draw_setgroup_bottom(App *a)
         const int r = GROUP_ROWS[a->setGroup][i];
         const Rect row = set_row_n(i - top, shown);
         const bool off = ((r == ROW_BOTTOM_FPS || r == ROW_MAIN_SCREEN) && !bottom_fps_on(a)) ||
-                         (r == ROW_REC_FROM_REPLAY && !a->cfg.replay);   /* (it only works with Replay on) */
+                         (r == ROW_REC_FROM_REPLAY && !a->cfg.replay) ||   /* (it only works with Replay on) */
+                         ((r == ROW_MIC_VOL || r == ROW_GAME_VOL || r == ROW_MIC_FILTER) && !a->cfg.mic);
         if (r != ROW_UNINSTALL)
             ui_card(row.x, row.y, row.w, row.h, 6, COL_SURFACE);
         const Str name = r == ROW_BOTTOM_FPS && a->cfg.mainBottom ? S_TOP_FPS : NAME[r];   /* the second screen's rate */
@@ -704,7 +781,8 @@ void draw_setgroup_bottom(App *a)
             ui_icon(ICON_BACK, rx - ui_text_width(9.5f, FONT_BOLD, label) - 10, row.y + row.h / 2, 9, off ? COL_FAINT : COL_MUTED);
             ui_icon(ICON_NEXT, row.x + row.w - 11, row.y + row.h / 2, 9, off ? COL_FAINT : COL_MUTED);
         } else if (r == ROW_SOUND || r == ROW_AUTOSTART || r == ROW_LID || r == ROW_STATS || r == ROW_INPUTS ||
-                   r == ROW_MP4_INPUTS || r == ROW_REPLAY || r == ROW_SHOTS || r == ROW_GAL_DAYS || r == ROW_REC_FROM_REPLAY)
+                   r == ROW_MP4_INPUTS || r == ROW_REPLAY || r == ROW_SHOTS || r == ROW_GAL_DAYS || r == ROW_REC_FROM_REPLAY ||
+                   r == ROW_MIC_ON || r == ROW_MIC_FILTER)
             ui_toggle_c(row.x + row.w - 38, row.y + (row.h - 18) / 2,
                         r == ROW_SOUND ? a->cfg.audio : r == ROW_AUTOSTART ? a->cfg.autostart
                                                      : r == ROW_LID      ? a->cfg.lidWork
@@ -714,11 +792,16 @@ void draw_setgroup_bottom(App *a)
                                                      : r == ROW_SHOTS    ? a->cfg.shots
                                                      : r == ROW_GAL_DAYS ? a->cfg.galDays
                                                      : r == ROW_REC_FROM_REPLAY ? a->cfg.recFromReplay
+                                                     : r == ROW_MIC_ON   ? a->cfg.mic
+                                                     : r == ROW_MIC_FILTER ? a->cfg.micFilter
                                                                          : a->cfg.stats,
                         off ? COL_FAINT : onColor);
         else if (r == ROW_HOTKEY || r == ROW_REPLAY_HOTKEY || r == ROW_SHOT_HOTKEY) {
             const u32 m = hk_mask(r == ROW_HOTKEY ? a->cfg.hotkey : r == ROW_REPLAY_HOTKEY ? a->cfg.replayHotkey : a->cfg.shotHotkey);
             hk_chips(row.x + row.w - 20 - hk_chips_width(m), row.y + (row.h - 14) / 2, m, COL_MUTED);
+            ui_icon(ICON_NEXT, row.x + row.w - 9, row.y + row.h / 2, 10, COL_MUTED);
+        } else if (r == ROW_MIC) {   /* on / off, and the page under it */
+            ui_text_right(row.x + row.w - 20, row.y + 7, 9.5f, FONT_BOLD, a->cfg.mic ? COL_TEXT : COL_MUTED, T(a->cfg.mic ? S_FR_ON : S_FR_OFF));
             ui_icon(ICON_NEXT, row.x + row.w - 9, row.y + row.h / 2, 10, COL_MUTED);
         } else if (r == ROW_UPDATES) {
             /* the version there is: the new one in green with a dot, else this one */

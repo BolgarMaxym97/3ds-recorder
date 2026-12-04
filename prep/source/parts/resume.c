@@ -57,28 +57,32 @@ static int load_slot(FILE *f, State *s, uint16_t *top, uint16_t *bot)
 {
     int best = -1;
     uint32_t bestSeq = 0;
-    State t;
+    State *t = malloc(sizeof(State));   /* too large for a thread's stack */
     const size_t cap = codec_xr32_max_size(TOP_N) + codec_xr32_max_size(BOT_N);
     uint8_t *data = malloc(cap);
-    if (!data)
+    if (!data || !t) {
+        free(data);
+        free(t);
         return -1;
+    }
     for (int i = 0; i < 2; i++) {
         uint32_t lens[2];
-        if (fseek(f, (long)(i * SLOT_BYTES), SEEK_SET) || fread(&t, 1, sizeof(t), f) != sizeof(t) ||
-            t.magic != SLOT_MAGIC || t.version != SLOT_VERSION || fread(lens, 1, 8, f) != 8 ||
+        if (fseek(f, (long)(i * SLOT_BYTES), SEEK_SET) || fread(t, 1, sizeof(*t), f) != sizeof(*t) ||
+            t->magic != SLOT_MAGIC || t->version != SLOT_VERSION || fread(lens, 1, 8, f) != 8 ||
             (size_t)lens[0] + lens[1] > cap || fread(data, 1, (size_t)lens[0] + lens[1], f) != (size_t)lens[0] + lens[1] ||
-            slot_crc(&t, lens, data) != t.crc)
+            slot_crc(t, lens, data) != t->crc)
             continue;
-        if (best >= 0 && t.seq <= bestSeq)
+        if (best >= 0 && t->seq <= bestSeq)
             continue;
         if ((top && codec_xr32_decode(data, lens[0], top, TOP_N, 1)) ||
             (bot && codec_xr32_decode(data + lens[0], lens[1], bot, BOT_N, 1)))
             continue;
         best = i;
-        bestSeq = t.seq;
-        *s = t;
+        bestSeq = t->seq;
+        *s = *t;
     }
     free(data);
+    free(t);
     return best;
 }
 

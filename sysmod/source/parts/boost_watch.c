@@ -281,6 +281,7 @@ static bool IsNew3ds(void)
     }
     return known == 1;
 }
+static u64 g_appletTid;   /* the applet that runs (not HOME Menu), 0: none */
 static bool g_appletUp;   /* an applet other than HOME Menu runs, or HOME Menu has ended */
 
 static bool ProcessWatch(void)
@@ -378,6 +379,7 @@ static bool ProcessWatch(void)
                 appletTid = tids[i];
         }
     }
+    g_appletTid = appletTid;
     homeSeen = homeSeen || home;
     const bool up = applet || (homeSeen && !home);
     if (up != g_appletUp && up && applet)

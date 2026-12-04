@@ -454,11 +454,21 @@
     X(S_LED_WHEN_SHOT, "Once, when a screenshot is saved.") \
     X(S_H12, "Screenshots") \
     X(S_H12_BODY, "Press %s in a game or HOME (with Screenshots on, on its card): the LED glows violet and the screens are saved as one picture, both or one of them (Settings → Screenshots → Screens). While recording or with Replay, the frame comes from the recording: nothing slows down.\nIn the Gallery, the camera filter shows them, Rosalina’s too (L + ↓ + SELECT → Screenshot). A opens one at full size: ← → the next, Y to a phone (the page saves it as PNG), X deletes.\nFiles: /3ds/recorder/screenshots (BMP).") \
+    X(S_H13, "Your voice") \
+    X(S_H13_BODY, "Settings → Recorder → Microphone → Record Voice (off at first): your voice goes into normal recordings, not into Replay clips. The player and the MP4s mix it in with the game quieter; both volumes and the Noise Filter are set there too. The recording keeps both sounds as they were, so the converter page can mix them again.\nIn HOME Menu your voice sounds a bit muffled: HOME Menu listens to the microphone itself, at a lower quality, and the recorder takes its sound. A program that uses the microphone (3DS Sound, a voice chat, the microphone test) has it until you close it: your voice is there only while that program listens, and fully again in the next game. Headphones keep the game's sound out of the microphone. The voice stays on the SD card.") \
     X(S_GAL_NTH_ALL, "%d of %d") \
     X(S_GAL_NO_DATE, "No date") \
     X(S_KB, "KB") \
     X(S_REC_FROM_REPLAY, "Record From Replay") \
     X(S_REC_FROM_REPLAY_NOTE, "Record From Replay: a recording you start while Replay runs begins with Replay's last seconds (Replay Length) and goes on as one recording; the app joins the two parts while it is open. Off: the recording begins when you press the hotkey.") \
+    X(S_MIC, "Microphone") \
+    X(S_MIC_ON, "Record Voice") \
+    X(S_MIC_VOL, "Voice Volume") \
+    X(S_GAME_VOL, "Game Volume") \
+    X(S_MIC_FILTER, "Noise Filter") \
+    X(S_MIC_NOTE, "Microphone: your voice goes into normal recordings (not Replay clips), so you can talk over the game. In HOME Menu it sounds a bit muffled. A program that uses the microphone (3DS Sound, a voice chat) has it until you close it; your voice is there only while it listens. The voice stays in the recording on the SD card; Share Statistics never sends it.") \
+    X(S_MIC_VOL_NOTE, "Voice and game volume: how the player and new MP4s mix them. The recording keeps both as they were, so you can change these later; the converter page has its own. The game is quieter only in recordings with a voice.") \
+    X(S_MIC_FILTER_NOTE, "Noise Filter: takes the steady hiss out of the voice in the player and new MP4s. Button clicks stay.") \
     X(S_REPLAY_NOTE, "Replay: while a game runs, the recorder keeps its last seconds, and the clip hotkey saves them as a clip (it turns up in the Gallery). Off: the clip hotkey does nothing. The LED glows faint blue while it keeps them.")
 
 typedef enum {

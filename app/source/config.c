@@ -49,6 +49,10 @@ void config_load(Config *c)
     c->mainBottom = false;
     c->inputs = true;
     c->mp4Inputs = false;
+    c->mic = false;
+    c->micVolume = 100;
+    c->gameVolume = 20;
+    c->micFilter = true;
     c->prepProfile = false;
     snprintf(c->replayHotkey, sizeof(c->replayHotkey), "X+SELECT");   /* the module's default too */
     c->shots = true;
@@ -133,6 +137,16 @@ void config_load(Config *c)
             c->mainBottom = strcasecmp(v, "bottom") == 0;
         else if (strcasecmp(line, "inputs") == 0)
             c->inputs = strcasecmp(v, "off") != 0;
+        else if (strcasecmp(line, "mic") == 0)
+            c->mic = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(line, "mic_volume") == 0) {
+            const int r = atoi(v);
+            c->micVolume = r == 50 || r == 100 || r == 150 || r == 200 ? r : 100;
+        } else if (strcasecmp(line, "game_volume") == 0) {
+            const int r = *v >= '0' && *v <= '9' ? atoi(v) : -1;
+            c->gameVolume = r == 0 || r == 10 || r == 20 || r == 50 || r == 100 ? r : 20;
+        } else if (strcasecmp(line, "mic_filter") == 0)
+            c->micFilter = strcasecmp(v, "off") != 0;
         else if (strcasecmp(line, "mp4_inputs") == 0)
             c->mp4Inputs = strcasecmp(v, "on") == 0;
         else if (strcasecmp(line, "prep_profile") == 0)

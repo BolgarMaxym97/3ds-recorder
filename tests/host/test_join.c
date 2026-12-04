@@ -365,6 +365,60 @@ static void recover(void)
     free(b.bytes);
 }
 
+/* The voice (R3DV): its records move with the rest, and the joined file says it has one when either part
+   does (a recording paused by HOME goes on with the microphone, or only one part had it). */
+static void voice(void)
+{
+    for (int k = 1; k < 4; k++) {   /* 1: the first has the voice, 2: the next, 3: both */
+        clean();
+        Rec a = make(R3D_MODE_FULL_BOTH, 2, 1000, 1), b = make(R3D_MODE_FULL_BOTH, 2, 9000, 1);
+        Rec *parts[2] = {&a, &b};
+        uint32_t voiceB = 0;
+        for (int i = 0; i < 2; i++) {
+            if (!(k & (1 << i)))
+                continue;
+            Rec *r = parts[i];
+            r->size -= 32;   /* the R3DE goes back after the voice */
+            uint8_t end[32];
+            memcpy(end, r->bytes + r->size, 32);
+            for (uint32_t t = 80000; t < 2000000u; t += 31250u) {
+                put(r, R3D_MAGIC_VOICE, 512, t, R3D_STREAM_VOICE);
+                voiceB += i == 1;
+            }
+            r->bytes = realloc(r->bytes, r->size + 32);
+            memcpy(r->bytes + r->size, end, 32);
+            r->size += 32;
+            R3dFileHeader h;
+            memcpy(&h, r->bytes, 32);
+            h.flags |= R3D_FILE_VOICE;
+            memcpy(r->bytes, &h, 32);
+        }
+        save(&a, A);
+        save(&b, B);
+        CHECK(r3d_join(A, B, P, 0, NULL, NULL) == JOIN_OK);
+        uint64_t n = 0;
+        uint8_t *j = load(P, &n);
+        R3dFileHeader h;
+        memcpy(&h, j, 32);
+        CHECK(h.flags & R3D_FILE_VOICE);
+        /* the next part's voice: as many records, all after the first part's end */
+        uint32_t seen = 0, late = 0;
+        for (uint64_t at = a.size - 32; at + 16 <= n - 32;) {
+            R3dRecHeader rh;
+            memcpy(&rh, j + at, 16);
+            if (rh.magic == R3D_MAGIC_VOICE) {
+                seen++;
+                late += rh.timeUs > a.lastUs + JOIN_GAP_US;
+            }
+            at += 16 + (is_video(rh.magic) && rh.magic != R3D_MAGIC_FRAME ? (rh.len + 15u) & ~15u : rh.len);
+        }
+        CHECK(seen == voiceB && late == voiceB);
+        free(j);
+        free(a.bytes);
+        free(b.bytes);
+    }
+}
+
 int main(void)
 {
     joined_ok();
@@ -372,6 +426,7 @@ int main(void)
     stopped();
     recover();
     tight();
+    voice();
     clean();
     if (!g_fail)
         printf("test_join: ok\n");

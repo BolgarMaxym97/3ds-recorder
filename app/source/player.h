@@ -24,6 +24,8 @@ void player_stop(void);
 void player_toggle_pause(void);
 void player_seek(s64 targetMs);         /* clamped to the recording */
 void player_set_mute(bool mute);
+/* The voice in a recording that has one (mic_volume, game_volume, mic_filter): from the next start or seek */
+void player_set_voice(int micPct, int gamePct, bool filter);
 
 bool player_paused(void);
 bool player_ended(void);

@@ -39,6 +39,7 @@ as it is (400 × 480), only cut shorter.* More, as they came out:
 - **Replay** keeps the last moments all the time (15 s to 5 min), so something that already happened can still be
   saved as a clip — or, with **Record From Replay** on, a recording you start late begins with those moments.
 - Keeps **the buttons you press** with each recording: the video can show them beside the bottom screen.
+- Records **your voice** from the console's microphone if you want, to talk over the game (off at first).
 - The console turns each recording into a small **MP4**, and you get it on your phone by scanning a QR code. No PC,
   no capture card.
 
@@ -100,7 +101,8 @@ red three times — something went wrong (usually a full SD card), open the app 
 - **Recording:** frame rate (15 / 20 / 30 fps; New 3DS also 45 / 60, every frame of a 60 fps game), screens (both, top, bottom), Main Screen (the one the game is played
   on keeps its frames first), Bottom Screen FPS (record a still bottom screen less often, so the top one gets more of
   the console), quality, sound.
-- **Recorder:** the two hotkeys (recording, Replay clip), Replay Length, Record Buttons, the LED, Launch On Startup.
+- **Recorder:** the two hotkeys (recording, Replay clip), Replay Length, Microphone (your voice over the game: on / off,
+  voice and game volume, noise filter), Record Buttons, the LED, Launch On Startup.
 - **App:** Convert To MP4 (automatically, or only the recording you download), Buttons In Video, Work With Lid Closed,
   Share Statistics, Test SD Card (is the card fast enough?), Uninstall recorder.
 - **Language:** English, Українська, Deutsch, Español, Français, Italiano, Português (Brazil), 日本語, 简体中文,

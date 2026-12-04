@@ -44,12 +44,14 @@ static const Rect BACK_BTN = {12, 10, 22, 22};
 /* Settings: the groups (SCR_SETTINGS), each one's rows (SCR_SETGROUP), the language list (SCR_LANG) */
 enum { ROW_FPS, ROW_SCREENS, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_HOTKEY, ROW_LED, ROW_AUTOSTART, ROW_CONVERT,
        ROW_LID, ROW_STATS, ROW_UNINSTALL, ROW_MAIN_SCREEN, ROW_REPLAY_LEN, ROW_INPUTS, ROW_MP4_INPUTS, ROW_SDTEST, ROW_UPDATES,
-       ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS, ROW_GAL_DAYS, ROW_REC_FROM_REPLAY, ROW_COUNT };
+       ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS, ROW_GAL_DAYS, ROW_REC_FROM_REPLAY,
+       ROW_MIC, ROW_MIC_ON, ROW_MIC_VOL, ROW_GAME_VOL, ROW_MIC_FILTER, ROW_COUNT };
 /* Redesign 2.0: a page per mode (the gear on its Home card opens the same page), LED, App, Language */
-enum { GRP_RECORDING, GRP_REPLAY, GRP_SHOTS, GRP_LEDS, GRP_APP, GRP_LANG, GRP_COUNT };
-#define GROUP_MAX 9
+/* GRP_MIC: Recording → Microphone, a page under a row (not on the groups' list) */
+enum { GRP_RECORDING, GRP_REPLAY, GRP_SHOTS, GRP_LEDS, GRP_APP, GRP_LANG, GRP_COUNT, GRP_MIC = GRP_COUNT, GRP_PAGES };
+#define GROUP_MAX 10
 
-static const int GROUP_N[GRP_LANG] = {9, 4, 3, 0, 8};   /* (LED: its own screen, LED Studio) */
+static const int GROUP_N[GRP_PAGES] = {10, 4, 3, 0, 8, 0, 4};   /* (LED: its own screen, LED Studio; Language: a list) */
 
 static const Rect SET_BACK = {10, 6, 21, 21};
 
@@ -58,7 +60,7 @@ enum { HK_STEP_REC, HK_STEP_REPLAY, HK_STEP_SHOT, HK_STEPS };
 
 /* Help topics: 10 fill the list (y 34-238). With more (the support topic) the rows get a little
    tighter so 10 and a half show: the cut row says there is more below. The list scrolls by pixels. */
-#define HELP_TOPICS 12
+#define HELP_TOPICS 13
 
 /* Home focus: 0 the Recorder card (its switch, or Stop while recording), 5 the Replay card (its
    switch), 6 / 7 their gears, 1-3 Gallery / Help / Settings, 8 the update bar, 9 / 10 the

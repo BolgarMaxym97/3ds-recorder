@@ -742,6 +742,14 @@ void prepare_set_inputs(bool on)
     g_inputs = on;
 }
 
+static volatile int g_micPct = 100, g_gamePct = 20;
+static volatile bool g_micFilter = true;
+
+void prepare_set_voice(int micPct, int gamePct, bool filter)
+{
+    g_micPct = micPct, g_gamePct = gamePct, g_micFilter = filter;
+}
+
 static volatile bool g_profile;   /* prep_profile */
 
 void prepare_set_profile(bool on)
@@ -878,7 +886,7 @@ static void tune(PrepJob *job, Tune *t, const char *name)
 static void thread_main(void *arg)
 {
     (void)arg;
-    PrepOptions opt = {0, 0, now_us, sleep_us, g_slicer ? 2 : 1, run_jobs, NULL, 0, 0, NULL, 0};
+    PrepOptions opt = {0, 0, now_us, sleep_us, g_slicer ? 2 : 1, run_jobs, NULL, 0, 0, NULL, 0, 100, 20, 1};
     PrepJob *job = NULL;
     char name[20] = "";
     u64 scanned = 0, clipLook = 0, joinLook = 0;
@@ -928,6 +936,7 @@ static void thread_main(void *arg)
                 prepare_path(src, sizeof(src), name, "rpl");
             base_of(base, sizeof(base), name);
             opt.inputs = g_inputs;   /* Buttons In Video, as it is when the job opens */
+            opt.micPct = g_micPct, opt.gamePct = g_gamePct, opt.voiceClean = g_micFilter;   /* (a job made with others starts over) */
             opt.profile = g_profile;
             opt.ticks = ticks;
             opt.ticksPerMs = SYSCLOCK_ARM11 / 1000;

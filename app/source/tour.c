@@ -13,7 +13,7 @@ static const Str TOUR_MSG[] = {
     S_MSG_REPLAY_WRITE, S_MSG_REPLAY_SPACE, S_MSG_BOTTOM_BOTH, S_MSG_MAIN_BOTH, S_SDT_BUSY, S_DELETED, S_DEL_FAILED,
 };
 #define TOUR_N_MSG ((int)(sizeof(TOUR_MSG) / sizeof(*TOUR_MSG)))
-#define TOUR_ROWS (GROUP_MAX * GRP_LANG)   /* every row of every group in focus (its note on the top screen) */
+#define TOUR_ROWS (GROUP_MAX * GRP_PAGES)   /* every row of every group in focus (its note on the top screen) */
 enum { TS_SDT_IDLE, TS_SDT_RUN, TS_SDT_GOOD, TS_SDT_OK, TS_SDT_SLOW, TS_SDT_FAILED, TS_SDT_N };
 /* the update screen in each state, then the panel and Settings with an update waiting */
 static const struct { const char *name; UpdPhase phase; UpdCheck check; UpdError error; Screen screen; } TOUR_UPD[] = {
@@ -98,6 +98,7 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
             return 1;   /* no such row: a frame, no picture worth keeping (named as a repeat) */
         a->cfg.recFromReplay = g == GRP_REPLAY && row == 3;   /* its last row: Replay on, the row on */
         a->cfg.replay = a->cfg.recFromReplay;
+        a->cfg.mic = g == GRP_MIC;   /* its page with the microphone on (Recording's row says so too) */
         a->setGroup = g;
         go(a, SCR_SETGROUP, row);
         snprintf(name, cap, "group-%d-%d", g + 1, row + 1);

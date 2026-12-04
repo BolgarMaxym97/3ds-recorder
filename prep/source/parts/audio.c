@@ -122,6 +122,8 @@ static int audio_push(PrepJob *j, const int16_t *pcm, uint32_t n)
     const float b0 = (float)e->b0, b1 = (float)e->b1, b2 = (float)e->b2, a1 = (float)e->a1, a2 = (float)e->a2;
     float z1[2] = {(float)e->z1[0], (float)e->z1[1]}, z2[2] = {(float)e->z2[0], (float)e->z2[1]};
     int r = 0;
+    VoiceMix *const mix = j->voice ? &j->s.mix : NULL;
+    const float gameVol = mix ? (float)mix->gameQ / 4096.f : 1.f, micVol = mix ? (float)mix->micQ / 4096.f : 0.f;
     for (uint32_t i = 0; i < n && !r; i++) {
         float o[2];
         for (int ch = 0; ch < 2; ch++) {
@@ -131,11 +133,38 @@ static int audio_push(PrepJob *j, const int16_t *pcm, uint32_t n)
             z2[ch] = b2 * x - a2 * y;
             o[ch] = y;
         }
+        if (mix) {
+            const float m = (float)voice_take(mix) * micVol;
+            o[0] = (float)voice_soft((int32_t)(o[0] * gameVol + m));
+            o[1] = (float)voice_soft((int32_t)(o[1] * gameVol + m));
+        }
         r = resample_in(j, o[0], o[1]);
     }
     e->z1[0] = z1[0], e->z1[1] = z1[1], e->z2[0] = z2[0], e->z2[1] = z2[1];
     j->st.pcmMs += ms_since(j, t0);
     return r ? PREP_ERROR : 0;
+}
+
+/* One R3DV record: waits in State.mix for the game's sound, which gets silence when it has none. */
+static int voice_record(PrepJob *j, const R3dRecHeader *h, const int16_t *pcm)
+{
+    State *s = &j->s;
+    const uint32_t pad = voice_due(&s->mix, s->ap.out, h->timeUs);
+    if (pad) {
+        uint32_t t = 0;
+        if (s->haveLast) {
+            int16_t tail[320];
+            t = audio_tail(s->lastPcm, 160, pad, tail);
+            if (audio_push(j, tail, t))
+                return PREP_ERROR;
+        }
+        if (audio_push(j, NULL, pad - t))
+            return PREP_ERROR;
+        s->ap.out += pad;
+        s->haveLast = 0;
+    }
+    voice_add(&s->mix, h->timeUs, pcm, h->cols, h->srcFormat + 1u);
+    return 0;
 }
 
 /* One R3DA frame (160 samples), placed on the timeline as r3dconv does. */

@@ -36,6 +36,10 @@ typedef struct {
     bool mainBottom;  /* main_screen=bottom: with both screens, the bottom one keeps its frames first */
     bool inputs;      /* inputs=on (the default): the recorder keeps the buttons pressed (R3DI) */
     bool mp4Inputs;   /* mp4_inputs=on: the console's MP4s show them (prepare.c) */
+    bool mic;         /* mic=on (2.1, off by default): the module keeps the player's voice in recordings (R3DV) */
+    int micVolume;    /* mic_volume: the voice in the player and the MP4s, percent (50, 100, 150, 200; voice_mix.h) */
+    int gameVolume;   /* game_volume: the game next to it, percent (0, 10, 20, 50, 100); only with a voice */
+    bool micFilter;   /* mic_filter=on (the default): the voice's noise filter (voice_clean.h) */
     bool prepProfile; /* prep_profile=on (by hand): the H.264 encoder's stages in app.log (prepare.c) */
     char replayHotkey[48]; /* replay_hotkey: saves them as a clip, e.g. X+SELECT */
     bool autostart;   /* autostart=on: the recorder starts with the console (the module sets it up: sysmod AutoApply) */

@@ -95,6 +95,7 @@ ol { margin: 6px 0 0; padding-left: 20px; }
 .presets button .spec { font-style: normal; color: var(--soft); font-size: 12px; font-weight: 600; }
 .presets button.on { border-color: var(--text); }
 .presets button:disabled { opacity: .4; cursor: default; }
+.opt.off { opacity: .4; pointer-events: none; }
 .nopc { color: var(--warn); font-size: 13px; display: block; margin-bottom: 6px; }
 .vhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
 .vhead small { color: var(--muted); font-size: 13px; }
@@ -135,6 +136,13 @@ ol { margin: 6px 0 0; padding-left: 20px; }
     <small data-t="smoothHint"></small>
     <div class="opt"><b data-t="optAudio"></b>
       <div class="seg" id="eq"><button data-v="1" data-t="eqOn"></button><button data-v="0" data-t="eqOff"></button></div></div>
+    <div class="opt"><b data-t="optMic"></b>
+      <div class="seg" id="mic"><button data-v="0" data-t="smOff"></button><button data-v="50">50%</button><button data-v="100">100%</button><button data-v="150">150%</button><button data-v="200">200%</button></div></div>
+    <div class="opt" id="gameRow"><b data-t="optGame"></b>
+      <div class="seg" id="game"><button data-v="0">0%</button><button data-v="10">10%</button><button data-v="20">20%</button><button data-v="50">50%</button><button data-v="100">100%</button></div></div>
+    <div class="opt" id="cleanRow"><b data-t="optClean"></b>
+      <div class="seg" id="clean"><button data-v="0" data-t="smOff"></button><button data-v="1" data-t="smOn"></button></div></div>
+    <small data-t="voiceHint"></small>
     <small><span data-t="pcTool"></span> <a href="https://github.com/BolgarMaxym97/3ds-recorder/blob/main/docs/pc-converter.md" target="_blank" rel="noopener" data-t="pcToolLink"></a></small>
   </div>
   <div class="note info" data-t="privacy"></div>

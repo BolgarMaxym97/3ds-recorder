@@ -359,6 +359,7 @@ static bool StartRecordingAs(bool replay)
     g_appSwapSeen = false;
 
     InputStart(g_cfg.inputs && !g_cfg.audioDebug);
+    MicStart(g_cfg.mic && !replay && !g_cfg.audioDebug);
     R3dFileHeader *fh = (R3dFileHeader *)g_ring;
     memset(fh, 0, sizeof(*fh));
     fh->magic = R3D_MAGIC_FILE;
@@ -366,8 +367,8 @@ static bool StartRecordingAs(bool replay)
     fh->isNew3ds = isN3ds != 0;
     fh->mode = !g_cfg.bottom ? R3D_MODE_FULL_TOP : !g_cfg.top ? R3D_MODE_FULL_BOTTOM : R3D_MODE_FULL_BOTH;
     fh->fps = (u8)g_cfg.fps;
-    fh->audioRate = g_aq ? R3D_AUDIO_RATE_MHZ : 0;
-    fh->flags = g_inOn ? R3D_FILE_INPUT : 0;
+    fh->audioRate = g_aq || g_micOpen ? R3D_AUDIO_RATE_MHZ : 0;   /* the voice alone: the readers put the game's silence in */
+    fh->flags = (g_inOn ? R3D_FILE_INPUT : 0) | (g_micOpen ? R3D_FILE_VOICE : 0);
     g_recStartMs = osGetTime();
     fh->startTimeMs = g_recStartMs;
     g_fileHdr = *fh;
@@ -385,6 +386,7 @@ static bool StartRecordingAs(bool replay)
             stages);
     g_writerActive = true;
     g_recording = true;
+    MicGo();
     g_batStart = BatteryNow();   /* after the capture began: the MCU's answer is no part of the start */
     g_shared.ringKb = g_ringSize / KB;
     g_shared.sysFreeKb = osGetMemRegionFree(MEMREGION_SYSTEM) / KB;

@@ -25,6 +25,10 @@
  *     R3DI  button presses (version 7): `cols` R3dInputSample (8 bytes each), screen =
  *           R3D_STREAM_INPUT, len padded to 16. A sample is the state from timeUs + dtMs on,
  *           until the next one; written when the state changes.
+ *     R3DV  the microphone (since 2.1, still version 7: older readers step over it): `cols` mono
+ *           PCM16 samples (a multiple of 256) at R3D_AUDIO_RATE_MHZ / (srcFormat + 1), timeUs = the first one's time,
+ *           screen = R3D_STREAM_VOICE. In the file it is 80 ms ahead of the R3DA records, so that a
+ *           reader mixes as it reads (tools/r3dconv/voice_mix.h).
  *     R3DE  end of a properly closed recording, the file's last record: an
  *           R3dEndInfo (len 16), timeUs = the recording's length. Readers take it
  *           from the file's last 32 bytes; a file without it was cut off.
@@ -53,12 +57,14 @@
 #define R3D_MAGIC_DSPMEM 0x4D443352u   /* "R3DM" */
 #define R3D_MAGIC_END    0x45443352u   /* "R3DE" */
 #define R3D_MAGIC_INPUT  0x49443352u   /* "R3DI" */
+#define R3D_MAGIC_VOICE  0x56443352u   /* "R3DV" */
 
 #define R3D_VERSION      7u   /* 5: R3DQ and R3DH frames, bottom-screen-only mode; 6: R3DC frames;
                                  7: R3DI button presses, unknown record types skipped */
 #define R3D_STREAM_AUDIO  2u
 #define R3D_STREAM_DSPMEM 3u
 #define R3D_STREAM_INPUT  4u
+#define R3D_STREAM_VOICE  5u
 /* DSP output: 268111856 / 8192 Hz, 160 samples per DSP frame */
 #define R3D_AUDIO_RATE_MHZ 32728498u
 #define R3D_SCREEN_KEY   0x40u
@@ -82,6 +88,7 @@ typedef struct {
 } R3dEndInfo;
 
 #define R3D_FILE_CLIP  1u   /* a replay clip (the last seconds), made by r3d_unwrap: galleries label it */
+#define R3D_FILE_VOICE 4u   /* the recorder kept the microphone (R3DV records) */
 #define R3D_FILE_INPUT 2u   /* the recorder kept the buttons (R3DI records), even if none were pressed */
 
 /* One R3DI sample: the buttons, the Circle Pad and the touch screen from timeUs + dtMs on. */
@@ -97,6 +104,7 @@ enum {
     R3D_KEY_RIGHT = 1u << 4, R3D_KEY_LEFT = 1u << 5, R3D_KEY_UP = 1u << 6, R3D_KEY_DOWN = 1u << 7,
     R3D_KEY_R = 1u << 8, R3D_KEY_L = 1u << 9, R3D_KEY_X = 1u << 10, R3D_KEY_Y = 1u << 11,
 };
+#define R3D_VOICE_MAX 1024u /* samples in one R3DV record (the recorder writes 256) */
 #define R3D_INPUT_MAX 64u   /* samples in one R3DI record */
 
 /* mode: what the file holds */

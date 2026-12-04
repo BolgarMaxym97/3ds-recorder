@@ -3,6 +3,7 @@
 // Usage: node tests/web/make-r3d.mjs <out.r3d> [--mode both|top|bottom] [--secs 8] [--fps 15] [--no-audio] [--inputs] [--unknown]
 //   --inputs: button presses (R3DI, version 7): each button in turn for half a second, the stick in a circle,
 //             a touch moving across the bottom screen in every other second
+//   --voice: a 1 kHz microphone tone (R3DV), gone from 3 s to 3.5 s; --quiet: no game sound from 2 s to 5 s
 //   --unknown: a record of a type the readers do not know (they must step over it) every second
 //   --still: the picture stays the same from 2 s to 4 s (a menu): the console's MP4 holds it
 //   --refresh: frames every second refresh of 59.83 Hz (33426 us, as the console captures a 60 fps game)
@@ -18,29 +19,31 @@ const secs = Number(opt('--secs', 8));
 const fps = Number(opt('--fps', 15));
 const audio = !argv.includes('--no-audio');
 const inputs = argv.includes('--inputs'), unknown = argv.includes('--unknown'), still = argv.includes('--still');
+const voice = argv.includes('--voice'), quiet = argv.includes('--quiet');
 const refresh = argv.includes('--refresh'), lagOpt = opt('--bottom-lag', '1000');
 const bottomLag = (n) => lagOpt === 'mixed' ? [1000, 25000, 16713, 3000][n % 4] : Number(lagOpt);
 const RATE_MHZ = 32728498;
-const M = { FILE: 0x42443352, FRAME: 0x46443352, AUDIO: 0x41443352, END: 0x45443352, INPUT: 0x49443352, UNKNOWN: 0x5a443352 };
+const M = { FILE: 0x42443352, FRAME: 0x46443352, AUDIO: 0x41443352, END: 0x45443352, INPUT: 0x49443352, VOICE: 0x56443352, UNKNOWN: 0x5a443352 };
 const KEY = 0x40;
 
 const parts = [];
 const head = Buffer.alloc(32);
 head.writeUInt32LE(M.FILE, 0);
-head.writeUInt32LE(inputs || unknown ? 7 : 6, 4);
+head.writeUInt32LE(inputs || unknown || voice ? 7 : 6, 4);
 head.writeUInt8(0, 16);
 head.writeUInt8(mode, 17);
 head.writeUInt8(fps, 18);
-head.writeUInt8(inputs ? 2 : 0, 19);
-head.writeUInt32LE(audio ? RATE_MHZ : 0, 20);
+head.writeUInt8((inputs ? 2 : 0) | (voice ? 4 : 0), 19);
+head.writeUInt32LE(audio || voice ? RATE_MHZ : 0, 20);
 parts.push(head);
 
-function rec(magic, payload, timeUs, screen, cols) {
+function rec(magic, payload, timeUs, screen, cols, src = 0) {
   const h = Buffer.alloc(16);
   h.writeUInt32LE(magic, 0);
   h.writeUInt32LE(payload.length, 4);
   h.writeUInt32LE(timeUs >>> 0, 8);
   h.writeUInt8(screen, 12);
+  h.writeUInt8(src, 13);
   h.writeUInt16LE(cols, 14);
   parts.push(h, payload);
   if (payload.length & 15) parts.push(Buffer.alloc(16 - (payload.length & 15)));
@@ -72,12 +75,27 @@ function picture(cols, n, hue) {
 }
 
 const rateHz = RATE_MHZ / 1000;
-let audioFrame = 0;
+let audioFrame = 0, voiceRec = 0;
+// the recorder's clock: its microseconds run 268.111856 / 268 fast
+const voiceUs = (i) => Math.floor((i * 256 * 16384) / 268);
+function voiceUntil(us) { // as sysmod/source/parts/mic.c writes them: before the game's sound of the time
+  for (; voice && voiceUs(voiceRec) <= us; voiceRec++) {
+    const t = voiceUs(voiceRec);
+    if (t >= 3e6 && t < 3.5e6) continue;
+    const pcm = Buffer.alloc(512);
+    for (let i = 0; i < 256; i++)
+      pcm.writeInt16LE(Math.round(6000 * Math.sin((2 * Math.PI * 1000 * (voiceRec * 256 + i) * 2) / rateHz)), i * 2);
+    rec(M.VOICE, pcm, t, 5, 256, 1);
+  }
+}
 const frames = secs * fps;
 for (let n = 0; n < frames; n++) {
   const timeUs = refresh ? n * 2 * 16713 : Math.round((n * 1e6) / fps);
   // the tone up to this picture's time, 160 samples per record
   while (audio && (audioFrame * 160 * 1e6) / rateHz < timeUs) {
+    const at = Math.round((audioFrame * 160 * 1e6) / rateHz);
+    voiceUntil(at + 80000);
+    if (quiet && at >= 2e6 && at < 5e6) { audioFrame++; continue; }
     const pcm = Buffer.alloc(640);
     for (let i = 0; i < 160; i++) {
       const v = Math.round(8000 * Math.sin((2 * Math.PI * 440 * (audioFrame * 160 + i)) / rateHz));
@@ -87,6 +105,7 @@ for (let n = 0; n < frames; n++) {
     rec(M.AUDIO, pcm, Math.round((audioFrame * 160 * 1e6) / rateHz), 0, 160);
     audioFrame++;
   }
+  voiceUntil(audio && !quiet ? timeUs : timeUs + 80000);
   if (inputs) {
     const st = inputAt(timeUs), key = JSON.stringify(st);
     if (key !== lastIn) {
