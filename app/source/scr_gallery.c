@@ -302,7 +302,9 @@ void update_gallery(App *a, const Input *in)
             a->galAutoPlay = false;
             play = it->readable && !gal_is_shot(it);
         }
-        if (play && it && it->info && it->readable) {
+        /* not while a deletion runs: the player (or the phone) would hold the file it is deleting,
+           and the delete fails ("Could not delete", field logs 2026-12-04: X, then A on the same one) */
+        if (play && it && it->info && it->readable && !a->galDeleting) {
             GalItem copy = *it;
             gal_unlock();
             if (gal_is_shot(&copy))
@@ -315,7 +317,7 @@ void update_gallery(App *a, const Input *in)
             a->galConfirm = true;
             a->galConfirmFocus = 0;
         }
-        if ((d & KEY_Y) && it && it->info && it->readable) {
+        if ((d & KEY_Y) && it && it->info && it->readable && !a->galDeleting) {
             GalItem copy = *it;
             gal_unlock();
             if (gal_is_shot(&copy))
