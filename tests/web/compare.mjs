@@ -40,6 +40,10 @@ const vid = createHash('md5'), aud = createHash('md5');
 let w = 0, h = 0, frames = 0, samples = 0, fps = 30, inLayout = null, worst = 0;
 const ref = withInputs ? Buffer.concat(refRaw) : null;
 const t0 = Date.now();
+function endOf(d) { // the end record (the last 32 bytes), as R3D.probeEnd reads it
+  const e = d.subarray(d.length - 32);
+  return d.length >= 64 && e.readUInt32LE(0) === 0x45443352 && e.readUInt32LE(4) === 16 ? e.readUInt32LE(8) : 0;
+}
 const c = new R3D.Converter({
   onHeader: (hd) => { w = hd.width; h = hd.height; fps = hd.fps; inLayout = R3DInputs.layout(R3DInputs.screensFor(hd, 'auto')); },
   onFrame: (rgba, i) => {
@@ -57,7 +61,7 @@ const c = new R3D.Converter({
     frames++;
   },
   onAudio: (s) => { aud.update(Buffer.from(s.buffer, s.byteOffset, s.byteLength)); samples += s.length / 2; },
-}, { eq: !noEq });
+}, { eq: !noEq, endUs: endOf(readFileSync(file)) }); // as the page: a closed recording's length is known
 const data = readFileSync(file);
 let seed = 12345;
 for (let p = 0; p < data.length;) {

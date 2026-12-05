@@ -40,6 +40,8 @@ typedef struct {
     char head[512];
     int headLen, headPos;
     Handle file;                    /* 0: body from memory */
+    bool viaRec;                    /* the file is rec's: read through it (a replay clip not copied yet is read as its .r3d) */
+    RecFile rec;
     u64 off, left;
     const u8 *body;                 /* page / JSON */
     u8 *ownBody;                    /* freed with the request */
@@ -73,6 +75,7 @@ static char g_info[160];           /* "lang":..,"version":..,"console":.. (into 
 static char g_token[SRV_TOKEN_LEN + 1];   /* the key in the QR address (srvtoken.h), new each app start */
 static u32 g_refused;                     /* requests without it, this start */
 static char g_offer[32];           /* the one recording served */
+static u32 g_addr;                 /* the address the server is at (gethostid at its start) */
 static char g_shot[2][96];         /* or a screenshot's files (2.1): SD paths, "" none */
 /* speed: bytes sent per 250 ms slot, over the last 3 s */
 static u32 g_slots[12];
@@ -142,6 +145,7 @@ static void close_client(Client *c)
     if (c->file)
         FSFILE_Close(c->file);
     c->file = 0;
+    c->viaRec = false;
     free(c->ownBody);
     c->ownBody = NULL;
     c->body = NULL;
@@ -160,6 +164,7 @@ static void finish_client(Client *c)
     if (c->file)
         FSFILE_Close(c->file);
     c->file = 0;
+    c->viaRec = false;
     free(c->ownBody);
     c->ownBody = NULL;
     c->body = NULL;
@@ -327,13 +332,25 @@ static void serve_recording(Client *c, const char *name)
     const bool mp4 = valid_name(name) && strcmp(name + 15, ".mp4") == 0;
     const bool offered = mp4 ? strncmp(name, g_offer, 15) == 0 && prepare_state(g_offer, NULL) == PS_READY
                              : strcmp(name, g_offer) == 0;
-    if (!valid_name(name) || !offered ||
-        R_FAILED(FSUSER_OpenFile(&c->file, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0))) {
+    bool opened = false;
+    c->viaRec = false;
+    if (valid_name(name) && offered) {
+        if (mp4)
+            opened = R_SUCCEEDED(FSUSER_OpenFile(&c->file, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0));
+        else if (recfile_open(&c->rec, name)) {   /* a .r3d, or a replay clip still a .rpl: read as its .r3d */
+            opened = c->viaRec = true;
+            c->file = c->rec.f;   /* closed with the request */
+            size = c->rec.clip.size;
+        }
+    }
+    if (!opened) {
         c->file = 0;
+        c->viaRec = false;
         send_text(c, "404 Not Found", "text/plain", strdup("not found"));
         return;
     }
-    FSFILE_GetSize(c->file, &size);
+    if (mp4)
+        FSFILE_GetSize(c->file, &size);
     u64 from, to;
     bool partial;
     if (!parse_range(c->req, size, &from, &to, &partial)) {
@@ -341,6 +358,7 @@ static void serve_recording(Client *c, const char *name)
         snprintf(extra, sizeof(extra), "Content-Range: bytes */%llu\r\n", (unsigned long long)size);
         FSFILE_Close(c->file);
         c->file = 0;
+        c->viaRec = false;
         c->body = (const u8 *)"";
         c->left = 0;
         set_head(c, "416 Range Not Satisfiable", "text/plain", 0, extra);
@@ -354,7 +372,8 @@ static void serve_recording(Client *c, const char *name)
     c->err = 0;
     c->t0 = c->lastSend = osGetTime();
     if (from == 0) /* the first piece only */
-        app_log("srv: GET %s (%llu bytes)%s", name, (unsigned long long)size, partial ? "" : " whole");
+        app_log("srv: GET %s (%llu bytes)%s%s", name, (unsigned long long)size, partial ? "" : " whole",
+                c->viaRec && c->rec.clip.ring ? ", from its replay clip" : "");
     char extra[192];
     if (partial)
         snprintf(extra, sizeof(extra), "Accept-Ranges: bytes\r\nContent-Range: bytes %llu-%llu/%llu\r\n",
@@ -380,6 +399,7 @@ static void start_request(Client *c)
     char method[8] = "", path[1024] = "/";
     sscanf(c->req, "%7s %1023s", method, path);
     c->file = 0;
+    c->viaRec = false;
     c->body = NULL;
     c->ownBody = NULL;
     c->name[0] = 0;
@@ -426,6 +446,7 @@ static void start_request(Client *c)
         if (c->file)
             FSFILE_Close(c->file);
         c->file = 0;
+        c->viaRec = false;
         c->left = 0;
     }
 }
@@ -591,7 +612,13 @@ static void on_write(Client *c)
         if (c->bufPos == c->bufLen) {
             const u32 want = c->left < CHUNK ? (u32)c->left : CHUNK;
             u32 got = 0;
-            if (R_FAILED(FSFILE_Read(c->file, &got, c->off, c->buf, want)) || !got) {
+            if (c->viaRec)
+                got = recfile_read(&c->rec, c->off, c->buf, want);
+            else if (R_FAILED(FSFILE_Read(c->file, &got, c->off, c->buf, want)))
+                got = 0;
+            if (!got) {
+                if (c->viaRec)
+                    app_log("srv: %s could not be read at %llu", c->name, (unsigned long long)c->off);
                 close_client(c);
                 return;
             }
@@ -812,14 +839,15 @@ ServerState server_start(const char *name, const char *const *shot, const char *
     for (int i = 0; i < 10 && g_srv >= 0 && !(bound = bind(g_srv, (struct sockaddr *)&a, sizeof(a)) == 0); i++)
         svcSleepThread(300 * 1000 * 1000);
     if (g_srv < 0 || !bound || listen(g_srv, SRV_CLIENTS) < 0 || !a.sin_addr.s_addr) {
-        app_log("srv: socket %d, bound %d, address %08lX, errno %d", g_srv, bound, (unsigned long)a.sin_addr.s_addr,
-                errno);
+        app_log("srv: socket %d, bound %d, address %s, errno %d", g_srv, bound, a.sin_addr.s_addr ? "set" : "none",
+                errno);   /* not the address itself: app.log may go to the statistics */
         server_stop();
         g_stats.state = SRV_FAILED;
         return SRV_FAILED;
     }
     fcntl(g_srv, F_SETFL, fcntl(g_srv, F_GETFL, 0) | O_NONBLOCK);
-    struct in_addr ip = {(in_addr_t)gethostid()};
+    g_addr = (u32)gethostid();
+    struct in_addr ip = {(in_addr_t)g_addr};
     snprintf(g_stats.address, sizeof(g_stats.address), "http://%s:%d", inet_ntoa(ip), SRV_PORT);
     snprintf(g_stats.url, sizeof(g_stats.url), "%s/?f=%s&k=%s", g_stats.address, g_offer, g_token);
     g_quit = false;
@@ -835,6 +863,11 @@ ServerState server_start(const char *name, const char *const *shot, const char *
     }
     g_stats.state = SRV_RUNNING;
     return SRV_RUNNING;
+}
+
+bool server_address_same(void)
+{
+    return g_srv >= 0 && g_addr && (u32)gethostid() == g_addr;
 }
 
 void server_stop(void)

@@ -26,6 +26,8 @@ typedef struct {
     R3dFileHeader fh;      /* the recording's header (a clip's: startTimeMs its start, R3D_FILE_CLIP) */
     uint64_t size;         /* bytes to read through clip_read */
     int ring;              /* a replay clip */
+    uint32_t endUs;        /* the end record's time (the recording's length); 0: none, not closed
+                              (r3d_time_damaged) */
     /* the rest: a clip's */
     R3dRingInfo in;
     uint64_t from;         /* stream offset of its first record */

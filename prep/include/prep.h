@@ -71,6 +71,7 @@ typedef struct {
     uint32_t audioFrames;  /* AAC frames made by this job */
     uint32_t resumedFrom;  /* video frames that were already done when the job opened */
     uint32_t paramChanges; /* SPS / PPS different from the first ones, kept in their samples (expected 0) */
+    uint32_t damagedTimes; /* records whose time could not be right (r3d_time_damaged): kept at the time before */
     /* producer (ms) */
     double readMs, decodeMs, yuvMs, pcmMs, audioMs, checkpointMs, produceWaitMs, diskMs; /* diskMs: MP4 writes */
     /* consumer (ms) */

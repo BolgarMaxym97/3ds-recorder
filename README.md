@@ -42,6 +42,8 @@ as it is (400 × 480), only cut shorter.* More, as they came out:
 - Records **your voice** from the console's microphone if you want, to talk over the game (off at first).
 - The console turns each recording into a small **MP4**, and you get it on your phone by scanning a QR code. No PC,
   no capture card.
+- **Smooth 60** on the converter page: a small neural network in your browser makes the frames between the recorded
+  ones, so a 60 fps game looks as smooth as on the console ([guide](docs/guide.md)).
 
 ## What you need
 

@@ -287,8 +287,14 @@ static void ShotTick(ShotWait wait)
                 break;   /* HOME: not waited for; a starved converter: the recording's stop clears the slots anyway */
             svcSleepThread(1000 * 1000);
         }
-        if (wait != SHOT_POLL || g_shutdownSeen)   /* (going down: no DMA, no file) */
+        /* a recording's stop (SHOT_FINISH): the frames claimed by now still make the picture, the
+           press half a second before the stop is not lost; HOME, the exit, going down (no DMA, no
+           file) or a frame the converter did not finish: left out, said in the log */
+        const bool whole = (__atomic_load_n(&g_shotGot, __ATOMIC_ACQUIRE) & g_shotClaimed) == g_shotClaimed;
+        if (wait == SHOT_ABORT || g_shutdownSeen || !whole)
         {
+            Log("screenshot: left out (%s)", g_shutdownSeen ? "the console goes down" : wait == SHOT_ABORT ? "HOME or the exit"
+                                             : "a frame was not finished at the recording's stop");
             ShotRelease();
             return;
         }

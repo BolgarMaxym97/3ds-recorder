@@ -107,15 +107,29 @@ static void scan(void)
         return;
     static FS_DirectoryEntry e[16];
     u32 got = 0;
-    while (n < MAX_ENTRIES && R_SUCCEEDED(FSDIR_Read(dir, &got, 16, e)) && got > 0)
-        for (u32 i = 0; i < got && n < MAX_ENTRIES; i++) {
-            Entry *it = &found[n];
+    int oldest = -1;   /* full: the oldest one kept, which a newer one takes the place of */
+    while (R_SUCCEEDED(FSDIR_Read(dir, &got, 16, e)) && got > 0)
+        for (u32 i = 0; i < got; i++) {
+            Entry it;
             bool clip;   /* a replay clip is prepared as it is, under its recording's name */
-            if (!recfile_entry(&e[i], it->name, &clip))
+            if (!recfile_entry(&e[i], it.name, &clip))
                 continue;
-            it->state = PS_QUEUED;
-            it->permille = -1;
-            n++;
+            it.state = PS_QUEUED;
+            it.permille = -1;
+            /* more than MAX_ENTRIES on the card: the newest are kept (the folder's order is not the
+               time's once files were deleted; a new recording must not be left out) */
+            if (n < MAX_ENTRIES) {
+                found[n++] = it;
+                continue;
+            }
+            if (oldest < 0)
+                for (int k = oldest = 0; k < n; k++)
+                    if (strcmp(found[k].name, found[oldest].name) < 0)
+                        oldest = k;
+            if (strcmp(it.name, found[oldest].name) > 0) {
+                found[oldest] = it;
+                oldest = -1;
+            }
         }
     FSDIR_Close(dir);
     qsort(found, n, sizeof(Entry), cmp_newest);
@@ -235,7 +249,21 @@ static volatile int g_clips, g_clipPermille = -1;
 static volatile u32 g_clipsDone;
 
 u32 prepare_clips_done(void) { return g_clipsDone; }
-static char g_clipFailed[20];   /* not tried again this session */
+/* A failure (the card full or unreadable, a link it cannot use) is tried again after this long, not
+   only at the next start: room may have been made meanwhile */
+#define RETRY_MS (15u * 60u * 1000u)
+static char g_clipFailed[20];   /* not tried again for RETRY_MS */
+static u64 g_clipFailedAt;
+static void clip_failed(const char *name)
+{
+    snprintf(g_clipFailed, sizeof(g_clipFailed), "%s", name);
+    g_clipFailedAt = osGetTime();
+}
+/* still left alone (its failure is recent); any thread (only the prepare thread writes the name) */
+static bool clip_failed_now(const char *name, size_t n)
+{
+    return g_clipFailed[0] && osGetTime() - g_clipFailedAt < RETRY_MS && strncmp(name, g_clipFailed, n) == 0;
+}
 static char g_clipNow[20];      /* being copied ("yyyymmdd_hhmmss.r3d"); written under g_lock (the UI reads it) */
 static int g_clipFrom;          /* where this copy began or went on from, permille */
 static volatile bool g_clipNeeded;   /* a join waits for it: not put off for an MP4 */
@@ -279,7 +307,7 @@ static bool find_clip(char *name)
             for (; k + 1 < sizeof(it) && e[i].name[k]; k++)
                 it[k] = (char)e[i].name[k];
             it[k] = 0;
-            if (k != 19 || e[i].name[k] || strcmp(it, g_clipFailed) == 0)
+            if (k != 19 || e[i].name[k] || clip_failed_now(it, 20))
                 continue;   /* not ours (yyyymmdd_hhmmss.rpl), or could not be read */
             char rec[20];
             snprintf(rec, sizeof(rec), "%.15s.r3d", it);
@@ -320,7 +348,7 @@ static void unwrap_named(const char *name)
     prepare_path(dst, sizeof(dst), name, "r3d");
     if (exists(dst)) {   /* finished before, the clip only not removed */
         if (remove(src) != 0)
-            snprintf(g_clipFailed, sizeof(g_clipFailed), "%s", name);
+            clip_failed(name);
         g_clipsDone++;
         return;
     }
@@ -348,7 +376,7 @@ static void unwrap_named(const char *name)
                 (unsigned long long)((osGetTime() - t0) / 1000));
     else {
         r3d_unwrap_forget(part);
-        snprintf(g_clipFailed, sizeof(g_clipFailed), "%s", name);   /* the card is full, or cannot be read: next time */
+        clip_failed(name);   /* the card is full, or cannot be read: later */
         app_log("clip %s: could not be made into a recording (%d)", name, rc);
     }
     g_clipPermille = -1;
@@ -370,18 +398,33 @@ static bool unwrap_clip(void)
    (an applet, the lid, HOME in an extended-memory game) is joined to the session's first file
    (join.h). The module leaves "<next>.join" naming that file. */
 
-/* links not tried again this session (no room, the card, a link it cannot read): the gallery
+/* links not tried again for RETRY_MS (no room, the card, a link it cannot read): the gallery
    shows those continuations as recordings of their own */
 #define JOIN_FAILED_MAX 32
 static char g_joinFailed[JOIN_FAILED_MAX][20];   /* under g_lock */
+static u64 g_joinFailedAt[JOIN_FAILED_MAX];      /* tried again after RETRY_MS */
 static int g_joinFailedN;
 static volatile int g_joins, g_joinPermille = -1;
 
 static void join_fail(const char *next)
 {
     LightLock_Lock(&g_lock);
-    if (g_joinFailedN < JOIN_FAILED_MAX)
-        snprintf(g_joinFailed[g_joinFailedN++], 20, "%.19s", next);
+    const u64 now = osGetTime();
+    int i = 0;   /* its own slot, or one tried again since (RETRY_MS) */
+    while (i < g_joinFailedN && strcmp(g_joinFailed[i], next) != 0)
+        i++;
+    if (i == g_joinFailedN)
+        for (int k = 0; k < g_joinFailedN; k++)
+            if (now - g_joinFailedAt[k] >= RETRY_MS) {
+                i = k;
+                break;
+            }
+    if (i < JOIN_FAILED_MAX) {
+        snprintf(g_joinFailed[i], 20, "%.19s", next);
+        g_joinFailedAt[i] = now;
+        if (i == g_joinFailedN)
+            g_joinFailedN++;
+    }
     LightLock_Unlock(&g_lock);
 }
 
@@ -390,9 +433,10 @@ bool prepare_join_failed(const char *next)
     bool found = false;
     if (!g_thread)
         return false;
+    const u64 now = osGetTime();
     LightLock_Lock(&g_lock);
     for (int i = 0; i < g_joinFailedN && !found; i++)
-        found = strcmp(g_joinFailed[i], next) == 0;
+        found = strcmp(g_joinFailed[i], next) == 0 && now - g_joinFailedAt[i] < RETRY_MS;
     LightLock_Unlock(&g_lock);
     return found;
 }
@@ -564,7 +608,7 @@ static bool join_one(void)
     prepare_path(link, sizeof(link), next, "join");
     if (!is_rec_name(first) || strcmp(first, next) >= 0) {
         /* not a link the recorder writes (it names an earlier recording), or one read while it was
-           being written: left alone this session, kept apart */
+           being written: left alone for a while (RETRY_MS), kept apart */
         join_fail(next);
         kept_apart(next);
         app_log("join %s: the link names \"%s\": not now", next, first);
@@ -611,7 +655,7 @@ static bool join_one(void)
         prepare_path(clip, sizeof(clip), first, "rpl");
         char clipName[20];
         snprintf(clipName, sizeof(clipName), "%.15s.rpl", first);
-        if (exists(clip) && strcmp(clipName, g_clipFailed) != 0) {   /* its replay clip is copied now: the join needs a .r3d */
+        if (exists(clip) && !clip_failed_now(clipName, 20)) {   /* its replay clip is copied now: the join needs a .r3d */
             g_clips = 1;
             g_clipNeeded = true;
             unwrap_named(clipName);
@@ -989,6 +1033,9 @@ static void thread_main(void *arg)
                     (unsigned long)s->audioFrames, (unsigned long)s->resumedFrom, g_share, s->readMs, s->decodeMs,
                     s->yuvMs, s->pcmMs, s->audioMs, s->checkpointMs, s->produceWaitMs, s->diskMs, s->videoMs, s->writeMs,
                     s->consumeWaitMs);
+            if (s->paramChanges || s->damagedTimes)
+                app_log("prepare %s: SPS/PPS changed %lu times, %lu records at a time that cannot be (damaged, kept at the time before)",
+                        name, (unsigned long)s->paramChanges, (unsigned long)s->damagedTimes);
             /* what held the producer up: its time minus its work and its waits is the core it did not get */
             const double work = s->readMs + s->decodeMs + s->yuvMs + s->pcmMs + s->audioMs + s->checkpointMs;
             app_log("prepare %s: producer %.0f ms: work %.0f, waits %.0f for a free slot + %.0f for the encoder to "
@@ -1198,7 +1245,7 @@ bool prepare_clip_waits(const char *name)
     LightLock_Lock(&g_lock);
     const Entry *e = find(name);
     const bool paused = !g_auto && e && e->state == PS_QUEUED && e->permille >= 0 && strcmp(name, g_first) != 0;
-    const bool waits = !paused && strcmp(name, g_clipNow) != 0 && strncmp(name, g_clipFailed, 15) != 0;
+    const bool waits = !paused && strcmp(name, g_clipNow) != 0 && !clip_failed_now(name, 15);
     LightLock_Unlock(&g_lock);
     return waits;
 }

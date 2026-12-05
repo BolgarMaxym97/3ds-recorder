@@ -1,0 +1,4 @@
+shift-base:*vo-aacenc*
+signed-integer-overflow:*vo-aacenc*
+shift-exponent:*vo-aacenc*
+implicit-conversion:*vo-aacenc*

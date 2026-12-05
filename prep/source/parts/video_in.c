@@ -181,6 +181,16 @@ static int produce(PrepJob *j)
             j->haveEnd = 1;
             return produce_end(j);
         }
+        if (r3d_time_damaged(rh.timeUs, s->lastUs, j->clip.endUs)) {
+            j->st.damagedTimes++;
+            if (!clip_is_video(rh.magic) && (r3d_skippable(rh.magic, rh.len) || (rh.magic == R3D_MAGIC_AUDIO && rh.len <= 4096))) {
+                if (src_skip(j, rh.len))   /* sound, voice, buttons at a time that cannot be: left out */
+                    return produce_end(j);
+                s->srcOffset += sizeof(rh) + rh.len;
+                continue;
+            }
+            rh.timeUs = s->lastUs;   /* a frame stays: the next ones change its picture */
+        }
         if (rh.magic == R3D_MAGIC_AUDIO) {
             const uint32_t bytes = (uint32_t)rh.cols * 4u;
             if (rh.len < bytes || rh.len > 4096 || src_get(j, j->payload, rh.len))

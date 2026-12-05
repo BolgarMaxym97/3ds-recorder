@@ -183,6 +183,7 @@ static bool g_saveClip;      /* this stop of the replay buffer saves a clip (els
 static bool g_clipForRec;
 static u32  g_hoTailMs, g_hoClipMs;
 static bool g_replayFailed;  /* the card refused the buffer's writes: off until the settings are read again */
+static u32  g_clipSpanMs;     /* the saved clip's length, from its first key frame to the stop (its log line) */
 
 /* The replay buffer stops (its tail is on the card). A clip: the ring's header goes to the file's
    start and the file gets a recording's name with .rpl (the app makes the .r3d: r3d_unwrap); the
@@ -205,6 +206,7 @@ static bool CloseReplay(bool save, u64 endUs, char *name, u32 nameSize)
         info.endUs = (u32)endUs;
         info.file = g_fileHdr;
         info.file.startTimeMs = g_recStartMs + k.us / 1000u;
+        g_clipSpanMs = (u32)((endUs > k.us ? endUs - k.us : 0) / 1000u);
         u32 done = 0;
         ok = R_SUCCEEDED(FSFILE_Write(g_file, &done, 0, &info, sizeof(info), FS_WRITE_FLUSH)) && done == sizeof(info);
         if (ok)
@@ -479,6 +481,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     if (replay)
     {
         const u64 clipTick = Ticks();
+        g_clipSpanMs = 0;
         const bool clip = CloseReplay(saveClip, endUs, name, sizeof(name));
         g_hoClipMs = (u32)(TicksToUs64(Ticks() - clipTick) / 1000u);
         Log("replay buffer stopped: %lu s, %llu KB, frames %lu + %lu (%lu stored again), dropped %lu (ring full %lu, "
@@ -494,6 +497,11 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_batStart.pct, batEnd.pct, g_batStart.mv, batEnd.mv, g_batStart.charger || batEnd.charger ? ", ON THE CHARGER" : "",
             (u32)g_writeRc, clip ? "clip saved: " : saveClip ? "CLIP NOT SAVED" : "no clip",
             clip ? name : "", why);
+        /* New 3DS at 45 / 60 fps: the buffer's file is sized by the second (main.c ReplayBytesFor), not by
+           the fps, so a busy 60 fps clip may hold less than replay_sec: its real length, and the fps steps */
+        Log("replay: fps %lu set, %lu at the end (%lu steps down, %lu up); clip %lu.%lu s of %lu s asked",
+            g_cfg.fps, g_fpsCap, g_fpsLowered, g_fpsRaised, g_clipSpanMs / 1000u, g_clipSpanMs % 1000u / 100u,
+            g_replaySecNow);
         LogWriteGrow();
         if (clip)
         {

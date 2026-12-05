@@ -163,6 +163,7 @@ static u32 MicFade(u32 w)
 #define MIC_OUT_HZ     16364u
 static volatile bool g_micShare;         /* the thread may read the buffer */
 static volatile bool g_micInShare;       /* it does right now (MicShareClose waits for it) */
+static u16 g_micShareCnt;                /* MIC_CNT of the program whose buffer is mapped */
 static u32 g_micShareSize, g_micShareHz; /* the mapping, the program's rate */
 static u32 g_micShareLast, g_micShareSeen, g_micShareWidth, g_micShareUnsigned;
 static u64 g_micShareFrom;
@@ -288,7 +289,9 @@ static void MicPoll(void)
     if (!g_micMine)
     {
         __atomic_store_n(&g_micInShare, true, __ATOMIC_SEQ_CST);
-        if (__atomic_load_n(&g_micShare, __ATOMIC_SEQ_CST))
+        /* only while the program still samples as it did when its buffer was mapped: once it stops, it
+           may free the buffer before the main thread (MicStep) notices and unmaps it */
+        if (__atomic_load_n(&g_micShare, __ATOMIC_SEQ_CST) && (MIC_CNT & MIC_CNT_SET) == g_micShareCnt)
             MicSharePoll();
         else
             MicPad(0);
@@ -415,7 +418,7 @@ static void MicClose(void)
     g_micOpen = false;
     Log("microphone: %lu records, %lu lost (ring full), %lu overruns (memory), %lu (chip), %lu ms of silence put in, peak %lu, "
         "polls up to %lu us apart, switched on %lu times, given to a program %lu times", g_micRecords, g_micLost, g_micOverruns,
-        g_micFifoOver, g_micSilence * 1000u / 8182u, g_micPeak, g_micGapMax, g_micArms, g_micYields);
+        g_micFifoOver, (u32)((u64)g_micSilence * 1000u / 8182u), g_micPeak, g_micGapMax, g_micArms, g_micYields);
 }
 
 /* For the log, with mic=on, in a recording or not: who uses the microphone and for how long. HOME Menu
@@ -454,7 +457,6 @@ static void MicWatch(u16 cnt)
 
 /* Main thread: the buffer of the program that samples now, mapped for the mic thread. */
 static Handle g_micShareProc;
-static u16 g_micShareCnt;
 
 static Handle MicModule(void)
 {
@@ -468,8 +470,16 @@ static Handle MicModule(void)
         s64 tid = 0;
         if (R_FAILED(svcOpenProcess(&h, pids[i])))
             continue;
-        if (R_SUCCEEDED(svcGetProcessInfo(&tid, h, 0x10001)) && (u64)tid == 0x0004013000002002ull)
+        /* the mic module (0004013000002002; a New 3DS variant would have 2 in the low word's top nibble,
+           as autostart compares them) */
+        if (R_SUCCEEDED(svcGetProcessInfo(&tid, h, 0x10001)) && ((u64)tid & ~0xF0000000ull) == 0x0004013000002002ull)
+        {
+            static bool logged;
+            if (!logged)
+                Log("microphone share: mic module %016llX (pid %lu)", (u64)tid, pids[i]);
+            logged = true;
             return h;
+        }
         svcCloseHandle(h);
     }
     return 0;

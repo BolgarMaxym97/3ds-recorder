@@ -217,6 +217,21 @@ int main(int argc, char **argv)
         fprintf(stderr, "not a .r3d file\n");
         return 1;
     }
+    /* a closed recording's end record (its last 32 bytes): its time bounds the others (r3d_time_damaged) */
+    uint32_t endUs = 0, damaged = 0, latestUs = 0;
+    {
+        struct {
+            R3dRecHeader h;
+            R3dEndInfo e;
+        } end;
+        if (fseeko(f, -(off_t)sizeof(end), SEEK_END) == 0 && ftello(f) >= (off_t)sizeof(fh) &&
+            fread(&end, 1, sizeof(end), f) == sizeof(end) && end.h.magic == R3D_MAGIC_END && end.h.len == sizeof(R3dEndInfo))
+            endUs = end.h.timeUs;
+        if (fseeko(f, (off_t)sizeof(fh), SEEK_SET)) {
+            perror(argv[argi]);
+            return 1;
+        }
+    }
     const int fpsGiven = argc > argi + 1;
     uint32_t fps = fpsGiven ? (uint32_t)atoi(argv[argi + 1]) : (fh.version >= 3 && fh.fps ? fh.fps : 30);
     if (fps == 0 || fps > 60) {
@@ -305,6 +320,20 @@ int main(int argc, char **argv)
             fseek(f, rh.len, SEEK_CUR);
             continue;
         }
+        if (rh.magic != R3D_MAGIC_END && rh.magic != R3D_MAGIC_DSPMEM && r3d_time_damaged(rh.timeUs, latestUs, endUs)) {
+            if (damaged++ == 0)
+                fprintf(stderr, "a record at %.1f s, after %.1f s and past the end: damaged, kept at the time before\n",
+                        rh.timeUs / 1e6, latestUs / 1e6);
+            const int frame = rh.magic == R3D_MAGIC_FRAME || rh.magic == R3D_MAGIC_XFRAME || rh.magic == R3D_MAGIC_YFRAME ||
+                              rh.magic == R3D_MAGIC_HFRAME || rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
+            if (!frame && r3d_skippable(rh.magic, rh.len)) {
+                fseek(f, rh.len, SEEK_CUR);   /* sound, voice, buttons: left out */
+                continue;
+            }
+            rh.timeUs = latestUs;   /* a frame stays: the next ones change its picture */
+        }
+        if (rh.magic != R3D_MAGIC_END && rh.magic != R3D_MAGIC_DSPMEM && rh.timeUs > latestUs)
+            latestUs = rh.timeUs;
         if (rh.magic == R3D_MAGIC_END) {   /* the last record of a closed recording */
             R3dEndInfo end;
             if (rh.len == sizeof(end) && fread(&end, 1, sizeof(end), f) == sizeof(end))
@@ -544,6 +573,8 @@ int main(int argc, char **argv)
     fprintf(stderr, "%.1f s, top %u frames, bottom %u frames, damaged %u/%u, output %llu frames at %u fps\n",
             lastUs / 1e6, scr[0].frames, scr[1].frames, scr[0].corrupt, scr[1].corrupt,
             (unsigned long long)emitted, fps);
+    if (damaged)
+        fprintf(stderr, "%u records at a time that cannot be (damaged), kept at the time before\n", damaged);
     if (audioFrames || dspSnaps || audioRate) {
         fprintf(stderr, "audio: %u frames (%.1f s), %u partial, %u reordered, %u duplicates, %u silent gaps (%.1f s), %u dropped, "
                         "%u same-region repeats, %u lost frames filled in, %u DSP snapshots\n",

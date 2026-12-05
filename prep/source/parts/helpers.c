@@ -9,7 +9,8 @@ void prep_path(char *out, size_t n, const char *base, const char *ext)
     snprintf(out, n, "%s.%s", base, ext);
 }
 
-static uint32_t main_bits(const PrepJob *j) { return j->bottomOnly ? 2u : 1u; }   /* the buttons wait like the second screen */
+/* the main screen (the bottom one alone, or by main_screen=bottom); the buttons wait like the second screen */
+static uint32_t main_bits(const PrepJob *j) { return j->bottomOnly || (j->fh.flags & R3D_FILE_MAIN_BOTTOM) ? 2u : 1u; }
 static uint32_t wait_ms(const PrepJob *j, uint32_t dirty)
 {
     return dirty & main_bits(j) ? COALESCE_MS(j->fps) : SECOND_WAIT_MS(j->fps);

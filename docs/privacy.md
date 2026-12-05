@@ -31,6 +31,11 @@ app asks the same server whether a newer version is out; **Help** asks it for th
 topic. These two requests carry only the app version (and, for an update, which file); no console ID, no logs, and
 they work with Share Statistics off.
 
+**Smooth 60** (the phone page's option for a smoother video): only when you pick it, the page in your browser
+loads the frame interpolation runtime and model (~33 MB) from this project's GitHub Pages (bolgarmaxym97.github.io).
+GitHub sees that request like any page view (your IP address, the browser); the recording itself never leaves your
+phone or computer.
+
 **Your ID** is shown in Settings → App next to the switch. To have your records deleted, write it in an
 [issue](https://github.com/BolgarMaxym97/3ds-recorder/issues/new) or on Telegram (t.me/side_quest_ua). Deleting
 `/3ds/recorder/stats.ini` makes a new ID.

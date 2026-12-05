@@ -18,6 +18,8 @@
 
 static bool g_ptmu, g_closed, g_refused;
 static u32 g_asksAtClose;           /* the phone page's status asks when the lid closed (Wi-Fi kept or not) */
+static u32 g_asksClosed;            /* ... and during the last time it was closed */
+static volatile bool g_slept;       /* the console slept while the lid was closed */
 static volatile bool g_awakeDone;   /* the work ended with the lid closed and no sleep came after */
 static u64 g_lastPoll, g_closedAt, g_lastLog;
 static aptHookCookie g_hook;
@@ -27,6 +29,7 @@ static void on_apt(APT_HookType hook, void *param)
     (void)param;
     if (hook == APTHOOK_ONSLEEP) {
         g_awakeDone = false;
+        g_slept = true;
         app_log("lid: the console goes to sleep");
     }
     else if (hook == APTHOOK_ONWAKEUP)
@@ -40,6 +43,12 @@ static u8 battery(bool *charging)
         level = 0xFF;
     *charging = g_ptmu && R_SUCCEEDED(PTMU_GetBatteryChargeState(&charge)) && charge;
     return level;
+}
+
+bool lid_last_closure(uint32_t *phoneAsks)
+{
+    *phoneAsks = g_asksClosed;
+    return g_slept;
 }
 
 bool lid_battery_low(void)
@@ -116,14 +125,17 @@ bool lid_step(bool enabled)
         if (closed) {
             g_closedAt = g_lastLog = now;
             g_awakeDone = false;
+            g_slept = false;
             g_asksAtClose = server_status_asks();
             app_log("lid closed: %s (battery %u/5%s)", refuse ? "the work goes on, sleep refused" : "nothing to do, sleep",
                     level, charging ? ", charging" : "");
-        } else
+        } else {
+            g_asksClosed = server_status_asks() - g_asksAtClose;
             app_log("lid opened after %llu s%s (battery %u/5%s); the phone page asked %lu times meanwhile",
                     (unsigned long long)((now - g_closedAt) / 1000),
                     g_awakeDone ? ", the console stayed awake after the work was done" : "", level,
-                    charging ? ", charging" : "", (unsigned long)(server_status_asks() - g_asksAtClose));
+                    charging ? ", charging" : "", (unsigned long)g_asksClosed);
+        }
         g_closed = closed;
     } else if (closed && now - g_lastLog >= LOG_EVERY_MS) {
         g_lastLog = now;

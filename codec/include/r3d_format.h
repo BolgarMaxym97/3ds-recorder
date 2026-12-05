@@ -90,6 +90,7 @@ typedef struct {
 #define R3D_FILE_CLIP  1u   /* a replay clip (the last seconds), made by r3d_unwrap: galleries label it */
 #define R3D_FILE_VOICE 4u   /* the recorder kept the microphone (R3DV records) */
 #define R3D_FILE_INPUT 2u   /* the recorder kept the buttons (R3DI records), even if none were pressed */
+#define R3D_FILE_MAIN_BOTTOM 8u   /* both screens, the bottom one the main (main_screen=bottom): its frames set the MP4's pace (2.0.0) */
 
 /* One R3DI sample: the buttons, the Circle Pad and the touch screen from timeUs + dtMs on. */
 typedef struct {
@@ -137,6 +138,18 @@ typedef struct {
 static inline int r3d_skippable(uint32_t magic, uint32_t len)
 {
     return (magic & 0x00FFFFFFu) == 0x00443352u && (len & 15u) == 0 && len <= R3D_SKIP_MAX;
+}
+
+/* A record's time that cannot be right: more than R3D_TIME_JUMP_US after the latest time read so far
+   and past the end record's time (a damaged header: one bad byte made a 3 s recording claim 35 min).
+   Readers keep such a record but at the latest time (a frame stays in place: the frames after it
+   change it), or step over it (sound, voice, buttons). endUs 0: no end record (a recording that was
+   not closed), nothing is known to compare with: the time is taken as it is. */
+#define R3D_TIME_JUMP_US 10000000u
+static inline int r3d_time_damaged(uint32_t timeUs, uint32_t latestUs, uint32_t endUs)
+{
+    return endUs && timeUs > latestUs && timeUs - latestUs > R3D_TIME_JUMP_US && timeUs > endUs &&
+           timeUs - endUs > 1000000u;
 }
 
 /*

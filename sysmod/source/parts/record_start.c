@@ -368,7 +368,8 @@ static bool StartRecordingAs(bool replay)
     fh->mode = !g_cfg.bottom ? R3D_MODE_FULL_TOP : !g_cfg.top ? R3D_MODE_FULL_BOTTOM : R3D_MODE_FULL_BOTH;
     fh->fps = (u8)g_cfg.fps;
     fh->audioRate = g_aq || g_micOpen ? R3D_AUDIO_RATE_MHZ : 0;   /* the voice alone: the readers put the game's silence in */
-    fh->flags = (g_inOn ? R3D_FILE_INPUT : 0) | (g_micOpen ? R3D_FILE_VOICE : 0);
+    fh->flags = (g_inOn ? R3D_FILE_INPUT : 0) | (g_micOpen ? R3D_FILE_VOICE : 0) |
+                (g_cfg.mainBottom && fh->mode == R3D_MODE_FULL_BOTH ? R3D_FILE_MAIN_BOTTOM : 0);
     g_recStartMs = osGetTime();
     fh->startTimeMs = g_recStartMs;
     g_fileHdr = *fh;

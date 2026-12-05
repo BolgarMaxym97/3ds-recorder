@@ -45,6 +45,8 @@ typedef struct {
 ServerState server_start(const char *name, const char *const *shot, const char *lang, const char *version, bool new3ds);
 void server_stop(void);
 void server_stats(ServerStats *out);
+/* The console's address is still the one the server is at (the Wi-Fi did not change). */
+bool server_address_same(void);
 
 /* Buttons In Video: the phone page draws the buttons pressed when it makes the video itself. */
 void server_set_inputs(bool on);

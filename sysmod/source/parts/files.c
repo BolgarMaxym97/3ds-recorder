@@ -186,8 +186,18 @@ static void ReplayPrepMain(void *arg)
         GrowStat st = { 0 };
         const u64 t0 = Ticks();
         bool waiting = false;
-        while (size < REPLAY_FILE_BYTES && !g_rpStop)
+        while (size < REPLAY_FILE_BYTES && !g_rpStop && !g_rpHold)   /* (held: a game took a file, made after it) */
         {
+            /* as PrepMain: a program loading from the card goes first; the lid closed: the card is
+               left alone (the console may sleep) */
+            if (Ticks() < g_quietUntil || g_lidShut)
+            {
+                if (!waiting)
+                    st.waits++;
+                waiting = true;
+                svcSleepThread(250 * 1000 * 1000);
+                continue;
+            }
             if (g_recording && ((g_ringSize && RingFill() > g_ringSize / 4u) ||
                                 (g_lite && (!g_replay || g_rpReady[0] || g_rpReady[1]))))   /* (ReplayPrepare) */
             {

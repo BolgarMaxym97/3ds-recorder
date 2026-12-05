@@ -102,6 +102,7 @@ static u32 g_framesShown, g_framesSkipped; /* pictures published / not (no free 
 static u32 g_audioStarved;
 static bool g_audioFresh = true;           /* no sound queued since the start or a seek */                 /* sound buffers queued with the DSP's queue already empty (a gap heard) */
 static u32 g_lastVideoUs;            /* the latest frame read: the sound is padded to it at the end */
+static u32 g_latestUs, g_damaged;    /* the latest time read; records at a time that cannot be (r3d_time_damaged) */
 /* The latest time among the frames queued so far. A frame that comes later in the file with an
    earlier time (the recorder stored a bottom-screen frame well after top-screen frames taken at
    the same moment: recordings up to 1.0 of games that left its converter little of the processor)
@@ -556,6 +557,7 @@ static void queue_pop(void)
 static void queue_clear(void)
 {
     g_orderUs[0] = g_orderUs[1] = 0;   /* a seek, or another recording: times start over */
+    g_latestUs = 0;
     g_vclockOn = false;
     while (g_qCount)
         queue_pop();
@@ -831,6 +833,16 @@ static bool read_ahead(u32 now)
     R3dRecHeader h;
     memcpy(&h, g_buf + g_pos, sizeof(h));
     clip_rec(&g_file.clip, g_bufOff + g_pos, &h);
+    if (h.magic != R3D_MAGIC_END && r3d_time_damaged(h.timeUs, g_latestUs, g_file.clip.endUs)) {
+        if (g_damaged++ == 0)
+            app_log("player: a record at %lu ms, after %lu ms and past the end: damaged, kept at the time before",
+                    (unsigned long)(h.timeUs / 1000), (unsigned long)(g_latestUs / 1000));
+        if (!is_frame(h.magic) && r3d_skippable(h.magic, h.len)) {
+            skip(sizeof(h) + h.len);   /* sound, voice, buttons: left out */
+            return true;
+        }
+        h.timeUs = g_latestUs;   /* a frame stays: the next ones change its picture */
+    }
     if (!plausible(&h)) { /* R3DE, or the end of what a cut-off file holds */
         finish();
         return false;
@@ -855,6 +867,8 @@ static bool read_ahead(u32 now)
         return true;
     }
     const bool video = h.magic != R3D_MAGIC_AUDIO && !voice;
+    if (h.magic != R3D_MAGIC_PAD && h.magic != R3D_MAGIC_DSPMEM && h.timeUs > g_latestUs)
+        g_latestUs = h.timeUs;
     if (h.timeUs > now + LEAD_US || (video && queue_full(h.len))) {
         /* The sound is the clock: across a stretch with no records at all (the recorder skips
            unchanged frames) it must keep playing, or the clock never reaches the next record. */
@@ -951,6 +965,7 @@ bool player_start(const char *name, u32 durationMs)
     g_quit = g_paused = g_ended = g_eof = false;
     g_shown = 0;
     g_lastVideoUs = 0;
+    g_latestUs = g_damaged = 0;
     g_orderUs[0] = g_orderUs[1] = 0;
     g_vclockOn = false;
     g_seekTo = -1;

@@ -83,29 +83,41 @@ static Result HidOpen(void)
 
 /* ZL / ZR (New 3DS) are not in the PAD register: ir:rst has them, in its own shared memory (libctru
    irrst.c irrstScanInput: the latest of 8 entries, each { held, pressed, released, C-stick }, the held
-   word at 6 + index * 4; ticks in words 0-3, the index in word 4). Opened only when a hotkey holds ZL or
+   word at 6 + index * 4; ticks in words 0-3, the index in word 4). Opened only while a hotkey holds ZL or
    ZR (IrrstWanted), so nothing changes for anyone else; New 3DS only. ir:rst is the system's and
-   games use it for the C-stick: the module calls Initialize only while no game runs (IrrstKeepAlive),
-   at most a few times, and never Shutdown while one may use it. What happens goes to the log (Share
-   Statistics: no New 3DS here to test on). */
+   games use it for the C-stick: the module calls Initialize only while no game runs and the entries
+   stand still (nobody else has it going: IrrstKeepAlive), at most a few times, and never Shutdown
+   while a game runs. It stays initialized into the next game, so ZL / ZR work in every game (the
+   user's choice for 2.0.0; ir:rst and ir:USER, infrared, exclude each other: 3dbrew IR Services). What
+   happens goes to the log, with the game's title (Share Statistics: no New 3DS here to test on). */
 #define IRRST_SHM_VA   0x10010000u
-#define IRRST_INIT_TRIES 3u   /* Initialize again at most this often in a row without the entries moving */
+#define IRRST_INIT_TRIES 3u    /* Initialize again at most this often in a row without the entries moving */
+#define IRRST_OPEN_TRIES 24u   /* ir:rst not there yet (an early start): tried again every 5 s, this often */
+#define IRRST_LOG_MAX  10u     /* "still while a game runs" lines per start (one per game) */
 static Handle g_irSrv, g_irMem;
 static vu32  *g_irShm;
-static bool   g_irTried;
-static bool   g_irInitByUs;  /* our Initialize answered OK: Shutdown at the module's exit */
+static u32    g_irOpenTries;
+static u64    g_irOpenAt;    /* osGetTime() of the last try */
+static bool   g_irInitByUs;  /* our Initialize answered OK (it is not undone while a game runs) */
 static u32    g_irSeen;      /* ZL / ZR seen held, for the log */
+
+static u32 ApplicationPid(void);
+static u64 ApplicationTid(void);
 
 static void IrrstClose(void)
 {
     if (g_irShm)
     {
-        if (g_irInitByUs)
-        {   /* IRRST:Shutdown, as libctru irrstExit: our Initialize undone */
+        /* IRRST:Shutdown, as libctru irrstExit: our Initialize undone, but only with no game running
+           (it may use the C-stick through the same ir:rst: a Shutdown would stop it there) */
+        const bool app = g_irInitByUs && ApplicationPid() != 0;
+        if (g_irInitByUs && !app)
+        {
             u32 *cmd = getThreadCommandBuffer();
             cmd[0] = IPC_MakeHeader(0x3, 0, 0);
             svcSendSyncRequest(g_irSrv);
         }
+        Log("ZL/ZR: ir:rst closed (%s)", !g_irInitByUs ? "not initialized by us" : app ? "a game runs: left initialized" : "shut down");
         svcUnmapMemoryBlock(g_irMem, IRRST_SHM_VA);
     }
     g_irShm = NULL;
@@ -118,18 +130,34 @@ static void IrrstClose(void)
 }
 
 static Result IrrstInitialize(void);
-static u32 ApplicationPid(void);
 
+/* The shared memory only: Initialize is IrrstKeepAlive's (when the entries stand still and no game runs,
+   so a game or the app that has ir:rst going is never sent a second Initialize). Not there yet (an
+   early start with the console): tried again every 5 s. */
 static void IrrstOpen(void)
 {
-    if (g_irTried)
+    if (g_irShm || g_irOpenTries >= IRRST_OPEN_TRIES)
         return;
-    g_irTried = true;
-    s64 n3ds = 0;
-    svcGetSystemInfo(&n3ds, 0x10000, 0x201);
-    if (!n3ds)
+    const u64 now = osGetTime();
+    if (g_irOpenTries && now - g_irOpenAt < 5000)
         return;
-    Result rc = srvGetServiceHandle(&g_irSrv, "ir:rst");
+    g_irOpenAt = now;
+    if (g_irOpenTries++ == 0)
+    {
+        s64 n3ds = 0;
+        svcGetSystemInfo(&n3ds, 0x10000, 0x201);
+        if (!n3ds)
+        {
+            g_irOpenTries = IRRST_OPEN_TRIES;   /* Old 3DS: never */
+            return;
+        }
+    }
+    bool registered = false;
+    Result rc = srvIsServiceRegistered(&registered, "ir:rst");
+    if (R_SUCCEEDED(rc) && !registered)
+        rc = -1;   /* not yet */
+    if (R_SUCCEEDED(rc))
+        rc = srvGetServiceHandle(&g_irSrv, "ir:rst");
     u32 *cmd = getThreadCommandBuffer();
     if (R_SUCCEEDED(rc))
     {
@@ -147,22 +175,27 @@ static void IrrstOpen(void)
         if (R_SUCCEEDED(rc))
             g_irShm = (vu32 *)IRRST_SHM_VA;
     }
-    /* a game that runs now may be using ir:rst itself: it is left alone (IrrstKeepAlive starts the
-       entries later, when no game runs and they stand still) */
-    const u32 app = g_irShm ? ApplicationPid() : 0;
-    Result init = 0;
-    if (g_irShm && !app)
-    {
-        init = IrrstInitialize();
-        g_irInitByUs = R_SUCCEEDED(init);
-    }
-    Log("ZL/ZR: ir:rst %s (%08lX, init %08lX%s)", g_irShm ? "open" : "not open", rc, init,
-        app ? ", a game runs: not initialized" : "");
+    if (g_irShm || g_irOpenTries == 1 || g_irOpenTries >= IRRST_OPEN_TRIES)
+        Log("ZL/ZR: ir:rst %s (%08lX, try %lu)%s", g_irShm ? "open" : "not open", rc, g_irOpenTries,
+            !g_irShm && g_irOpenTries >= IRRST_OPEN_TRIES ? ": given up, no ZL / ZR until a restart" : "");
     if (!g_irShm)
         IrrstClose();
 }
 
 static bool IrrstWanted(void) { return ((g_cfg.hotkey | g_cfg.saveKey | (g_cfg.shots ? g_cfg.shotKey : 0)) & (KEY_ZL | KEY_ZR)) != 0; }
+
+/* Each main-loop turn: open while a hotkey has ZL / ZR; closed again when none has any more (the
+   settings changed), and may open again later. */
+static void IrrstTick(void)
+{
+    if (IrrstWanted())
+        IrrstOpen();
+    else if (g_irShm || g_irOpenTries)
+    {
+        IrrstClose();
+        g_irOpenTries = 0;
+    }
+}
 
 /* IRRST:Initialize (10 ms, no raw C-stick), as libctru irrstInit: the entries are updated then */
 static Result IrrstInitialize(void)
@@ -176,14 +209,16 @@ static Result IrrstInitialize(void)
 }
 
 /* A game (or this app) that used the C-stick shuts ir:rst down when it ends, and the entries stop.
-   Their tick (word 0) not moving for 2 s while no game runs: Initialize again, at most
+   Their tick (word 0) not moving for 2 s while no game runs: Initialize (again), at most
    IRRST_INIT_TRIES times until they move. While a game runs nothing is sent (its own use of ir:rst,
-   the C-stick or infrared, is not disturbed): a game that does not use ir:rst has no ZL / ZR then. */
+   the C-stick or infrared, is not disturbed): a game that shut ir:rst down has no ZL / ZR then. A
+   game started while our Initialize holds, or with the entries still, is logged with its title (once
+   per game, IRRST_LOG_MAX a start): the field's answer to how games take it. */
 static void IrrstKeepAlive(void)
 {
-    static u32 lastTick, tries;
+    static u32 lastTick, tries, logged, lastPid;
     static u64 lastMoved;
-    static bool movedLogged, stillLogged;
+    static bool movedLogged;
     const u64 now = osGetTime();
     if (g_irShm[0] != lastTick) {
         lastTick = g_irShm[0];
@@ -191,27 +226,32 @@ static void IrrstKeepAlive(void)
         tries = 0;
         if (!movedLogged) {
             movedLogged = true;
-            Log("ZL/ZR: ir:rst entries moving");
+            Log("ZL/ZR: ir:rst entries moving%s", g_irInitByUs ? " (our Initialize)" : "");
         }
         return;
     }
     if (now - lastMoved < 2000)
         return;
     lastMoved = now;
-    if (ApplicationPid()) {   /* a game runs: not touched */
-        if (!stillLogged) {
-            stillLogged = true;
-            Log("ZL/ZR: ir:rst entries still while a game runs (no ZL / ZR there)");
+    const u32 pid = ApplicationPid();
+    if (pid) {   /* a game runs: not touched */
+        if (pid != lastPid && logged < IRRST_LOG_MAX) {
+            logged++;
+            Log("ZL/ZR: ir:rst entries still while %016llX runs (no ZL / ZR there; initialized by us: %s)",
+                (unsigned long long)ApplicationTid(), g_irInitByUs ? "yes" : "no");
         }
+        lastPid = pid;
         return;
     }
+    lastPid = 0;
     if (tries >= IRRST_INIT_TRIES)
         return;
     tries++;
     const Result rc = IrrstInitialize();
     if (R_SUCCEEDED(rc))
         g_irInitByUs = true;
-    Log("ZL/ZR: ir:rst stopped, initialized again (%08lX, try %lu)", rc, tries);
+    movedLogged = false;   /* the next "moving" says whether it worked */
+    Log("ZL/ZR: ir:rst entries still, no game runs: initialized (%08lX, try %lu)", rc, tries);
 }
 
 /* ZL / ZR held now, 0 when ir:rst is not open or its entries are not valid (libctru irrstScanInput) */

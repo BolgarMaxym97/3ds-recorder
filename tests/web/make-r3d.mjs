@@ -6,6 +6,8 @@
 //   --voice: a 1 kHz microphone tone (R3DV), gone from 3 s to 3.5 s; --quiet: no game sound from 2 s to 5 s
 //   --unknown: a record of a type the readers do not know (they must step over it) every second
 //   --still: the picture stays the same from 2 s to 4 s (a menu): the console's MP4 holds it
+//   --damage: one top frame (at 1.5 s) and one sound record (at 1 s) get 0x7F in their time's high byte, as
+//             a damaged card leaves them (r3d_format.h r3d_time_damaged): readers must keep the length
 //   --refresh: frames every second refresh of 59.83 Hz (33426 us, as the console captures a 60 fps game)
 //   --bottom-lag <us>|mixed: the bottom screen's frame this long after the top one's (default 1000); mixed:
 //             1, 25, 16.7 or 3 ms in turn (the console's polls before frames sat on the refresh grid)
@@ -21,6 +23,8 @@ const audio = !argv.includes('--no-audio');
 const inputs = argv.includes('--inputs'), unknown = argv.includes('--unknown'), still = argv.includes('--still');
 const voice = argv.includes('--voice'), quiet = argv.includes('--quiet');
 const refresh = argv.includes('--refresh'), lagOpt = opt('--bottom-lag', '1000');
+const damage = argv.includes('--damage');
+let damagedAudio = false;
 const bottomLag = (n) => lagOpt === 'mixed' ? [1000, 25000, 16713, 3000][n % 4] : Number(lagOpt);
 const RATE_MHZ = 32728498;
 const M = { FILE: 0x42443352, FRAME: 0x46443352, AUDIO: 0x41443352, END: 0x45443352, INPUT: 0x49443352, VOICE: 0x56443352, UNKNOWN: 0x5a443352 };
@@ -102,7 +106,9 @@ for (let n = 0; n < frames; n++) {
       pcm.writeInt16LE(v, i * 4);
       pcm.writeInt16LE(v, i * 4 + 2);
     }
-    rec(M.AUDIO, pcm, Math.round((audioFrame * 160 * 1e6) / rateHz), 0, 160);
+    let aUs = Math.round((audioFrame * 160 * 1e6) / rateHz);
+    if (damage && !damagedAudio && aUs >= 1e6) { aUs = (aUs | 0x7f000000) >>> 0; damagedAudio = true; }
+    rec(M.AUDIO, pcm, aUs, 0, 160);
     audioFrame++;
   }
   voiceUntil(audio && !quiet ? timeUs : timeUs + 80000);
@@ -118,7 +124,8 @@ for (let n = 0; n < frames; n++) {
   }
   if (unknown && n % fps === 0) rec(M.UNKNOWN, Buffer.alloc(32, 0xab), timeUs, 9, 0);
   const pn = still && timeUs >= 2e6 && timeUs < 4e6 ? 2 * fps : n; // --still: the same picture
-  if (mode !== 5) rec(M.FRAME, picture(400, pn, 8), timeUs, 0 | KEY, 400);
+  const topUs = damage && n === Math.round(1.5 * fps) ? (timeUs | 0x7f000000) >>> 0 : timeUs;
+  if (mode !== 5) rec(M.FRAME, picture(400, pn, 8), topUs, 0 | KEY, 400);
   if (mode !== 3) rec(M.FRAME, picture(320, pn + 20, 24), timeUs + bottomLag(n), 1 | KEY, 320);
 }
 const end = Buffer.alloc(16);

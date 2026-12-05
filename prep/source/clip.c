@@ -129,7 +129,17 @@ int clip_open(R3dClip *c, ClipReadAt read, void *ctx, uint64_t fileSize)
     if (in.magic != R3D_MAGIC_RING) {
         memcpy(&c->fh, &in, sizeof(c->fh));
         c->size = fileSize;
-        return c->fh.magic == R3D_MAGIC_FILE ? CLIP_OK : CLIP_BAD;
+        if (c->fh.magic != R3D_MAGIC_FILE)
+            return CLIP_BAD;
+        struct {
+            R3dRecHeader h;
+            R3dEndInfo e;
+        } end;   /* a closed recording's last record (r3d_format.h) */
+        if (fileSize >= sizeof(R3dFileHeader) + sizeof(end) &&
+            read(ctx, fileSize - sizeof(end), &end, sizeof(end)) == sizeof(end) && end.h.magic == R3D_MAGIC_END &&
+            end.h.len == sizeof(R3dEndInfo))
+            c->endUs = end.h.timeUs;
+        return CLIP_OK;
     }
     if (got != sizeof(in) || in.version != R3D_RING_VERSION || in.file.magic != R3D_MAGIC_FILE || in.dataOff < sizeof(in) ||
         !in.ringBytes || in.ringBytes > 0xFFFFFFFFu - in.dataOff || in.start >= in.end || in.end - in.start > in.ringBytes)
@@ -144,6 +154,7 @@ int clip_open(R3dClip *c, ClipReadAt read, void *ctx, uint64_t fileSize)
     c->end.h.magic = R3D_MAGIC_END;
     c->end.h.len = sizeof(R3dEndInfo);
     c->end.h.timeUs = endT > 0 ? (uint32_t)endT : 0u;
+    c->endUs = c->end.h.timeUs;
     c->size = sizeof(R3dFileHeader) + (in.end - c->from) + sizeof(c->end);
     return CLIP_OK;
 }

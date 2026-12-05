@@ -82,9 +82,10 @@ static int copy(FILE *in, FILE *out, uint64_t n, uint8_t *buf, uint64_t *done, u
     return JOIN_OK;
 }
 
-/* The records of `in` from the file header to its end record (at `endAt`) into `out`, `shift`
-   later; *last: the latest time among them. The walk must end exactly at the end record. */
-static int copy_records(FILE *in, FILE *out, uint64_t endAt, uint32_t shift, uint32_t *last, uint8_t *buf,
+/* The records of `in` from the file header to its end record (at `endAt`, time `endUs`) into `out`,
+   `shift` later; *last: the latest time among them. The walk must end exactly at the end record. A
+   time that cannot be right (r3d_time_damaged) goes out as the latest one before it. */
+static int copy_records(FILE *in, FILE *out, uint64_t endAt, uint32_t endUs, uint32_t shift, uint32_t *last, uint8_t *buf,
                         uint64_t *done, uint64_t total, uint64_t *reported, JoinProgress progress, void *ctx)
 {
     uint64_t at = sizeof(R3dFileHeader);
@@ -107,6 +108,8 @@ static int copy_records(FILE *in, FILE *out, uint64_t endAt, uint32_t shift, uin
         if (at + sizeof(h) + stored > endAt)
             return JOIN_DIFFERENT;
         if (m != R3D_MAGIC_PAD) {
+            if (r3d_time_damaged(h.timeUs, *last, endUs))
+                h.timeUs = *last;
             if (h.timeUs > *last)
                 *last = h.timeUs;
             h.timeUs += shift;
@@ -171,14 +174,14 @@ int r3d_join(const char *first, const char *next, const char *part, int tight, J
         return finish(a, b, out, buf, part, JOIN_IO);
     done = sizeof(ha);
     uint32_t lastA = 0, lastB = 0;
-    rc = copy_records(a, out, sa - sizeof(ea), 0, &lastA, buf, &done, total, &reported, progress, ctx);
+    rc = copy_records(a, out, sa - sizeof(ea), ea.h.timeUs, 0, &lastA, buf, &done, total, &reported, progress, ctx);
     if (rc != JOIN_OK)
         return finish(a, b, out, buf, part, rc);
     /* the next one's go on `gap` after the first's last record: a pause shows as that much of its
        last picture, a tight join as one frame (its end record may lie later: the tail of a recording
        that gave its memory back at once is not on the card) */
     const uint32_t offset = lastA + gap;
-    rc = copy_records(b, out, sb - sizeof(eb), offset, &lastB, buf, &done, total, &reported, progress, ctx);
+    rc = copy_records(b, out, sb - sizeof(eb), eb.h.timeUs, offset, &lastB, buf, &done, total, &reported, progress, ctx);
     if (rc != JOIN_OK)
         return finish(a, b, out, buf, part, rc);
 

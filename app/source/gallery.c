@@ -420,9 +420,12 @@ static void read_list(void)
     if (items && R_SUCCEEDED(FSUSER_OpenDirectory(&dir, recorder_archive(), fsMakePath(PATH_ASCII, REC_FILES_FS)))) {
         static FS_DirectoryEntry e[16];
         u32 got = 0;
-        while (n < MAX_ITEMS && R_SUCCEEDED(FSDIR_Read(dir, &got, 16, e)) && got > 0)
-            for (u32 i = 0; i < got && n < MAX_ITEMS; i++) {
-                if (!(e[i].attributes & FS_ATTRIBUTE_DIRECTORY) && strcmp(e[i].shortExt, "JOI") == 0 && nj < MAX_ITEMS) {
+        int oldest = -1;   /* full: the oldest recording kept, which a newer one takes the place of */
+        while (R_SUCCEEDED(FSDIR_Read(dir, &got, 16, e)) && got > 0)
+            for (u32 i = 0; i < got; i++) {
+                if (!(e[i].attributes & FS_ATTRIBUTE_DIRECTORY) && strcmp(e[i].shortExt, "JOI") == 0) {
+                    if (nj >= MAX_ITEMS)
+                        continue;
                     u32 k = 0;
                     for (; k < 15 && e[i].name[k]; k++)
                         joins[nj][k] = (char)e[i].name[k];
@@ -444,12 +447,28 @@ static void read_list(void)
                         continue;
                     }
                 }
-                GalItem *it = &items[n++];
+                bytes += e[i].fileSize;   /* (the card's use: every recording, shown or not) */
+                /* more than MAX_ITEMS: the newest are shown (the folder's order is not the time's once
+                   files were deleted; a new recording must not be missing) */
+                if (n >= MAX_ITEMS) {
+                    if (oldest < 0)
+                        for (int k = oldest = 0; k < n; k++)
+                            if (strcmp(items[k].name, items[oldest].name) < 0)
+                                oldest = k;
+                    if (strcmp(name, items[oldest].name) <= 0)
+                        continue;
+                }
+                GalItem *it;
+                if (n >= MAX_ITEMS) {
+                    it = &items[oldest];
+                    oldest = -1;
+                } else
+                    it = &items[n++];
+                memset(it, 0, sizeof(*it));
                 snprintf(it->name, sizeof(it->name), "%s", name);
                 it->ring = clip;
                 snprintf(it->stamp, sizeof(it->stamp), "%.15s", it->name);
                 it->bytes = e[i].fileSize;
-                bytes += it->bytes;
             }
         FSDIR_Close(dir);
     }

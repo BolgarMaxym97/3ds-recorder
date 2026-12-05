@@ -383,8 +383,18 @@ def main():
         print(json.dumps(texts(sys.argv[2]), ensure_ascii=False, indent=1))
     elif cmd == "review":
         print(review(sys.argv[2], sys.argv[3]))
-    elif cmd == "notes":
-        sys.exit(notes(sys.argv[2]))
+    elif cmd == "notes":   # without a folder: the newest release's (tools/i18n/notes/<version>)
+        if len(sys.argv) > 2:
+            folder = sys.argv[2]
+        else:
+            base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "i18n", "notes")
+            vers = [d for d in os.listdir(base) if re.fullmatch(r"\d+\.\d+\.\d+", d)]
+            if not vers:
+                print("no release notes in " + base)
+                sys.exit(2)
+            folder = os.path.join(base, max(vers, key=lambda v: tuple(int(x) for x in v.split("."))))
+            print("notes: " + folder)
+        sys.exit(notes(folder))
     elif cmd == "context":
         print(context())
     elif cmd == "table":

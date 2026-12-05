@@ -30,7 +30,7 @@
     FILE: 0x42443352, FRAME: 0x46443352, XFRAME: 0x58443352, YFRAME: 0x59443352, HFRAME: 0x48443352, QFRAME: 0x51443352, CFRAME: 0x43443352,
     PAD: 0x50443352, AUDIO: 0x41443352, DSPMEM: 0x4d443352, END: 0x45443352, INPUT: 0x49443352, VOICE: 0x56443352,
   };
-  const FILE_INPUT = 2, FILE_VOICE = 4;
+  const FILE_INPUT = 2, FILE_VOICE = 4, FILE_MAIN_BOTTOM = 8;
   // a record of a type this reader does not know that it may step over (r3d_format.h r3d_skippable)
   const skippable = (magic, len) => (magic & 0xffffff) === 0x443352 && (len & 15) === 0 && len <= (1 << 20);
   const SCREEN_KEY = 0x40;
@@ -557,6 +557,12 @@
 
   /* ------------------------------------------------------------ converter */
 
+  // r3d_format.h r3d_time_damaged: a time more than 10 s after the latest one and past the end record's
+  const TIME_JUMP_US = 10000000;
+  function timeDamaged(timeUs, latestUs, endUs) {
+    return endUs > 0 && timeUs > latestUs && timeUs - latestUs > TIME_JUMP_US && timeUs > endUs + 1000000;
+  }
+
   class Converter {
     constructor(cb, opt) {
       this.cb = cb;
@@ -576,6 +582,11 @@
       this.emitted = 0;
       this.lastUs = 0;
       this.endUs = 0;        // the end record's time (the recording's length)
+      // opt.endUs: that time known before (a closed recording's length): a record far past it has a
+      // damaged time (r3d_format.h r3d_time_damaged); latestUs: the latest time read
+      this.knownEndUs = (opt && opt.endUs) || 0;
+      this.latestUs = 0;
+      this.damaged = 0;
       this.lastFrameUs = 0;  // vfr: the last frame's time
       this.lastWritten = null;
       // button presses (R3DI): InputTrack of web/inputs.js when it is loaded; inputsOn: the overlay is drawn
@@ -632,6 +643,12 @@
         if (h.magic === M.INPUT && (h.len < h.cols * 8 || h.cols > 64 || (h.len & 15))) { this.done = true; break; }
         if (h.magic === M.VOICE && (h.len < h.cols * 2 || h.cols > VOICE.MAX_IN || (h.len & 15))) { this.done = true; break; }
         if (this.len - p - 16 < stored) return; // wait for the rest
+        if (h.magic !== M.PAD && h.magic !== M.DSPMEM && timeDamaged(h.timeUs, this.latestUs, this.knownEndUs)) {
+          this.damaged++;
+          if (!delta && h.magic !== M.FRAME) { this.pos = p + 16 + stored; continue; } // sound, voice, buttons: left out
+          h.timeUs = this.latestUs; // a frame stays: the next ones change its picture
+        }
+        if (h.magic !== M.PAD && h.magic !== M.DSPMEM && h.timeUs > this.latestUs) this.latestUs = h.timeUs;
         if (h.magic === M.INPUT) this.input(h, this.buf.subarray(p + 16, p + 16 + h.len));
         else if (h.magic === M.VOICE) this.voice(h, this.buf.subarray(p + 16, p + 16 + h.len));
         else if (known && h.magic !== M.PAD && h.magic !== M.DSPMEM) this.record(h, this.buf.subarray(p + 16, p + 16 + h.len));
@@ -648,12 +665,13 @@
       const both = mode !== MODE_FULL_TOP && !bottomOnly;
       const inputs = (d.getUint8(19) & FILE_INPUT) !== 0;
       const voice = audioRate !== 0 && (d.getUint8(19) & FILE_VOICE) !== 0;
+      const mainBottom = both && (d.getUint8(19) & FILE_MAIN_BOTTOM) !== 0;
       // the constant-rate grid: frame k at floor(k * perNum / perDen) us. The console captures on its
       // refreshes (59.83 Hz, every second one at 30 fps), so a whole number of refreshes a frame, as
       // tools/r3dconv does without an fps asked for (on a 30-a-second grid a frame repeated every ~12 s)
       const refreshes = 60 % fps === 0 ? 60 / fps : 0;
       const perNum = refreshes ? REFRESH_US * refreshes : 1000000, perDen = refreshes ? 1 : fps;
-      this.hdr = { fps, rate: 1e6 * perDen / perNum, perNum, perDen, both, bottomOnly, inputs, voice, audio: audioRate !== 0,
+      this.hdr = { fps, rate: 1e6 * perDen / perNum, perNum, perDen, both, bottomOnly, mainBottom, inputs, voice, audio: audioRate !== 0,
         audioRate: audioRate || AUDIO_RATE_MHZ, width: 400, height: both ? 480 : 240 };
       this.scr = [
         { cols: 400, px: new Uint16Array(400 * 240), needKey: true, seen: false, ox: 0, oy: 0, shown: !bottomOnly },
@@ -741,7 +759,9 @@
 
     gridUs(k) { return Math.floor(k * this.hdr.perNum / this.hdr.perDen); }
 
-    mainBits() { return this.hdr.bottomOnly ? 2 : 1; } // the buttons (4) wait like the second screen
+    // the main screen: the bottom one alone, or by main_screen=bottom (r3d_format.h R3D_FILE_MAIN_BOTTOM); the buttons (4)
+    // wait like the second screen
+    mainBits() { return this.hdr.bottomOnly || this.hdr.mainBottom ? 2 : 1; }
     waitUs() { return (this.dirty & this.mainBits() ? 600000 : 1000000) / this.hdr.fps; }
 
     // button presses: kept for the overlay (web/inputs.js); with it on, a change is a new frame too
@@ -884,6 +904,13 @@
     return last;
   }
 
-  root.R3D = { Converter, xr32Decode, probeLength, VOICE };
+  // A closed recording's length (us) from its end record (the file's last 32 bytes); 0: not closed.
+  async function probeEnd(size, read) {
+    if (size < 64) return 0;
+    const t = await read(size - 32, 32), d = new DataView(t.buffer, t.byteOffset, t.length);
+    return t.length === 32 && d.getUint32(0, true) === M.END && d.getUint32(4, true) === 16 ? d.getUint32(8, true) : 0;
+  }
+
+  root.R3D = { Converter, xr32Decode, probeLength, probeEnd, VOICE };
   if (typeof module !== 'undefined') module.exports = root.R3D;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

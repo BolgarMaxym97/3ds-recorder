@@ -158,6 +158,7 @@
         enc.audio(s);
       },
     }, { vfr: !!mode.fast, eq: !LOCAL || opts.eq, inputs: !!mode.inputs, // the fast way stamps frames itself; the live one draws on its own clock
+      endUs: info.closed && info.ms ? info.ms * 1000 : 0, // a closed recording's length: a damaged time past it is not believed
       ...(custom ? { mic: opts.mic, game: opts.game, clean: opts.clean } : info.voice || {}) }); // the voice: as the console's settings unless asked
     const totalSec = cut ? (cut.to - cut.from) / 1e6 : info.ms / 1000;
     step(1, 'on', 0, '0%');
@@ -222,6 +223,7 @@
         await pump;
         if (firstErr) throw firstErr;
         conv.finish();
+        if (conv.damaged) report(`${conv.damaged} records at a time that cannot be (damaged), kept at the time before`);
         if (!enc) throw new Error('no video');
         if (pipe) {
           const r = await pipe.finish(enc.wait);
@@ -325,6 +327,8 @@
       $('smooth').closest('.opt').hidden = true;
       $('pcOnly').hidden = false;
     }
+    // a 60 fps recording (New 3DS) has nothing to fill in: Smooth 60 would load ~33 MB for nothing
+    if ((info.fps || 30) >= 60) $('smooth').closest('.opt').hidden = true;
     $('makeVersion').onclick = () => {
       job++; // the console's MP4 is not waited for any more (it is still made there, for later)
       if (consoleDl) { consoleDl.error = new Error('another version'); consoleDl = null; }
@@ -582,7 +586,9 @@
     $('fname').textContent = name + ' · ' + mb(file.size);
     // the length from the end record (or the last record's time): a progress bar, and the Discord size
     try {
-      info.ms = Math.round((await R3D.probeLength(file.size, async (o, n) => new Uint8Array(await file.slice(o, o + n).arrayBuffer()))) / 1000);
+      const read = async (o, n) => new Uint8Array(await file.slice(o, o + n).arrayBuffer());
+      info.closed = (await R3D.probeEnd(file.size, read)) > 0;
+      info.ms = Math.round((await R3D.probeLength(file.size, read)) / 1000);
     } catch (e) { info.ms = 0; }
     $('stats').hidden = true;
     if (info.ms) $('fname').textContent += ' · ' + clock(info.ms / 1000);
@@ -717,7 +723,8 @@
     if (quality === 'discord' && seconds && discordRate(seconds) < 3000000) scale = 1;
     if (quality === 'discord' && seconds && discordRate(seconds) < DISCORD_MIN) show('long', t('discordLong'));
     // Smooth 60 asked: the encoder is checked at 60 frames a second (the level it needs is higher)
-    const wantSmooth = custom && opts.smooth && typeof R3DSmooth !== 'undefined';
+    const wantSmooth = custom && opts.smooth && typeof R3DSmooth !== 'undefined' && fps < 60; // (60 fps: nothing between the frames)
+    if (custom && opts.smooth && fps >= 60) report('smooth 60: the recording is 60 fps already, not used');
     const encFps = wantSmooth ? 60 : fps;
     let codec = await fastSupport(view.w * scale, view.h * scale, encFps, info.audio, bitrateFor(view, scale, quality, seconds));
     if (!codec && quality !== 'normal' && quality !== 'discord') { quality = 'normal'; codec = await fastSupport(view.w * scale, view.h * scale, encFps, info.audio, bitrateFor(view, scale, quality)); }

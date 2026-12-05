@@ -16,6 +16,11 @@
   const CUT_DIFF = 48;        // mean difference (0-255) between the two pictures: a new scene, nothing made
   const WIDTH = 400, H = 240;
   const MODEL = 'rife417lite-400x240.onnx';
+  // what is loaded from GitHub Pages into this page (which holds the console's key) must be what was
+  // built (Subresource Integrity): onnxruntime-web 1.22.0 (tools/smooth/package-lock.json) and our model;
+  // .github/workflows/pages.yml checks these against the files it publishes
+  const ORT_SRI = 'sha384-XM2cMlQFAUJFJ3s2424PSr/v9zkRT4aXfi1cUz2SunZatAOwTR5GfTcIKLJIf3Ns';
+  const MODEL_SRI = 'sha384-1azkpVW/S4wLXBXmjEA8snhOU3x+SeyiYNj1GtPy976ytjjKvi8EtcW2ERmNclA7';
 
   let ortPromise = null;
   function loadOrt(base) {
@@ -25,6 +30,7 @@
         const s = document.createElement('script');
         s.src = base + 'ort.webgpu.min.js';
         s.crossOrigin = 'anonymous';
+        s.integrity = ORT_SRI;
         s.onload = () => (root.ort ? ok(root.ort) : fail(new Error('onnxruntime did not load')));
         s.onerror = () => { ortPromise = null; fail(new Error('onnxruntime: ' + s.src + ' not loaded')); };
         document.head.appendChild(s);
@@ -33,18 +39,33 @@
     return ortPromise;
   }
 
-  // The interpolator (one network, the picture's first 400 x 240).
-  async function create(base, log) {
+  // The interpolator (one network, the picture's first 400 x 240). One for the page: every version made
+  // with Smooth 60 uses the same (each made its own before, and one that failed half way kept it).
+  let made = null;
+  function create(base, log) {
+    if (made) {
+      log && log('smooth: the network loaded before is used again');
+      return made;
+    }
+    made = open(base, log);
+    made.catch(() => { made = null; }); // a failure: tried afresh next time
+    return made;
+  }
+
+  async function open(base, log) {
     const width = WIDTH;
     const ort = await loadOrt(base);
     ort.env.wasm.wasmPaths = base;
     ort.env.wasm.numThreads = root.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-    const url = base + MODEL;
+    // the model's bytes, checked (fetch integrity), handed to the runtime
+    const res = await fetch(base + MODEL, { integrity: MODEL_SRI, mode: 'cors' });
+    if (!res.ok) throw new Error('smooth: ' + MODEL + ' ' + res.status);
+    const model = new Uint8Array(await res.arrayBuffer());
     const gpu = !!(navigator.gpu && root.isSecureContext);
     let session = null, ep = '';
     for (const p of gpu ? ['webgpu', 'wasm'] : ['wasm']) {
       try {
-        session = await ort.InferenceSession.create(url, { executionProviders: [p], graphOptimizationLevel: 'all' });
+        session = await ort.InferenceSession.create(model, { executionProviders: [p], graphOptimizationLevel: 'all' });
         ep = p;
         break;
       } catch (e) {
@@ -95,7 +116,8 @@
         for (let i = 0; i < runs; i++) await this.between(pic, pic, 0.5, 0, 0, pic);
         return (performance.now() - t0) / runs;
       },
-      release() { if (session.release) session.release(); },
+      release() {}, // kept for the next version (dispose() frees it)
+      dispose() { made = null; if (session.release) session.release(); },
     };
   }
 

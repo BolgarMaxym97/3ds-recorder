@@ -1,0 +1,6 @@
+Nuevo aspecto: la app rediseñada; la Galería agrupa las grabaciones por día y muestra las capturas
+Capturas con Y + SELECT, y «Grabar voz» añade tu voz del micrófono a las grabaciones
+New 3DS: 45 y 60 fps como el juego, ZL / ZR en los atajos; Smooth 60 en la página del móvil
+Los clips de la repetición se abren al momento; «Grabar desde la repetición» empieza con sus últimos segundos
+Banner 3D en el menú HOME con su propio sonido; conversión a MP4 más rápida
+Corregido: CTGP-7 en Old 3DS, un reinicio al iniciar algunos juegos, la página del móvil al abrir la tapa

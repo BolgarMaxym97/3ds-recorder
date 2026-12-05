@@ -395,7 +395,7 @@ void update_shot(App *a, const Input *in)
         go(a, SCR_GALLERY, 0);
         return;
     }
-    if (d & KEY_Y) {
+    if ((d & KEY_Y) && !a->galDeleting) {   /* (as in the Gallery: not a file being deleted) */
         open_phone_shot(a, &it);
         a->phoneFromShot = true;
         return;

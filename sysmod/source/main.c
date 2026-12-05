@@ -964,8 +964,7 @@ int main(void)
         if (g_inOn)
             InputPoll();
         bool toggle = false;
-        if (IrrstWanted())
-            IrrstOpen();
+        IrrstTick();
         const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys();
         if ((pad & g_cfg.hotkey) == g_cfg.hotkey)
         {

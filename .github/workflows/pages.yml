@@ -42,6 +42,12 @@ jobs:
           cp tools/smooth/rife417lite-400x240.onnx _site/smooth/
           echo "$MODEL_SHA256  _site/smooth/rife417lite-400x240.onnx" | sha256sum -c -
           cp tools/smooth/LICENSE-RIFE.txt tools/smooth/LICENSE-onnxruntime.txt _site/smooth/
+          # web/smooth.js loads them with these hashes (Subresource Integrity): a runtime or model
+          # update must change them there too
+          for f in ort.webgpu.min.js rife417lite-400x240.onnx; do
+            h="sha384-$(openssl dgst -sha384 -binary "_site/smooth/$f" | base64 -w0)"
+            grep -qF "'$h'" web/smooth.js || { echo "web/smooth.js: $f is $h"; exit 1; }
+          done
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

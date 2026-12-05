@@ -236,6 +236,8 @@ int r3d_unwrap(const char *src, const char *dst, UnwrapProgress progress, void *
             }
             p.frames[sc]++;
         }
+        if (r3d_time_damaged(h.timeUs, p.lastUs, s.c.endUs))
+            h.timeUs = p.lastUs;   /* the copy gets a time that can be (r3d_format.h) */
         if (h.timeUs > p.lastUs)
             p.lastUs = h.timeUs;
         if (src_read(&s, recAt + sizeof(h), copy, stored))

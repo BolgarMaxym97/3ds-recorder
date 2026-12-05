@@ -120,6 +120,8 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s\n", prof);
         if (s->paramChanges)
             fprintf(stderr, "SPS/PPS changed %u times (kept in their samples)\n", s->paramChanges);
+        if (s->damagedTimes)
+            fprintf(stderr, "damaged times: %u\n", s->damagedTimes);
         if (r == PREP_ERROR) {
             fprintf(stderr, "error: %s\n", prep_error(j));
             prep_close(j);

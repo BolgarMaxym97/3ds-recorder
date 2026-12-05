@@ -71,4 +71,23 @@ done
 IN="$OUT/replay.rpl"; a=$(check clipwhole --threads 2 | tail -1); b=$(check clipresumed --threads 2 --interrupt 600 | tail -1)
 [ "$a" = "$b" ] || { echo "a clip, resumed: $b frames, $a without stopping"; exit 1; }
 echo "replay clip: the MP4 from the .rpl is the same ($a frames)"
+
+# A damaged time (one frame's and one sound record's high byte 0x7F, r3d_format.h r3d_time_damaged):
+# the MP4, the clip's copy and the PC converter keep the recording's 8 s (it said 35 minutes before)
+DMG="$OUT/damaged-src.r3d"
+node "$REPO/tests/web/make-r3d.mjs" "$DMG" --secs 8 --fps 30 --damage >/dev/null
+IN="$DMG"; check damaged --threads 1 >/dev/null
+grep -q "damaged times: 2" "$OUT/damaged.log" || { echo "damaged: not counted"; cat "$OUT/damaged.log"; exit 1; }
+len=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT/damaged.mp4")
+awk -v d="$len" 'BEGIN { exit !(d > 7.5 && d < 8.5) }' || { echo "damaged: the MP4 is $len s, not 8"; exit 1; }
+python3 "$REPO/tests/prep/make-rpl.py" "$DMG" "$OUT/damaged.rpl" $(( $(wc -c < "$DMG") / 1024 + 64 )) 0   # the whole of it
+rm -f "$OUT/damaged-copy.r3d"
+"$REPO/build/host_unwrap" "$OUT/damaged.rpl" "$OUT/damaged-copy.r3d"
+end=$(python3 -c "import struct,sys; d=open(sys.argv[1],'rb').read()[-32:]; print(struct.unpack('<I', d[8:12])[0])" "$OUT/damaged-copy.r3d")
+[ "$end" -lt 8500000 ] || { echo "damaged: the clip's copy ends at $end us"; exit 1; }
+cc -std=c11 -O2 -I"$REPO/codec/include" -o "$REPO/build/r3dconv" "$REPO/tools/r3dconv/r3dconv.c" \
+    "$REPO/codec/source/codec.c" "$REPO/codec/source/huff.c" "$REPO/codec/source/inputs.c" -lm
+pc=$("$REPO/build/r3dconv" "$DMG" 2>&1 >/dev/null | grep -o "output [0-9]* frames" | grep -o "[0-9]*")
+[ "$pc" -lt 260 ] || { echo "damaged: the PC converter made $pc frames"; exit 1; }
+echo "damaged times: MP4 $len s, clip copy ends at $end us, PC converter $pc frames"
 echo "prep: ok"

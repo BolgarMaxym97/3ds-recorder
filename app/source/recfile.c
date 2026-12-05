@@ -7,7 +7,7 @@
 
 /* The clips opened last: finding where one starts may take a second of small reads (clip.h), and the
    gallery, the player and the MP4 each open it. */
-#define KNOWN 16
+#define KNOWN 64   /* an R3dClip is ~200 B: ~13 KB; more saved clips than this, not copied yet (convert=manual), scanned again */
 static R3dClip g_known[KNOWN];
 static u32 g_knownN;
 static LightLock g_knownLock = 1;   /* as LightLock_Init leaves it */

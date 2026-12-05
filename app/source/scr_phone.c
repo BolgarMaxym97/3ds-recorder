@@ -68,12 +68,23 @@ void close_phone(App *a)
 
 /* With the lid closed the Wi-Fi may have gone and come back: the server's socket can be dead
    while it still says "running" (the phone waited in vain, O3DS 2026-11-28). The key stays, so the
-   page on the phone goes on by itself. */
+   page on the phone goes on by itself. Left running when nothing of that happened: no sleep, the
+   same address, and the phone got through meanwhile or is downloading (a restart cut its download). */
 void app_lid_opened(App *a)
 {
     if (a->screen != SCR_PHONE)
         return;
-    app_log("download: the lid opened, the server starts again");
+    ServerStats ss;
+    server_stats(&ss);
+    u32 asks = 0;
+    const bool slept = lid_last_closure(&asks);
+    if (ss.state == SRV_RUNNING && !slept && (asks || ss.connections) && server_address_same()) {
+        app_log("download: the lid opened, the server goes on (%lu asks meanwhile, %lu connections)", (unsigned long)asks,
+                (unsigned long)ss.connections);
+        return;
+    }
+    app_log("download: the lid opened, the server starts again (%s)", ss.state != SRV_RUNNING ? "it was not running"
+            : slept ? "the console slept" : !server_address_same() ? "another address" : "the phone did not ask meanwhile");
     server_stop();
     phone_start(a);
 }

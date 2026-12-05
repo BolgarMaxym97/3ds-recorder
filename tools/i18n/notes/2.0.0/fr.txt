@@ -1,0 +1,6 @@
+Nouveau look : l’app repensée ; la Galerie classe les enregistrements par jour et montre les captures
+Captures d’écran avec Y + SELECT, et « Enregistrer la voix » ajoute votre voix du micro aux enregistrements
+New 3DS : 45 et 60 fps comme le jeu, ZL / ZR dans les raccourcis ; Smooth 60 sur la page du téléphone
+Clips de la relecture lisibles tout de suite ; « Enregistrer depuis la relecture » part de ses dernières secondes
+Bannière 3D dans le menu HOME avec son propre son ; conversion MP4 plus rapide
+Corrigé : CTGP-7 sur Old 3DS, un redémarrage au lancement de certains jeux, la page du téléphone à l’ouverture
