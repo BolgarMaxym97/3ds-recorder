@@ -224,10 +224,12 @@ int main(int argc, char **argv)
             R3dRecHeader h;
             R3dEndInfo e;
         } end;
-        if (fseeko(f, -(off_t)sizeof(end), SEEK_END) == 0 && ftello(f) >= (off_t)sizeof(fh) &&
+        /* (plain C11 fseek: the offsets are small, and a file over 2 GB on Windows still works; a file
+           shorter than this fails the seek or reads the header, not an END) */
+        if (fseek(f, -(long)sizeof(end), SEEK_END) == 0 &&
             fread(&end, 1, sizeof(end), f) == sizeof(end) && end.h.magic == R3D_MAGIC_END && end.h.len == sizeof(R3dEndInfo))
             endUs = end.h.timeUs;
-        if (fseeko(f, (off_t)sizeof(fh), SEEK_SET)) {
+        if (fseek(f, (long)sizeof(fh), SEEK_SET)) {
             perror(argv[argi]);
             return 1;
         }
