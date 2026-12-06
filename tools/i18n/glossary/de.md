@@ -80,7 +80,7 @@ Progress states use the short first-person form common in German UIs: *Speichere
 | frame rate / FPS | **Bildrate**; *fps* in text | Bottom Screen FPS: **Bildrate unten**; As top: **Wie oben** |
 | frames / skipped | **Bilder / ausgelassen** | |
 | Joining recordings | **Verbinde Aufnahmen** | join = *verbinden* |
-| Saving clip | **Speichere Clip** | |
+| Compacting clip | **Verkleinere Clip** | |
 | Cut off (power or a crash) | **Abgebrochen (Ausschalten oder Absturz)** | |
 | Lossless / Auto | **Verlustfrei / Auto** | |
 | the panel (main screen) | **die Übersicht** | |

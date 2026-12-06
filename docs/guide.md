@@ -19,8 +19,9 @@ The same topics are in the app: **Help** on the panel.
   loads undisturbed.
 - **X + SELECT** saves them as a clip: the LED blinks green twice. Red three times instead: Replay is not running
   there (it is off, or the game started less than 15 seconds ago).
-- A clip is that long, a few seconds more at times. It is saved at once and becomes a recording in the Gallery, marked
-  *Replay*, the next time 3DS Recorder is open — keep the app open until *Saving clip* is gone.
+- A clip is that long, a few seconds more at times. It is saved at once and is in the Gallery, marked *Replay*, ready
+  to watch and download. When 3DS Recorder is open next, it makes the clip's file smaller (*Compacting clip*, about a
+  minute each, before the MP4s); closing the app before that is fine: it goes on the next time.
 - It works while a game or another program is open, not in the HOME Menu alone. It pauses while a normal recording
   runs (R + SELECT still works as usual), while 3DS Recorder or an applet is open and while the lid is closed.
 - **Record From Replay** (Settings → Replay, off at first): R + SELECT while Replay runs starts the recording with

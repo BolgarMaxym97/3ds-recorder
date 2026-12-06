@@ -92,7 +92,7 @@ Typography: U+00A0 before `: ; ? %` and inside « », and between a number and i
 | convert / converting / could not convert | **convertir / Conversion %d % / Échec de la conversion** | |
 | Ready for download | **Prêt à télécharger** | |
 | Joining recordings | **Fusion des enregistrements** | join = *fusionner* |
-| Saving clip | **Sauvegarde du clip** | |
+| Compacting clip | **Compactage du clip** | |
 | Cut off (power or a crash) | **Interrompu (coupure ou plantage)** | |
 | Lossless / Auto | **Sans perte / Auto** | |
 | Games that need extra memory | **jeux gourmands en mémoire** | |

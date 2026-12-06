@@ -959,15 +959,18 @@ static void thread_main(void *arg)
             scanned = osGetTime();
         }
         if (!job) {
-            if (!pick(name)) {
-                if (osGetTime() - clipLook > 5000) { /* no MP4 to make: a replay clip's copy */
-                    if (unwrap_clip()) {
-                        g_idleSince = 0;
-                        scanned = 0;
-                        continue;
-                    }
-                    clipLook = osGetTime();
+            /* replay clips' copies before the MP4s: each takes about a minute, gives back most of its
+               256 MB file and makes it a plain recording; not while the Download screen waits for an
+               MP4 (the copy would stop at once for it) */
+            if (osGetTime() - clipLook > 5000 && !first_waits()) {
+                if (unwrap_clip()) {
+                    g_idleSince = 0;
+                    scanned = 0;
+                    continue;
                 }
+                clipLook = osGetTime();
+            }
+            if (!pick(name)) {
                 mark_idle();
                 set_busy(false);
                 svcSleepThread(500 * 1000 * 1000);

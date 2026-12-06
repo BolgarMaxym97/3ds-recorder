@@ -272,7 +272,7 @@ static bool draw_last_thumb(const char *newest, float x, float y, float scale)
     return true;
 }
 
-/* "Saving clip 42% · 2 more" while replay clips are made into recordings, else "Joining recordings
+/* "Compacting clip 42% · 2 more" while replay clips are made into recordings, else "Joining recordings
    42% · 1 more" while recordings paused by the recorder are joined (prepare.c); false: none. */
 static bool clips_text_pm(char *buf, size_t cap, int *permille, bool *clips)
 {

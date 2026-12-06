@@ -85,7 +85,7 @@ article (*il registratore*, *il replay*, *l'avvio automatico*). A switch named a
 | Saving… / Starting… / Stopping… / Deleting… | **Salvataggio… / Avvio… / Arresto… / Eliminazione…** | progress as nouns |
 | converting / Converting N% / not converted | **Conversione %d%%** / **Conversione fallita** | no space before %; decimals with a comma (1,5 s) |
 | Ready for download | **Pronta da scaricare** | agrees with *registrazione* |
-| Joining recordings / Saving clip | **Unione registrazioni / Salvataggio clip** | |
+| Joining recordings / Compacting clip | **Unione registrazioni / Compattazione clip** | |
 | Cut off (power or a crash) | **Interrotta (spegnimento o blocco)** | |
 | Lossless / Auto | **Senza perdita / Auto** | |
 | Sound | **Audio** | Nintendo's settings label; *con audio / senza audio* |

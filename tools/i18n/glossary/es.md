@@ -126,7 +126,7 @@ sentence is quoted: *desactiva “Grabadora” en el panel*, *activa “Repetici
 | convert / converting / not converted | **convertir / Convirtiendo %d % / Sin convertir** | space before % (RAE) |
 | Ready for download | **Listo para descargar** | |
 | Joining recordings | **Uniendo grabaciones** | join = *unir* |
-| Saving clip | **Guardando clip** | |
+| Compacting clip | **Compactando clip** | |
 | Cut off (power or a crash) | **Interrumpida (apagado o fallo)** | |
 | Lossless / Auto | **Sin pérdidas / Auto** | |
 | the panel (main screen) | **el panel** | |

@@ -143,7 +143,7 @@ imperatives everywhere (*aperte*, *toque em*, *abra*, *segure*).
 | convert / converting / not converted | **converter / Convertendo %d% / Não convertido** | no space before % |
 | Ready for download | **Pronto para baixar** | |
 | Joining recordings | **Unindo gravações** | |
-| Saving clip | **Salvando clipe** | |
+| Compacting clip | **Compactando clipe** | |
 | Cut off (power or a crash) | **Interrompida (falta de energia ou falha)** | |
 | Lossless / Auto / Standard | **Sem perdas / Auto / Padrão** | |
 | the panel (main screen) | **o painel** | |

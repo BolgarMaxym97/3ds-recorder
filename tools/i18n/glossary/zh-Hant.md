@@ -78,7 +78,7 @@ Applet names checked against [X]: 網路瀏覽器, 遊戲手記, 朋友名單, �
 | Recorder (module, tile, settings group) | **錄影器** | states: 錄影器運作中 / 錄影器已關閉 |
 | recording (n.) / record (v.) | **錄影** / 錄影、錄製 | counter: `%u 段錄影` (one form) |
 | Replay 30 s | **即時重播 30 秒**; feature 即時重播; gallery tag 即時重播 | |
-| clip | **片段** | Saving clip: 儲存片段中 |
+| clip | **片段** | Compacting clip: 整理片段中 |
 | Launch On Startup | **開機自動啟動** | |
 | Convert To MP4 · Automatically · On Download | **轉換為 MP4** · **自動** · **下載時** | converting: 轉換中 %d%% |
 | Work With Lid Closed | **合上主機時繼續處理** | the lid = 合上主機 ([X] term 5) |

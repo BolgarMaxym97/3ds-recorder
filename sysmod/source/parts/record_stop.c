@@ -499,9 +499,13 @@ static void StopRecording(const char *why, bool releaseFirst)
             clip ? name : "", why);
         /* New 3DS at 45 / 60 fps: the buffer's file is sized by the second (main.c ReplayBytesFor), not by
            the fps, so a busy 60 fps clip may hold less than replay_sec: its real length, and the fps steps */
-        Log("replay: fps %lu set, %lu at the end (%lu steps down, %lu up); clip %lu.%lu s of %lu s asked",
-            g_cfg.fps, g_fpsCap, g_fpsLowered, g_fpsRaised, g_clipSpanMs / 1000u, g_clipSpanMs % 1000u / 100u,
-            g_replaySecNow);
+        if (clip)
+            Log("replay: fps %lu set, %lu at the end (%lu steps down, %lu up); clip %lu.%lu s of %lu s asked",
+                g_cfg.fps, g_fpsCap, g_fpsLowered, g_fpsRaised, g_clipSpanMs / 1000u, g_clipSpanMs % 1000u / 100u,
+                g_replaySecNow);
+        else
+            Log("replay: fps %lu set, %lu at the end (%lu steps down, %lu up); no clip",
+                g_cfg.fps, g_fpsCap, g_fpsLowered, g_fpsRaised);
         LogWriteGrow();
         if (clip)
         {

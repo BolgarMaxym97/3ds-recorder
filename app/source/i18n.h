@@ -145,9 +145,9 @@
     X(S_MSG_REPLAY_OFF, "Replay is off.") \
     X(S_MSG_REPLAY_WRITE, "Replay stopped: the SD card refused its writes. Check the card, then turn Replay off and on again.") \
     X(S_MSG_REPLAY_SPACE, "Replay %s needs %u MB free on the SD card.") \
-    X(S_CLIP_PCT, "Saving clip %d%%") \
+    X(S_CLIP_PCT, "Compacting clip %d%%") \
     X(S_GAL_CLIP, "Replay") \
-    X(S_CLIP_WAIT, "Saving clip…") \
+    X(S_CLIP_WAIT, "Compacting clip…") \
     X(S_CLIP_MORE, "%s · %d more") \
     X(S_JOIN_PCT, "Joining recordings %d%%") \
     X(S_JOIN_WAIT, "Joining recordings…") \

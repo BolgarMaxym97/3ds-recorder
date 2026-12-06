@@ -498,7 +498,7 @@ static void format_duration(char *buf, size_t cap, const GalItem *it)
         snprintf(buf, cap, "%s%02lu:%02lu", about, (unsigned long)(t / 60), (unsigned long)(t % 60));
 }
 
-/* "Saving clip 42%" / "Joining recordings 42%" for a recording whose file is being made; false: none */
+/* "Compacting clip 42%" / "Joining recordings 42%" for a recording whose file is being made; false: none */
 static bool work_text(const GalItem *it, char *buf, size_t cap, int *permille, bool *join)
 {
     const PrepareWork w = gal_is_shot(it) ? PW_NONE : prepare_work(it->name, permille);

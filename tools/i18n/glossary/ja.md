@@ -96,7 +96,7 @@ is quoted: パネルで「レコーダー」をOFFにします.
 | sound on / off | **音声あり / 音声なし** | Sound row: 音声 |
 | Quality: Auto / Lossless | **画質: 自動 / ロスレス** | |
 | converting / Ready for download / Could not convert | **変換中%d% / ダウンロードできます / 変換できませんでした** | |
-| Joining recordings / Saving clip | **録画を結合中 / クリップを保存中** | |
+| Joining recordings / Compacting clip | **録画を結合中 / クリップを処理中** | |
 | Cut off (power or a crash) | **途切れ**; 途中で途切れました（電源断かクラッシュ） | |
 | delete / uninstall | **消去 / アンインストール** | Nintendo's 消去 for recordings; uninstall for the recorder |
 | logs / Log for the developer | **ログ / 開発者向けログ** | |
