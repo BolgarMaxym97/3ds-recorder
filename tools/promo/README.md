@@ -14,6 +14,12 @@ npm run render                # -> out/promo.mp4
 ```
 
 - `src/timeline.ts` — shots: clip, camera move, caption. Clip names and cut points are in `prep.sh`.
+- **2.0 promo** (composition `Promo2`, 60 fps, ~49 s): a gameplay hook, what is new, then the basics. Shots in
+  `src/shots-2x.ts`, clips from `bash prep2.sh`, which reads `build/promo2`: the recordings (`.r3d`), screenshots
+  and console MP4s copied from the SD card; `smooth60/*.mp4`, the recordings run through the converter page
+  (local build) with Smooth 60 on, so the frames the console skipped are filled in; `banner.webm`, recorded from
+  `build/banner3d/index.html`; `tools/resr`, Real-ESRGAN v0.2.5.0 for macOS (gameplay upscaled 4x, cached in
+  `build/promo2/upscale`). Then `npm run render2` → `out/promo-2.0.0.mp4`.
 - `src/Real3DS.tsx` — the console model with a working hinge (sizes in cm); screens map the 400×480
   recording (top 400×240 over the bottom 320×240). `src/IPhone.tsx` — the phone.
 - `src/ModelTest.tsx` — scratch composition for checking model placement.

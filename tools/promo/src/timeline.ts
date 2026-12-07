@@ -24,6 +24,13 @@ export type Shot = {
 	hotkey?: {presses: number[]}; // beats into the shot where the hotkey is pressed (start, stop)
 	replay?: {press: number}; // beat into the shot where the replay hotkey saves a clip
 	sub?: string; // small line under the caption
+	kicker?: string; // small line over the caption
+	snaps?: number[]; // beats into the shot where the screenshot hotkey is pressed (flash, shutter sound)
+	lateRec?: {press: number}; // Record From Replay: beat where recording starts, the replay's seconds join it
+	mic?: boolean; // the voice chip with a level meter
+	phoneClip?: string; // the phone plays this console recording (400x480) instead of its own screen recording
+	sfx?: {src: string; at: number; volume?: number}; // a sound, `at` beats into the shot
+	noBadge?: boolean; // not a console recording (the "recorded on a real 3DS" tag hides)
 };
 
 // Our console space (see Real3DS): hinge axis at (0, 0.36, -3.35), bottom screen centre at (0, 0, 0),
@@ -93,6 +100,7 @@ const SHOTS_IN_BEATS: Shot[] = [
 		lidFrames: [50, 112],
 		spin: [-1.1, 0],
 		screensOnAt: 112,
+		noBadge: true,
 	},
 	shot('mk7a', {yaw: -28, elev: 34, dist: 23, lid: 120}, {yaw: -12, elev: 38, dist: 21, lid: 125}, 'RECORD ANY GAME*', {
 		footnote: true,
@@ -139,27 +147,45 @@ const SHOTS_IN_BEATS: Shot[] = [
 	montage('mk7b', -12, 42, 138),
 ];
 
-let beat = 0;
-export const SHOTS: Shot[] = SHOTS_IN_BEATS.map((shot) => {
-	const from = beatFrame(beat);
-	const startBeat = beat;
-	beat += shot.dur;
-	const hotkey = shot.hotkey && {presses: shot.hotkey.presses.map((b) => beatFrame(startBeat + b) - from)};
-	const replay = shot.replay && {press: beatFrame(startBeat + shot.replay.press) - from};
-	return {...shot, dur: beatFrame(beat) - from, hotkey, replay};
-});
-export const OUTRO_START = beatFrame(beat);
-export const OUTRO = beatFrame(beat + 13) - OUTRO_START;
-export const TOTAL = OUTRO_START + OUTRO;
-// Frames where a shot starts with a fade (for the whoosh sound).
-export const FADE_CUTS: number[] = [];
-{
+export type Timeline = {
+	shots: Shot[]; // `dur` and the beat fields in frames
+	outroStart: number;
+	outro: number;
+	total: number;
+	fadeCuts: number[]; // frames where a shot starts with a fade (for the whoosh sound)
+	outroClip: string;
+	version?: string; // shown with the logo (e.g. "2.0")
+};
+
+// Shots written in beats -> frames on the music's grid, so every cut lands on a beat.
+export const buildTimeline = (inBeats: Shot[], outroBeats: number, outroClip: string, version?: string): Timeline => {
+	let beat = 0;
+	const shots = inBeats.map((sh) => {
+		const from = beatFrame(beat);
+		const startBeat = beat;
+		beat += sh.dur;
+		const at = (b: number) => beatFrame(startBeat + b) - from;
+		return {
+			...sh,
+			dur: beatFrame(beat) - from,
+			hotkey: sh.hotkey && {presses: sh.hotkey.presses.map(at)},
+			replay: sh.replay && {press: at(sh.replay.press)},
+			lateRec: sh.lateRec && {press: at(sh.lateRec.press)},
+			snaps: sh.snaps?.map(at),
+			sfx: sh.sfx && {...sh.sfx, at: at(sh.sfx.at)},
+		};
+	});
+	const outroStart = beatFrame(beat);
+	const outro = beatFrame(beat + outroBeats) - outroStart;
+	const fadeCuts: number[] = [];
 	let at = 0;
-	SHOTS.forEach((sh, i) => {
-		if (i > 0 && !sh.cut) FADE_CUTS.push(at);
+	shots.forEach((sh, i) => {
+		if (i > 0 && !sh.cut) fadeCuts.push(at);
 		at += sh.dur;
 	});
-	FADE_CUTS.push(OUTRO_START);
-}
-// From the first gameplay shot to the end of the montage: "recorded on a real Old 3DS" badge.
-export const BADGE_FROM = SHOTS[0].dur;
+	fadeCuts.push(outroStart);
+	return {shots, outroStart, outro, total: outroStart + outro, fadeCuts, outroClip, version};
+};
+
+// The 1.x promo (composition Promo).
+export const V1 = buildTimeline(SHOTS_IN_BEATS, 13, 'home');

@@ -6,7 +6,9 @@
     "prep": "bash prep.sh",
     "studio": "remotion studio src/index.ts",
     "render": "remotion render src/index.ts Promo out/promo.mp4 --codec h264 --crf 16 --gl angle",
-    "still": "remotion still src/index.ts Promo"
+    "still": "remotion still src/index.ts Promo",
+    "prep2": "bash prep2.sh",
+    "render2": "remotion render src/index.ts Promo2 out/promo-2.0.0.mp4 --codec h264 --crf 16 --gl angle"
   },
   "dependencies": {
     "@react-three/drei": "10.7.9",
