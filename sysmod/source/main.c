@@ -1139,10 +1139,13 @@ int main(void)
         /* the replay buffer: on whenever the setting is and nothing else records. Not while a
            recording is about to go on (lid, HOME), nor while the next recording's file is still
            being made (its steps keep the card busy for seconds), nor while a program is still
-           starting (front.h). */
+           starting (front.h). A file that waits for the card to be quiet (CARD_QUIET_US) is not
+           waited for: each program started pushes it 45 s on, and Replay did not start until a
+           recording took the file (2.0.0, O3DS 2026-12-07); it grows under the buffer when its ring
+           is nearly empty (PrepMain). */
         if (g_cfg.replay && !g_replayFailed && !g_shutdownSeen && !lidClosed && !lidResume && !homeResume && !appOnScreen &&
             g_frontPid && !ag_lite(&g_guard) &&
-            !FrontQuiet() && Ticks() >= replayAt && (!g_prepThread || g_prepDone))
+            !FrontQuiet() && Ticks() >= replayAt && (!g_prepThread || g_prepDone || g_prepPaused))
         {
             noAppSince = 0;
             if (StartRecordingAs(true))

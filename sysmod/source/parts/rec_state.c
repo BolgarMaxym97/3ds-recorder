@@ -225,6 +225,7 @@ static u32    g_writeMaxMs;
 static u32    g_writeMaxGrow;          /* GROW_*: a file being made grew during the slowest block (0: none) */
 static u32    g_writeGrowBlocks, g_writeGrowMs;   /* blocks written while one grew, and their time */
 static volatile bool g_prepDone;
+static volatile bool g_prepPaused;   /* PrepMain waits for the card to be quiet (a program started): not writing */
 
 /* application owning FCRAM framebuffers: pid only, never a handle */
 static u32 g_appPid, g_appBase, g_ownPid;

@@ -90,7 +90,11 @@ static void PrepMain(void *arg)
         while (g_prepReached < g_prepSize && !g_prepStop)
         {
             while (Ticks() < g_quietUntil && !g_prepStop)   /* a program began loading: later */
+            {
+                g_prepPaused = true;   /* the replay buffer does not wait for it (main loop) */
                 svcSleepThread(250ll * 1000 * 1000);
+            }
+            g_prepPaused = false;
             /* under the replay buffer: only while its ring in memory is nearly empty, as for the
                buffer's own files (ReplayPrepMain); a step keeps the card busy and the ring filled up */
             while (g_recording && g_ringSize && RingFill() > g_ringSize / 4u && !g_prepStop)
@@ -110,6 +114,7 @@ static void PrepMain(void *arg)
             h = 0;
         }
     }
+    g_prepPaused = false;
     g_prepFile = h;
     g_prepDone = true;
 }

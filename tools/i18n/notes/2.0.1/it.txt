@@ -1,0 +1,6 @@
+Nuovo aspetto: l’app ridisegnata; la Galleria raggruppa le registrazioni per giorno e mostra le istantanee
+Istantanee con Y + SELECT, e «Registra voce» aggiunge la tua voce dal microfono alle registrazioni
+New 3DS: 45 e 60 fps come il gioco, ZL / ZR nelle scorciatoie; Smooth 60 nella pagina del telefono
+Le clip del replay si aprono subito; «Registra dal replay» inizia con gli ultimi secondi del replay
+Banner 3D nel menu HOME con il suo suono; conversione in MP4 più veloce
+Corretto: Replay dopo l’accensione, CTGP-7 su Old 3DS, riavvio all’avvio di alcuni giochi, la pagina del telefono
