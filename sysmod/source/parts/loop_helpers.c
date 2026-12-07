@@ -87,12 +87,19 @@ static struct {
     u32 pid;
     u32 lastReport;  /* seconds of the last "still there" line */
     u64 homeLookAt;  /* HOME pressed in it: APT is asked at this tick */
+    bool noApt;      /* New 3DS: APT is not asked (a blocking call on the main loop, in the case that hangs there) */
 } g_ctgp;
+
+/* APT's applet in front for the lines; 0xFFF: not asked (New 3DS) */
+static u32 CtgpApplet(void)
+{
+    return g_ctgp.noApt ? 0xFFFu : AptActiveApplet();
+}
 
 static void CtgpLine(const char *what, u32 secs)
 {
     const u32 pid = ApplicationPid();
-    const u32 active = AptActiveApplet();
+    const u32 active = CtgpApplet();
     Log("CTGP-7 launcher %s %lu s: APT applet in front %03lX, application pid %lu (%s), plugin status %lu, "
         "application memory limit %lu KB, memory type %lu",
         what, secs, active, pid, pid == g_ctgp.pid ? "the launcher" : pid ? "another one" : "none",
@@ -108,12 +115,15 @@ static void CtgpWatchStart(u32 pid)
         return;
     g_ctgp.at = Ticks();
     g_ctgp.pid = pid;
+    s64 n3ds = 0;
+    svcGetSystemInfo(&n3ds, 0x10000, 0x201);
+    g_ctgp.noApt = n3ds != 0;
     Log("CTGP-7 launcher: recorder started %s (%lu s ago), applications' limit %s, AppMemFix %s, "
         "plugin status %lu, application memory limit %lu KB, memory type %lu, APT applet in front %03lX",
         g_bootStart ? "with the console" : "by the app", (u32)((Ticks() - g_startTick) / SYSCLOCK_ARM11),
         g_appResLimit ? "held" : "not held", g_cfg.appMemFix ? "on" : "off",
         *(const volatile u32 *)0x1FF800F0 & 0xFFFFu, *(const volatile u32 *)0x1FF80040 / KB,
-        (u32)*(const volatile u8 *)0x1FF80030, AptActiveApplet());
+        (u32)*(const volatile u8 *)0x1FF80030, CtgpApplet());
 }
 
 /* Every round of the main loop: ends when its plugin is up, another program runs or time is out. */

@@ -8,7 +8,8 @@
 Everything but the page needs the key from the printed address (k=, app/source/srvtoken.h): 403 without.
 Details (length, closed, screens, sound) come from build/r3dconv --info.
 Usage: tests/web/serve.py <file.r3d> [--port 8090] [--host 0.0.0.0] [--kbs 420] [--lang uk]
-                          [--mp4 FILE [--prep-s 10]] [--prep failed]
+                          [--mp4 FILE [--prep-s 10]] [--prep failed] [--clip-s 8]
+--clip-s N: a replay clip still a .rpl for its first N seconds ("clip": true, the .r3d answers 503)
 """
 import argparse, json, os, re, secrets, subprocess, sys, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -17,6 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('file'); ap.add_argument('--port', type=int, default=8090); ap.add_argument('--host', default='0.0.0.0')
 ap.add_argument('--kbs', type=int, default=0); ap.add_argument('--lang', default='uk')
 ap.add_argument('--mp4'); ap.add_argument('--prep-s', type=float, default=10); ap.add_argument('--prep')
+ap.add_argument('--clip-s', type=float, default=0)
 ap.add_argument('--keys', action='store_true')  # the console's Buttons In Video is on
 ap.add_argument('--stall-every', type=int, default=0)  # weak signal: every Nth file request stops halfway
 a = ap.parse_args()
@@ -57,7 +59,8 @@ class H(BaseHTTPRequestHandler):
             print('refused (no key):', path, flush=True)
             return self.send(403, 'text/plain', b'open the address from the QR code')
         if path == '/api/rec':
-            return self.send(200, 'application/json', json.dumps({**info, **prep_info()}).encode())
+            clip = time.time() - started < a.clip_s
+            return self.send(200, 'application/json', json.dumps({**info, **prep_info(), 'clip': clip}).encode())
         if path == '/api/log':  # the page's reports: printed, as app.log would get them
             print('page:', parse_qs(urlparse(self.path).query).get('m', [''])[0], flush=True)
             return self.send(200, 'text/plain', b'ok')
@@ -69,6 +72,9 @@ class H(BaseHTTPRequestHandler):
             src, size, typ = a.mp4, os.path.getsize(a.mp4), 'video/mp4'
         elif path != '/rec/' + name:
             return self.send(404, 'text/plain', b'not found')
+        elif time.time() - started < a.clip_s:
+            print('503: still a replay clip', flush=True)
+            return self.send(503, 'text/plain', b'the replay clip is being compacted')
         m = re.match(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
         lo, hi = (int(m.group(1)), int(m.group(2)) if m and m.group(2) else size - 1) if m else (0, size - 1)
         hi = min(hi, size - 1)

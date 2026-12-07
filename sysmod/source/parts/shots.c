@@ -48,6 +48,7 @@ static u32 g_shotAsked, g_shotClaimed;
 static bool g_shotClosing;
 static u64 g_shotAskTick;         /* recording: when they were asked for (0: not waiting) */
 static char g_shotName[32];
+static u32 g_shotHeld;   /* screens whose recording slot stayed held while the file was written (no room for a copy) */
 static u32 g_shotMs;
 static u8 g_shotIo[SHOT_IO], g_shotRow[400u * 3u];
 
@@ -140,6 +141,7 @@ static void ShotRelease(void)
     __atomic_store_n(&g_shotWant, 0, __ATOMIC_RELEASE);
     g_shotAskTick = 0;
     g_shotClosing = false;
+    g_shotHeld = 0;
     for (int sc = 0; sc < 2; sc++)
     {
         if (g_shot.slot[sc])
@@ -307,7 +309,10 @@ static void ShotTick(ShotWait wait)
             const u32 size = (sc ? 320u : s->wide ? 800u : 400u) * s->stride;
             u8 *copy = BigAlloc(size);
             if (!copy)
+            {
+                g_shotHeld |= 1u << sc;   /* (said in the log line) */
                 continue;   /* no room: the slot stays held until the file is written, as before */
+            }
             memcpy(copy, s->px, size);
             s->px = copy;
             g_shotRecBuf[sc] = copy;
@@ -345,6 +350,11 @@ static void ShotTick(ShotWait wait)
     threadFree(g_shotThread);
     g_shotThread = NULL;
     const bool top = g_shot.scr[0].px, bottom = g_shot.scr[1].px;
+    /* how each screen was read (New 3DS: a recording's top frame is Q565-packed, RGB565 with stride 480) */
+    char how[96];
+    snprintf(how, sizeof(how), "top fmt %lu stride %lu%s%s, bottom fmt %lu stride %lu%s",
+             g_shot.scr[0].fmt & 7u, g_shot.scr[0].stride, g_shot.scr[0].wide ? " wide" : "", g_shotHeld & 1u ? " held" : "",
+             g_shot.scr[1].fmt & 7u, g_shot.scr[1].stride, g_shotHeld & 2u ? " held" : "");
     ShotRelease();
     if (!g_shotOk)
     {
@@ -353,8 +363,8 @@ static void ShotTick(ShotWait wait)
             LedSignal(LED_EV_ERROR);
         return;
     }
-    Log("screenshot %s: %s, written in %lu ms", g_shotName, top && bottom ? "both screens" : top ? "top screen" : "bottom screen",
-        g_shotMs);
+    Log("screenshot %s: %s, written in %lu ms (%s)", g_shotName, top && bottom ? "both screens" : top ? "top screen" : "bottom screen",
+        g_shotMs, how);
     snprintf((char *)g_shared.lastShot, sizeof(g_shared.lastShot), "%s", g_shotName);
     g_shared.shots++;
 }

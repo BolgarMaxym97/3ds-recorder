@@ -252,17 +252,35 @@ u32 prepare_clips_done(void) { return g_clipsDone; }
 /* A failure (the card full or unreadable, a link it cannot use) is tried again after this long, not
    only at the next start: room may have been made meanwhile */
 #define RETRY_MS (15u * 60u * 1000u)
-static char g_clipFailed[20];   /* not tried again for RETRY_MS */
-static u64 g_clipFailedAt;
+/* Clips not tried again for RETRY_MS. More than one: with a single name two clips that both fail (a
+   nearly full card) were tried in turn without end, and no MP4 was made meanwhile. Only the prepare
+   thread writes (no lock: prepare_clip_waits reads it under g_lock). */
+#define CLIP_FAILED_MAX 16
+static char g_clipFailed[CLIP_FAILED_MAX][20];
+static u64 g_clipFailedAt[CLIP_FAILED_MAX];
 static void clip_failed(const char *name)
 {
-    snprintf(g_clipFailed, sizeof(g_clipFailed), "%s", name);
-    g_clipFailedAt = osGetTime();
+    const u64 now = osGetTime();
+    int slot = 0;   /* its own, else a free or expired one, else the oldest */
+    for (int i = 0; i < CLIP_FAILED_MAX; i++) {
+        if (strcmp(g_clipFailed[i], name) == 0) {
+            slot = i;
+            break;
+        }
+        if (!g_clipFailed[i][0] || now - g_clipFailedAt[i] >= RETRY_MS || g_clipFailedAt[i] < g_clipFailedAt[slot])
+            slot = i;
+    }
+    g_clipFailedAt[slot] = now;
+    snprintf(g_clipFailed[slot], sizeof(g_clipFailed[slot]), "%s", name);
 }
-/* still left alone (its failure is recent); any thread (only the prepare thread writes the name) */
+/* still left alone (its failure is recent); any thread */
 static bool clip_failed_now(const char *name, size_t n)
 {
-    return g_clipFailed[0] && osGetTime() - g_clipFailedAt < RETRY_MS && strncmp(name, g_clipFailed, n) == 0;
+    const u64 now = osGetTime();
+    for (int i = 0; i < CLIP_FAILED_MAX; i++)
+        if (g_clipFailed[i][0] && now - g_clipFailedAt[i] < RETRY_MS && strncmp(name, g_clipFailed[i], n) == 0)
+            return true;
+    return false;
 }
 static char g_clipNow[20];      /* being copied ("yyyymmdd_hhmmss.r3d"); written under g_lock (the UI reads it) */
 static int g_clipFrom;          /* where this copy began or went on from, permille */
@@ -287,10 +305,27 @@ static bool first_waits(void)
     return waits;
 }
 
-/* The oldest clip on the card, one whose MP4 is under way left out: the copy has another size and
-   the MP4 would start over. */
+/* The clip the phone asked for (prepare_clip_first): copied before the others. Under g_lock. */
+static char g_clipFirst[20];
+
+void prepare_clip_first(const char *name)
+{
+    if (!g_thread)
+        return;   /* (g_lock is made by prepare_start) */
+    LightLock_Lock(&g_lock);
+    snprintf(g_clipFirst, sizeof(g_clipFirst), "%.15s.rpl", name);
+    LightLock_Unlock(&g_lock);
+}
+
+/* The oldest clip on the card (the one the phone waits for first), one whose MP4 is under way left
+   out: the copy has another size and the MP4 would start over. */
 static bool find_clip(char *name)
 {
+    char first[20];
+    LightLock_Lock(&g_lock);
+    memcpy(first, g_clipFirst, sizeof(first));
+    LightLock_Unlock(&g_lock);
+    bool gotFirst = false;
     Handle dir = 0;
     if (R_FAILED(FSUSER_OpenDirectory(&dir, recorder_archive(), fsMakePath(PATH_ASCII, REC_FILES_FS))))
         return false;
@@ -315,7 +350,10 @@ static bool find_clip(char *name)
             if (prepare_state(rec, &pm) == PS_QUEUED && pm >= 0)
                 continue;
             n++;
-            if (!name[0] || strcmp(it, name) < 0)
+            if (gotFirst)
+                continue;
+            gotFirst = strcmp(it, first) == 0;
+            if (gotFirst || !name[0] || strcmp(it, name) < 0)
                 snprintf(name, 20, "%s", it);
         }
     FSDIR_Close(dir);

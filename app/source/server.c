@@ -183,10 +183,14 @@ static char *rec_json(void)
     snprintf(it.name, sizeof(it.name), "%.31s", g_offer);
     Handle f = 0;
     RecFile rec;
+    bool clip = false;   /* a replay clip still a .rpl: its .r3d is downloaded once the console has made it */
     if (recfile_open(&rec, g_offer)) {
         it.bytes = rec.clip.size;
+        clip = rec.clip.ring != 0;
         recfile_close(&rec);
     }
+    if (clip)
+        prepare_clip_first(g_offer);
     gal_read_info(&it);
     /* the MP4 the console prepares from it (prepare.c) */
     static const char *const prepName[] = {"none", "queued", "working", "ready", "failed"};
@@ -205,11 +209,11 @@ static char *rec_json(void)
     if (out)
         snprintf(out, 768,
                  "{\"name\":\"%s\",\"size\":%llu,\"ms\":%lu,\"closed\":%s,\"both\":%s,\"audio\":%s,\"fps\":%u,"
-                 "\"keys\":%s,\"voice\":{\"mic\":%d,\"game\":%d,\"clean\":%s},\"ok\":%s,\"prep\":\"%s\",\"prepPct\":%d,\"mp4\":%llu,%s}",
+                 "\"keys\":%s,\"voice\":{\"mic\":%d,\"game\":%d,\"clean\":%s},\"ok\":%s,\"clip\":%s,\"prep\":\"%s\",\"prepPct\":%d,\"mp4\":%llu,%s}",
                  it.name, (unsigned long long)it.bytes, (unsigned long)it.durationMs, it.ended ? "true" : "false",
                  it.both ? "true" : "false", it.audio ? "true" : "false", (unsigned)it.fps,
                  g_keys && it.inputs ? "true" : "false", g_micPct, g_gamePct, g_micFilter ? "true" : "false",
-                 it.readable && it.bytes ? "true" : "false", prepName[ps], permille < 0 ? 0 : permille,
+                 it.readable && it.bytes ? "true" : "false", clip ? "true" : "false", prepName[ps], permille < 0 ? 0 : permille,
                  (unsigned long long)mp4, g_info);
     return out;
 }
@@ -337,7 +341,17 @@ static void serve_recording(Client *c, const char *name)
     if (valid_name(name) && offered) {
         if (mp4)
             opened = R_SUCCEEDED(FSUSER_OpenFile(&c->file, recorder_archive(), fsMakePath(PATH_ASCII, path), FS_OPEN_READ, 0));
-        else if (recfile_open(&c->rec, name)) {   /* a .r3d, or a replay clip still a .rpl: read as its .r3d */
+        else if (recfile_open(&c->rec, name)) {
+            /* a replay clip still a .rpl is not sent: clip_read gives the ring's records as they are (the
+               recorder's times, not the clip's: clip_rec is the readers'), and the copy finishing during
+               the download would change the file. The page waits ("clip" in /api/rec). */
+            if (c->rec.clip.ring) {
+                recfile_close(&c->rec);
+                c->file = 0;
+                app_log("srv: GET %s: still a replay clip, not sent yet (503)", name);
+                send_text(c, "503 Service Unavailable", "text/plain", strdup("the replay clip is being compacted"));
+                return;
+            }
             opened = c->viaRec = true;
             c->file = c->rec.f;   /* closed with the request */
             size = c->rec.clip.size;

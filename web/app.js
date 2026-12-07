@@ -122,7 +122,39 @@
   /* ------------------------------------------------------------ flow */
 
   // mode: { fast, label, make(hdr, onTime, conv), inputs (draw the buttons), trim ({ from, to } s, fast only) }
+  // A replay clip the console has not compacted yet ("clip" in /api/rec): its .r3d is not sent before
+  // (server.c); the console copies this clip first, the page asks every 1.5 s. info is then the .r3d's.
+  async function clipReady() {
+    if (LOCAL || !info.clip) return;
+    report('the replay clip is being compacted on the console: waiting for its .r3d');
+    const since = performance.now();
+    let fails = 0;
+    while (info.clip) {
+      step(1, 'on', 0, t('waiting'), fails >= 2 ? t('reconnect') : t('clipWait'));
+      await sleep(1500);
+      if (performance.now() - since > 10 * 60 * 1000) { // (the copy could not be made: a full card)
+        const e = new Error('clip not compacted in 10 min'); e.timeout = true; throw e;
+      }
+      try {
+        const st = await recStatus();
+        if (st.name !== name) { const e = new Error('another recording'); e.notFound = true; throw e; }
+        info = st;
+        fails = 0;
+      } catch (e) {
+        if (e.notFound) throw e;
+        fails++;
+      }
+    }
+    report(`clip compacted after ${Math.round((performance.now() - since) / 1000)} s: ${info.size} B`);
+    if ($('size')) $('size').textContent = mb(info.size);
+  }
+
   async function run(mode) {
+    try { await clipReady(); } catch (e) {
+      report(why(e));
+      if (e.timeout) fail(t('lost'), () => run(mode)); else fail(t('notFound'));
+      return;
+    }
     const url = keyed('/rec/' + encodeURIComponent(name));
     let enc = null, hdr = null, firstErr = null, pipe = null;
     // a part (trim): the frames before it are decoded but not made, the video starts at its start; the
@@ -372,6 +404,7 @@
     raw.href = keyed('/rec/' + encodeURIComponent(name));
     raw.download = name;
     raw.textContent = t('raw');
+    raw.hidden = !!info.clip; // shown once the console has made the clip a .r3d (clipReady)
     $('sd').textContent = t('sd');
     $('diag').href = keyed('/log.txt');
     $('diag').addEventListener('click', () => report('diagnostics file saved'));
@@ -605,7 +638,9 @@
     try {
       const r = await fetch(keyed('/api/rec'), { cache: 'no-store', signal: ctl.signal });
       if (r.status === 403) { const e = new Error('403'); e.notFound = true; throw e; }
-      return await r.json();
+      const st = await r.json();
+      if (!st.clip && st.name === name && $('raw')) $('raw').hidden = false; // the clip's .r3d is made (also on the console's MP4 path)
+      return st;
     } finally { clearTimeout(timer); }
   }
 

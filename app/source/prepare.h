@@ -61,6 +61,9 @@ PrepareWork prepare_work(const char *name, int *permille);
 /* A replay clip still in its ring file (GalItem.ring): its turn is to come (false: being copied now,
    could not be copied this session, or with its MP4 paused until a Download). */
 bool prepare_clip_waits(const char *name);
+/* The replay clip `name` ("yyyymmdd_hhmmss.r3d", still a .rpl) is copied before the others: the phone waits
+   for its .r3d (server.c). Any thread. */
+void prepare_clip_first(const char *name);
 #ifdef UI_TOUR
 extern PrepareWork g_tourWork;   /* the tour shows it on every recording, at 42% */
 #endif
