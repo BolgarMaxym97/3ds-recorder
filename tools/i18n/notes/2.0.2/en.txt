@@ -1,0 +1,6 @@
+New look: a redesigned app; the Gallery groups recordings by day and shows screenshots
+Screenshots on Y + SELECT, and Record Voice puts your voice from the microphone into recordings
+New 3DS: 45 and 60 fps like the game, ZL / ZR in hotkeys; Smooth 60 on the phone page
+Replay clips play at once; Record From Replay starts a recording with Replay's last seconds
+3D HOME Menu banner with its own sound; faster MP4 conversion
+Fixed: HOME freezing with ZL / ZR in hotkeys (New 3DS), Replay after power-on, CTGP-7 on Old 3DS, a reboot at game start

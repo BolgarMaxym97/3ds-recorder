@@ -340,7 +340,7 @@
       if (paused || !started) return; // before the start nothing runs yet
       paused = true;
       pausedAt = ctx.currentTime;
-      rec.pause();
+      if (rec.state === 'recording') rec.pause(); // stopped already (the page hidden after the save): nothing to pause
       const back = [];
       for (const p of playing) { // what is not heard yet goes back to the queue
         const end = p.at + p.data.length / 2 / rate;
@@ -361,7 +361,7 @@
         rec.start(1000);
       } else {
         pausedTotal += ctx.currentTime - pausedAt;
-        rec.resume();
+        if (rec.state === 'paused') rec.resume();
       }
       paused = false;
       scheduleAhead();

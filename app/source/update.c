@@ -1,5 +1,6 @@
 #include "update.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -237,14 +238,28 @@ static void InstallThread(void *arg)
         char old[272];
         snprintf(old, sizeof(old), "%s.old", self);
         remove(old);
+        /* romfs keeps the running .3dsx open, and an open file cannot be renamed (2.0.1: "rename
+           .3dsx.new" on the one 3dsx update in the statistics): let it go for the renames, then mount
+           again (the new file, or the old one put back). The UI has its fonts in memory. */
+        romfsExit();
         const bool aside = rename(self, old) == 0;
-        if (rename(fresh, self) != 0) {
+        const int asideErr = aside ? 0 : errno;
+        const bool moved = rename(fresh, self) == 0;
+        const int movedErr = moved ? 0 : errno;
+        if (!moved) {
             if (aside)
                 rename(old, self);
+            const Result romfs = romfsInit();   /* the running file back in place */
             remove(fresh);
+            app_log("update: rename %s: aside %d (errno %d), new (errno %d), romfs %08lX", self, aside, asideErr, movedErr,
+                    (unsigned long)romfs);
             Fail(UPD_ERR_INSTALL, "rename .3dsx.new");
             goto done;
         }
+        /* Installed: romfs stays unmounted until the restart. Mounted again it would be the new file
+           under the old code (Start would install the new module from it, the module check would
+           compare against it); every romfs reader copes without it (fonts in memory, the phone page
+           read at Download: "page missing"). */
         remove(old);
     } else {
         const Result r = AM_FinishCiaInstall(out.cia);

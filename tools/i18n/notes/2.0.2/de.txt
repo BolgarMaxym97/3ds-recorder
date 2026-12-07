@@ -1,0 +1,6 @@
+Neues Aussehen: die App neu gestaltet; die Galerie ordnet Aufnahmen nach Tagen und zeigt Bildschirmfotos
+Bildschirmfotos mit Y + SELECT, und „Stimme aufnehmen“ nimmt deine Stimme vom Mikrofon mit auf
+New 3DS: 45 und 60 fps wie im Spiel, ZL / ZR in Hotkeys; Smooth 60 auf der Handy-Seite
+Replay-Clips sofort abspielbar; „Aufnahme ab Replay“ beginnt mit den letzten Sekunden des Replays
+3D-Banner im HOME-Menü mit eigenem Ton; schnellere MP4-Umwandlung
+Behoben: HOME hing mit ZL / ZR in einer Kombination (New 3DS), Replay nach dem Einschalten, CTGP-7 auf Old 3DS, Neustart

@@ -89,17 +89,51 @@ static Result HidOpen(void)
    stand still (nobody else has it going: IrrstKeepAlive), at most a few times, and never Shutdown
    while a game runs. It stays initialized into the next game, so ZL / ZR work in every game (the
    user's choice for 2.0.0; ir:rst and ir:USER, infrared, exclude each other: 3dbrew IR Services). What
-   happens goes to the log, with the game's title (Share Statistics: no New 3DS here to test on). */
+   happens goes to the log, with the game's title (Share Statistics: no New 3DS here to test on).
+   No ir:rst session is kept: the port takes 2 sessions (3dbrew IR Services, 8.0.0+), and one held here
+   made HOME Menu wait for ir:rst forever (2.0.1: HOME froze the console with ZL / ZR in a hotkey, the
+   app or a game holding the other one). A session is opened only for one request (GetHandles, then the
+   shared memory stays mapped; Initialize; Shutdown) and closed at once; a full port fails at once
+   (srvSetBlockingPolicy) and the request waits for a later turn. */
 #define IRRST_SHM_VA   0x10010000u
 #define IRRST_INIT_TRIES 3u    /* Initialize again at most this often in a row without the entries moving */
 #define IRRST_OPEN_TRIES 24u   /* ir:rst not there yet (an early start): tried again every 5 s, this often */
 #define IRRST_LOG_MAX  10u     /* "still while a game runs" lines per start (one per game) */
-static Handle g_irSrv, g_irMem;
+#define IRRST_PORT_FULL 0xD0401834u   /* srv: the port has no free session (the blocking policy) */
+static Handle g_irMem;
 static vu32  *g_irShm;
 static u32    g_irOpenTries;
 static u64    g_irOpenAt;    /* osGetTime() of the last try */
 static bool   g_irInitByUs;  /* our Initialize answered OK (it is not undone while a game runs) */
 static u32    g_irSeen;      /* ZL / ZR seen held, for the log */
+static u32    g_irFull;      /* requests put off: the port was full, for the log */
+
+/* One ir:rst request on a session of its own, closed again at once: cmd[0..n] in, cmd[1] the result.
+   A full port is not waited for (IRRST_PORT_FULL back). out: a handle the answer carries (GetHandles). */
+static Result IrrstRequest(u32 header, u32 a1, u32 a2, Handle *out, Handle *out2)
+{
+    Handle h = 0;
+    Result rc = srvGetServiceHandle(&h, "ir:rst");
+    if (R_FAILED(rc))
+    {
+        if ((u32)rc == IRRST_PORT_FULL)
+            g_irFull++;
+        return rc;
+    }
+    u32 *cmd = getThreadCommandBuffer();
+    cmd[0] = header;
+    cmd[1] = a1;
+    cmd[2] = a2;
+    rc = svcSendSyncRequest(h);
+    if (R_SUCCEEDED(rc))
+        rc = (Result)cmd[1];
+    if (out)
+        *out = R_SUCCEEDED(rc) ? cmd[3] : 0;
+    if (out2)
+        *out2 = R_SUCCEEDED(rc) ? cmd[4] : 0;
+    svcCloseHandle(h);
+    return rc;
+}
 
 static u32 ApplicationPid(void);
 static u64 ApplicationTid(void);
@@ -111,22 +145,18 @@ static void IrrstClose(void)
         /* IRRST:Shutdown, as libctru irrstExit: our Initialize undone, but only with no game running
            (it may use the C-stick through the same ir:rst: a Shutdown would stop it there) */
         const bool app = g_irInitByUs && ApplicationPid() != 0;
+        Result rc = 0;
         if (g_irInitByUs && !app)
-        {
-            u32 *cmd = getThreadCommandBuffer();
-            cmd[0] = IPC_MakeHeader(0x3, 0, 0);
-            svcSendSyncRequest(g_irSrv);
-        }
-        Log("ZL/ZR: ir:rst closed (%s)", !g_irInitByUs ? "not initialized by us" : app ? "a game runs: left initialized" : "shut down");
+            rc = IrrstRequest(IPC_MakeHeader(0x3, 0, 0), 0, 0, NULL, NULL);
+        Log("ZL/ZR: ir:rst closed (%s, %08lX; port full %lu times)", !g_irInitByUs ? "not initialized by us" : app ? "a game runs: left initialized" : "shut down",
+            rc, g_irFull);
         svcUnmapMemoryBlock(g_irMem, IRRST_SHM_VA);
     }
     g_irShm = NULL;
     g_irInitByUs = false;
     if (g_irMem)
         svcCloseHandle(g_irMem);
-    if (g_irSrv)
-        svcCloseHandle(g_irSrv);
-    g_irMem = g_irSrv = 0;
+    g_irMem = 0;
 }
 
 static Result IrrstInitialize(void);
@@ -156,28 +186,25 @@ static void IrrstOpen(void)
     Result rc = srvIsServiceRegistered(&registered, "ir:rst");
     if (R_SUCCEEDED(rc) && !registered)
         rc = -1;   /* not yet */
+    Handle ev = 0;
     if (R_SUCCEEDED(rc))
-        rc = srvGetServiceHandle(&g_irSrv, "ir:rst");
-    u32 *cmd = getThreadCommandBuffer();
-    if (R_SUCCEEDED(rc))
-    {
-        cmd[0] = IPC_MakeHeader(0x1, 0, 0);   /* IRRST:GetHandles */
-        rc = svcSendSyncRequest(g_irSrv);
-        if (R_SUCCEEDED(rc))
-            rc = (Result)cmd[1];
-    }
+        rc = IrrstRequest(IPC_MakeHeader(0x1, 0, 0), 0, 0, &g_irMem, &ev);   /* IRRST:GetHandles */
+    if ((u32)rc == IRRST_PORT_FULL && g_irOpenTries > 1)
+        g_irOpenTries--;   /* taken by others now (a game and HOME Menu): not a failure, tried again in 5 s */
+    if (ev)
+        svcCloseHandle(ev);   /* the update event: not used */
     if (R_SUCCEEDED(rc))
     {
-        g_irMem = cmd[3];
-        if (cmd[4])
-            svcCloseHandle(cmd[4]);   /* the update event: not used */
         rc = svcMapMemoryBlock(g_irMem, IRRST_SHM_VA, MEMPERM_READ, MEMPERM_DONTCARE);
         if (R_SUCCEEDED(rc))
             g_irShm = (vu32 *)IRRST_SHM_VA;
     }
-    if (g_irShm || g_irOpenTries == 1 || g_irOpenTries >= IRRST_OPEN_TRIES)
-        Log("ZL/ZR: ir:rst %s (%08lX, try %lu)%s", g_irShm ? "open" : "not open", rc, g_irOpenTries,
+    const bool full = (u32)rc == IRRST_PORT_FULL;
+    static bool fullLogged;
+    if (g_irShm || (full ? !fullLogged : g_irOpenTries == 1 || g_irOpenTries >= IRRST_OPEN_TRIES))
+        Log("ZL/ZR: ir:rst %s (%08lX, try %lu)%s", g_irShm ? "shared memory mapped, no session kept" : "not open", rc, g_irOpenTries,
             !g_irShm && g_irOpenTries >= IRRST_OPEN_TRIES ? ": given up, no ZL / ZR until a restart" : "");
+    fullLogged |= full;
     if (!g_irShm)
         IrrstClose();
 }
@@ -200,12 +227,7 @@ static void IrrstTick(void)
 /* IRRST:Initialize (10 ms, no raw C-stick), as libctru irrstInit: the entries are updated then */
 static Result IrrstInitialize(void)
 {
-    u32 *cmd = getThreadCommandBuffer();
-    cmd[0] = IPC_MakeHeader(0x2, 2, 0);
-    cmd[1] = 10;
-    cmd[2] = 0;
-    Result rc = svcSendSyncRequest(g_irSrv);
-    return R_SUCCEEDED(rc) ? (Result)cmd[1] : rc;
+    return IrrstRequest(IPC_MakeHeader(0x2, 2, 0), 10, 0, NULL, NULL);
 }
 
 /* A game (or this app) that used the C-stick shuts ir:rst down when it ends, and the entries stop.
@@ -246,8 +268,10 @@ static void IrrstKeepAlive(void)
     lastPid = 0;
     if (tries >= IRRST_INIT_TRIES)
         return;
-    tries++;
     const Result rc = IrrstInitialize();
+    if ((u32)rc == IRRST_PORT_FULL)
+        return;   /* the app and HOME Menu have both sessions: again in 2 s, not counted */
+    tries++;
     if (R_SUCCEEDED(rc))
         g_irInitByUs = true;
     movedLogged = false;   /* the next "moving" says whether it worked */

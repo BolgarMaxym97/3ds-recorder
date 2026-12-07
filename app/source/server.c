@@ -811,9 +811,10 @@ ServerState server_start(const char *name, const char *const *shot, const char *
     }
     memset(&g_stats, 0, sizeof(g_stats));
     LightLock_Init(&g_lock);
-    u32 wifi = 0;
+    u32 wifi = 0, acStatus = 0;
     if (R_SUCCEEDED(acInit())) {
         ACU_GetWifiStatus(&wifi);
+        ACU_GetStatus(&acStatus);   /* for the log only: 3 = connected (4YX0BS0A, 2.0.1: Wi-Fi on, socket ENETDOWN) */
         acExit();
     }
     if (!wifi) {
@@ -853,8 +854,9 @@ ServerState server_start(const char *name, const char *const *shot, const char *
     for (int i = 0; i < 10 && g_srv >= 0 && !(bound = bind(g_srv, (struct sockaddr *)&a, sizeof(a)) == 0); i++)
         svcSleepThread(300 * 1000 * 1000);
     if (g_srv < 0 || !bound || listen(g_srv, SRV_CLIENTS) < 0 || !a.sin_addr.s_addr) {
-        app_log("srv: socket %d, bound %d, address %s, errno %d", g_srv, bound, a.sin_addr.s_addr ? "set" : "none",
-                errno);   /* not the address itself: app.log may go to the statistics */
+        app_log("srv: socket %d, bound %d, address %s, errno %d, Wi-Fi %lu, AC status %lu", g_srv, bound,
+                a.sin_addr.s_addr ? "set" : "none", errno, (unsigned long)wifi,
+                (unsigned long)acStatus);   /* not the address itself: app.log may go to the statistics */
         server_stop();
         g_stats.state = SRV_FAILED;
         return SRV_FAILED;
