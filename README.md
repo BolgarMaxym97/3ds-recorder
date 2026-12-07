@@ -9,9 +9,10 @@
   <b>English</b> · <a href="README.uk.md"><b>Українська</b></a>
 </p>
 
-https://github.com/user-attachments/assets/d1b3c15e-1c8d-4e66-b38b-ae4036cdea3c
+https://github.com/user-attachments/assets/69220bbb-92ee-4c12-b530-d71d68ec25d0
 
-<p align="center"><sub>Every clip was recorded on a real 3DS with 3DS Recorder itself. Also on <a href="https://youtu.be/zydtKqTY6Zo">YouTube</a>.<br>
+<p align="center"><sub>What is new in 2.0. Every clip was recorded on a real Old 3DS with 3DS Recorder itself and made smooth with
+Smooth 60; the 1.x video is on <a href="https://youtu.be/zydtKqTY6Zo">YouTube</a>.<br>
 3D models (CC BY 4.0, Sketchfab): “Nintendo 3DS” by Broeach8972, “Apple iPhone 13 Pro Max” by DatSketch. Music: “High Energy Adventure Theme” by srg774 (CC0).</sub></p>
 
 <p align="center">
@@ -34,14 +35,18 @@ as it is (400 × 480), only cut shorter.* More, as they came out:
 ## What it does
 
 - Records the **whole console**: any game, the HOME Menu, system apps — both screens (or one) with the game sound,
-  up to 30 fps on an Old 3DS.
+  up to 30 fps on an Old 3DS, up to 60 fps on a New 3DS (every frame of a 60 fps game).
 - One button combination starts and stops it, anywhere. The app can be closed: the recorder runs in the background.
+- **Screenshots** with another combination (Y + SELECT): both screens in one picture, in the Gallery next to the
+  recordings (Rosalina's screenshots too), and to a phone as PNG.
 - **Replay** keeps the last moments all the time (15 s to 5 min), so something that already happened can still be
   saved as a clip — or, with **Record From Replay** on, a recording you start late begins with those moments.
 - Keeps **the buttons you press** with each recording: the video can show them beside the bottom screen.
 - Records **your voice** from the console's microphone if you want, to talk over the game (off at first).
 - The console turns each recording into a small **MP4**, and you get it on your phone by scanning a QR code. No PC,
-  no capture card.
+  no capture card. The **Gallery** groups recordings, clips and screenshots by day.
+- **The LED is yours:** colour, pattern, brightness and speed for each event (recording, Replay, saved, error,
+  screenshot) in **LED Studio**, or off.
 - **Smooth 60** on the converter page: a small neural network in your browser makes the frames between the recorded
   ones, so a 60 fps game looks as smooth as on the console ([guide](docs/guide.md)).
 
@@ -68,16 +73,18 @@ release.
 <img src="docs/qr-latest-cia.png" width="160" alt="QR code: the latest 3ds-recorder.cia">
 
 **To update,** open Settings → App → **Updates** and press **Update** (from 1.7.0 on; the app also checks by itself
-when it opens with Wi-Fi, and a dot on Settings shows a new version). Before 1.7.0: install the new `.cia` over the old
-one (or replace the `.3dsx`) and open the app. Settings and recordings stay.
+when it opens with Wi-Fi, and a dot on Settings shows a new version). Or update it in
+[Universal Updater](https://github.com/Universal-Team/Universal-Updater), or install the new `.cia` over the old one
+(or replace the `.3dsx`) and open the app. Settings and recordings stay.
 
 ## How to use
 
 | | |
 |---|---|
 | **Record** | **R + SELECT** anywhere starts a recording, the same again saves it. |
-| **Replay** | Switch **Replay** on in the Recorder tile; in a game, **X + SELECT** saves the last 30 seconds as a clip (or what you set in Settings → Recorder → Replay Length: 15 s to 5 min). |
-| **Watch** | Gallery → **A**. |
+| **Replay** | Switch **Replay** on (the panel); in a game, **X + SELECT** saves the last 30 seconds as a clip (or what you set in Settings → Replay → Replay Length: 15 s to 5 min). |
+| **Screenshot** | **Y + SELECT** in a game or HOME (Screenshots are on at first): the LED glows violet. |
+| **Watch** | Gallery → **A**; the filters on top show recordings, clips or screenshots. |
 | **To the phone** | Gallery → **Y** on a recording, scan the QR code with the phone's camera, tap **Save the video**. iPhone and Android, nothing to install. |
 | **From the SD card** | `/3ds/recorder/recordings/`: an `.mp4` next to each converted `.r3d`. Only an `.r3d`? Drop it on the [converter page](https://bolgarmaxym97.github.io/3ds-recorder/) — the browser makes the MP4, nothing is uploaded. |
 
@@ -86,8 +93,9 @@ install: 1×–3× sharp pixels, top / bottom / side by side, for YouTube or for
 [r3d2video](docs/pc-converter.md) for DNxHR, lossless files and one file per screen (Windows zip with each release;
 by [noctis1008-wq](https://github.com/noctis1008-wq)).
 
-**The LED:** blue for a moment — ready · red, breathing — recording · faint blue — Replay is on · green twice — saved ·
-red three times — something went wrong (usually a full SD card), open the app to see why.
+**The LED** (as it comes; Settings → LED changes it): blue for a moment — ready · red, breathing — recording · faint
+blue — Replay is on · green twice — saved · violet — a screenshot · red three times — something went wrong (usually a
+full SD card), open the app to see why.
 
 **After each power-on, open the app once** to start the recorder again — or turn on Settings → Recorder →
 **Launch On Startup** and it starts with the console (needs Luma's **Enable game patching** too).
@@ -97,16 +105,20 @@ red three times — something went wrong (usually a full SD card), open the app 
 <p align="center">
   <img src="docs/screenshots/en/settings.png" width="260" alt="Settings">
   <img src="docs/screenshots/en/settings-recording.png" width="260" alt="Recording settings">
-  <img src="docs/screenshots/en/language.png" width="260" alt="Language">
+  <img src="docs/screenshots/en/led.png" width="260" alt="LED Studio">
 </p>
 
-- **Recording:** frame rate (15 / 20 / 30 fps; New 3DS also 45 / 60, every frame of a 60 fps game), screens (both, top, bottom), Main Screen (the one the game is played
-  on keeps its frames first), Bottom Screen FPS (record a still bottom screen less often, so the top one gets more of
-  the console), quality, sound.
-- **Recorder:** the two hotkeys (recording, Replay clip), Replay Length, Microphone (your voice over the game: on / off,
-  voice and game volume, noise filter), Record Buttons, the LED, Launch On Startup.
-- **App:** Convert To MP4 (automatically, or only the recording you download), Buttons In Video, Work With Lid Closed,
-  Share Statistics, Test SD Card (is the card fast enough?), Uninstall recorder.
+- **Recorder:** the hotkey, frame rate (15 / 20 / 30 fps; New 3DS also 45 / 60, every frame of a 60 fps game), screens
+  (both, top, bottom), Main Screen (the one the game is played on keeps its frames first), Bottom Screen FPS (record a
+  still bottom screen less often, so the top one gets more of the console), quality, sound, Microphone (your voice
+  over the game: Record Voice, voice and game volume, noise filter), Record Buttons, Launch On Startup.
+- **Replay:** on / off, the clip hotkey, Replay Length, Record From Replay.
+- **Screenshots:** on / off, the hotkey, the screens.
+- **LED:** LED Studio — colour, pattern, brightness and speed for each event, with presets (Default, Subtle, Off);
+  **A** shows it on the console's LED.
+- **App:** Updates, Convert To MP4 (automatically, or only the recording you download), Buttons In Video, Gallery By
+  Day, Work With Lid Closed, Share Statistics, Test SD Card (is the card fast enough?), Uninstall recorder.
+- On a New 3DS the hotkeys can use **ZL / ZR** too.
 - **Language:** English, Українська, Deutsch, Español, Français, Italiano, Português (Brazil), 日本語, 简体中文,
   繁體中文. The first run offers the console's own language; the phone page follows the app's language.
 
@@ -162,9 +174,10 @@ tick the box. Luma settings are not changed.
 [Luma3DS](https://github.com/LumaTeam/Luma3DS), [devkitPro / libctru / citro2d](https://devkitpro.org),
 [minih264](https://github.com/lieff/minih264), [vo-aacenc](https://github.com/mstorsjo/vo-aacenc) (Apache 2.0),
 [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (MIT),
-[mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [Inter](https://rsms.me/inter/) and
-[Noto Sans JP / SC / TC](https://fonts.google.com/noto) fonts (SIL OFL).
-Their licenses are next to their code in `third_party/`, `web/vendor/` and `app/assets/fonts/`.
+[Monocypher](https://monocypher.org) (update signatures), [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT),
+[RIFE](https://github.com/hzwer/Practical-RIFE) by hzwer (MIT) and [ONNX Runtime Web](https://onnxruntime.ai) (MIT) for
+Smooth 60, [Inter](https://rsms.me/inter/) and [Noto Sans JP / SC / TC](https://fonts.google.com/noto) fonts (SIL OFL).
+Their licenses are next to their code in `third_party/`, `web/vendor/`, `tools/smooth/` and `app/assets/fonts/`.
 From the community: [r3d2video](docs/pc-converter.md) by [noctis1008-wq](https://github.com/noctis1008-wq); ideas from
 the forks of [Yu08083](https://github.com/Yu08083/3ds-recorder) (plugin menus, sharper still pictures in the MP4).
 Developed with the help of [Claude Code](https://claude.com/claude-code) (Anthropic).

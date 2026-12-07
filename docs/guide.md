@@ -13,11 +13,11 @@ The same topics are in the app: **Help** on the panel.
 
 ## Replay — save what just happened
 
-- Switch **Replay** on in the Recorder tile. While a game or another program runs, the recorder keeps its last
-  seconds all the time (the LED glows faint blue): 30 at first, Settings → Recorder → **Replay Length** picks 15 s,
+- Switch **Replay** on (the panel). While a game or another program runs, the recorder keeps its last
+  seconds all the time (the LED glows faint blue): 30 at first, Settings → Replay → **Replay Length** picks 15 s,
   30 s, 1, 2 or 5 min. It begins about 15 seconds after a game starts, so the game
   loads undisturbed.
-- **X + SELECT** saves them as a clip: the LED blinks green twice. Red three times instead: Replay is not running
+- **X + SELECT** (Settings → Replay → **Save a clip** changes it) saves them as a clip: the LED blinks green twice. Red three times instead: Replay is not running
   there (it is off, or the game started less than 15 seconds ago).
 - A clip is that long, a few seconds more at times. It is saved at once and is in the Gallery, marked *Replay*, ready
   to watch and download. When 3DS Recorder is open next, it makes the clip's file smaller (*Compacting clip*, about a
@@ -35,6 +35,26 @@ The same topics are in the app: **Help** on the panel.
 - It is off again after the console has been turned off: switch it on for a play session. With Launch On Startup it
   stays as you left it.
 - On an Old 3DS it runs in games that need extra memory too, with fewer frames a second there.
+
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/en/screenshots.png" width="260" alt="Screenshots in the Gallery">
+</p>
+
+- **Y + SELECT** in a game or HOME saves the screens as one picture: the LED glows violet. Screenshots are on at first
+  (the switch on their card on the panel); Settings → Screenshots changes the hotkey and the screens (both, top,
+  bottom).
+- While a recording or Replay runs, the picture is taken from the recording's own frame: the game does not slow down.
+- In the Gallery the camera filter shows them, Rosalina's screenshots (L + ↓ + SELECT → Screenshot) too. **A** opens
+  one at full size: ← → the next, **Y** to a phone (the page saves it as PNG), **X** deletes.
+- Files: `/3ds/recorder/screenshots/` (BMP, 400 × 480 with both screens).
+
+## LED Studio
+
+Settings → **LED**: for each event — Ready, Recording, Replay, Saved, Error, Screenshot — its own colour, pattern
+(solid or pulse), brightness and speed, or no light at all. The presets on top: **Default** (as in 1.x), **Subtle**
+(dimmer) and **Off**. **A** plays the event on the console's LED, **Y** resets it.
 
 ## Launch On Startup
 
@@ -72,7 +92,7 @@ turned on or restarts, with Replay as you left it, and you never have to open th
   console's MP4s, **Buttons** on the converter page, `--inputs` in r3d2video. With both screens they sit in the strips
   beside the bottom screen and cover none of the game; with one screen, in a small panel in a corner. A touch is a ring
   where you touched.
-- **Your voice** (Settings → Recorder → **Microphone**, off at first): talk over the game in normal recordings (not
+- **Your voice** (Settings → Recorder → Microphone → **Record Voice**, off at first): talk over the game in normal recordings (not
   in Replay clips). The player and the console's MP4s mix it with the game quieter (**Voice Volume**, **Game Volume**)
   and take the steady hiss out of it (**Noise Filter**); the recording keeps both sounds as they were, so the converter
   page can mix it again its own way. In HOME Menu your voice sounds a bit muffled (HOME Menu listens to the
@@ -83,6 +103,8 @@ turned on or restarts, with Replay as you left it, and you never have to open th
 - **Smooth 60** (converter page): a game that runs at 60 is recorded at 30 at most; a small neural network (RIFE,
   in the browser, nothing uploaded) makes the frames between the recorded ones, so the video has a frame at every
   refresh of the console's screen. Fast on a computer with WebGPU; on a phone it takes much longer (the page says how long).
+- **The Gallery** groups recordings, Replay clips and screenshots by day (Today, Yesterday, then dates); Settings →
+  App → **Gallery By Day** off shows one list. The filters on top show only recordings, clips or screenshots.
 - **Work With Lid Closed** (Settings → App, on at first): while the app converts, joins recordings or saves Replay
   clips, close the lid — the screens go dark, the work goes on, and the console sleeps once everything is done (or when
   the battery is nearly empty).
@@ -92,6 +114,8 @@ turned on or restarts, with Replay as you left it, and you never have to open th
 - **Frame rate:** 15, 20 or 30 fps; on a New 3DS 45 and 60 too. At 60 fps a game that runs at 60 is recorded with
   every frame; the SD card gets about twice the data. When the card cannot keep up, the recording steps down to 45,
   then 30 fps by itself and stays smooth.
+- **Hotkeys:** Settings → Recorder (recording), Replay (clip) and Screenshots (picture), or the gear on their card on
+  the panel. On a New 3DS they can use **ZL** and **ZR** too.
 - **Main Screen:** with both screens recorded, the one the game is played on keeps its frames first; the other one
   gives way when the console or the SD card falls behind (down to 10 frames a second).
   **Bottom** for games played on the touch screen; Bottom Screen FPS below then sets the top screen's rate.
@@ -101,7 +125,8 @@ turned on or restarts, with Replay as you left it, and you never have to open th
   this saves processor time, not space.
 - **Test SD Card** (Settings → App): writes 96 MB the way the recorder does (20–40 s) and tells how fast the card is
   and what that is enough for. Both screens of a 3D game at 30 fps need about 5.4 MB/s on an Old 3DS.
-- **Updates** (Settings → App, since 1.7.0): **Check Automatically** (on at first) asks the server for a newer version
+- **Updates** (Settings → App, since 1.7.0; [Universal Updater](https://github.com/Universal-Team/Universal-Updater)
+  and a new `.cia` over the old one work too): **Check Automatically** (on at first) asks the server for a newer version
   when the app opens with Wi-Fi; a dot on Settings then shows it, with what is new in your language. **Update**
   downloads it and installs it (the `.cia` into the system, the `.3dsx` over itself), then **Restart**. Every update is
   signed by the developer and each file is checked before anything is installed; a lost connection goes on where it
@@ -137,7 +162,7 @@ they start and when they close. A New 3DS does not restart for them.
   the recorder turns it on for that one game and off again afterwards.
 - The game gets 2 MB less memory, the recorder keeps its buffers (Replay too) in those 2 MB, and the video is less
   smooth there (about 20 frames a second in Pokémon Ultra Moon). Recording only the top screen
-  (Settings → Recording → Screens → Top) makes it smoother.
+  (Settings → Recorder → Screens → Top) makes it smoother.
 - When such a game closes, the recording is saved; open 3DS Recorder to record again, or use Launch On Startup.
 - **A game with its own plugin** (a `.3gx` in `/luma/plugins/<title id>/`, or `/luma/plugins/default.3gx`): the
   recorder leaves your plugin in place and loads none of its own. It still comes back in that game when it starts with
