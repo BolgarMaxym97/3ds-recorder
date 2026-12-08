@@ -857,9 +857,14 @@ ServerState server_start(const char *name, const char *const *shot, const char *
         app_log("srv: socket %d, bound %d, address %s, errno %d, Wi-Fi %lu, AC status %lu", g_srv, bound,
                 a.sin_addr.s_addr ? "set" : "none", errno, (unsigned long)wifi,
                 (unsigned long)acStatus);   /* not the address itself: app.log may go to the statistics */
+        /* no socket at all and AC not connected (3) yet: right after the console woke up the Wi-Fi is
+           still coming back (socket -1, errno -115, AC status 1: 2.0.2 logs, every time); a moment
+           later it works. Said as no Wi-Fi, and Download tries again in a second (scr_phone.c)
+           instead of showing a failure. (A failed bind is not this: its retries take 3 s.) */
+        const bool comingBack = g_srv < 0 && acStatus != 3;
         server_stop();
-        g_stats.state = SRV_FAILED;
-        return SRV_FAILED;
+        g_stats.state = comingBack ? SRV_NO_WIFI : SRV_FAILED;
+        return g_stats.state;
     }
     fcntl(g_srv, F_SETFL, fcntl(g_srv, F_GETFL, 0) | O_NONBLOCK);
     g_addr = (u32)gethostid();

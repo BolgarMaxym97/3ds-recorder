@@ -104,7 +104,7 @@
     X(S_H1, "How to record") \
     X(S_H1_BODY, "1. Open this app: the recorder starts by itself, the LED glows blue for a moment.\n2. Go to HOME and start a game. You can close the app: the recorder keeps running.\n3. Press %s: recording starts, the LED breathes red.\n4. The whole console is recorded: game, HOME, other apps, with sound, into one file.\n5. Press %s again: the recording is saved, the LED blinks green twice.") \
     X(S_H2, "What the LED means") \
-    X(S_H2_BODY, "Blue for 1.5 s: the recorder started and is ready.\nRed, breathing: recording.\nFaint blue, steady: Replay keeps the last seconds.\nGreen twice: a recording or a clip is saved.\nRed three times: an error, open this app.\nViolet glow: a screenshot is saved.\nNo light and the hotkey does nothing: the recorder is off, or the console was just turned on (see 3).") \
+    X(S_H2_BODY, "Blue for 1.5 s: the recorder started and is ready.\nRed, breathing: recording.\nFaint blue, steady: Replay keeps the last seconds.\nGreen twice: a recording or a clip is saved.\nRed three times: an error, or Replay does not run there (see 8); open this app.\nViolet glow: a screenshot is saved.\nNo light and the hotkey does nothing: the recorder is off, or the console was just turned on (see 3).") \
     X(S_H3, "After turning the console on") \
     X(S_H3_BODY, "With Settings → Recorder → Launch On Startup the recorder starts with the console by itself (see 9). Without it, the recorder starts when you open this app: after each power-on open the app once, that is all. Leaving the app does not stop it; to stop it until the app is opened again, switch Recorder off on the panel. Leaving System Settings or starting a DS or GBA game restarts the console like turning it off: a recording is saved and stops there, and the recorder starts again when you open this app (or by itself with Launch On Startup). Closing the lid saves a recording; it goes on when the lid opens and becomes one recording again (see 10).") \
     X(S_H4, "Getting a recording off") \
@@ -433,6 +433,8 @@
     X(S_MSG_SHOTS_ON, "Screenshots are on: press %s in a game or HOME. The LED glows violet; the picture is in the Gallery.") \
     X(S_MSG_SHOTS_OFF, "Screenshots are off.") \
     X(S_MSG_SHOT_SAVED, "Screenshot saved: it is in the Gallery.") \
+    X(S_MSG_CLIP_OFF, "No clip saved: Replay is off. Switch it on (the panel), then the clip hotkey saves the last seconds of a game.") \
+    X(S_MSG_CLIP_NOT_HERE, "No clip saved: Replay keeps the last seconds only while a game or another program runs, from about 15 s after it starts; not in the HOME Menu alone or in this app.") \
     X(S_MSG_SHOT_MOVED, "New: screenshots. Their hotkey is %s, since %s is part of one of yours. The Screenshots card changes it.") \
     X(S_GAL_DAYS, "Gallery By Day") \
     X(S_SHOTS_NOTE, "Saved as BMP in /3ds/recorder/screenshots; Rosalina’s (/luma/screenshots) show in the Gallery too. Recording or not, a game does not slow down.") \
@@ -469,7 +471,7 @@
     X(S_MIC_NOTE, "Microphone: your voice goes into normal recordings (not Replay clips), so you can talk over the game. In HOME Menu it sounds a bit muffled. A program that uses the microphone (3DS Sound, a voice chat) has it until you close it; your voice is there only while it listens. The voice stays in the recording on the SD card; Share Statistics never sends it.") \
     X(S_MIC_VOL_NOTE, "Voice and game volume: how the player and new MP4s mix them. The recording keeps both as they were, so you can change these later; the converter page has its own. The game is quieter only in recordings with a voice.") \
     X(S_MIC_FILTER_NOTE, "Noise Filter: takes the steady hiss out of the voice in the player and new MP4s. Button clicks stay.") \
-    X(S_REPLAY_NOTE, "Replay: while a game runs, the recorder keeps its last seconds, and the clip hotkey saves them as a clip (it turns up in the Gallery). Off: the clip hotkey does nothing. The LED glows faint blue while it keeps them.")
+    X(S_REPLAY_NOTE, "Replay: while a game runs, the recorder keeps its last seconds, and the clip hotkey saves them as a clip (it turns up in the Gallery). Off: the clip hotkey saves nothing (the LED blinks red three times). The LED glows faint blue while it keeps them.")
 
 typedef enum {
 #define X(id, en) id,

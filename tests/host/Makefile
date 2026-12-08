@@ -2,7 +2,7 @@ CC      ?= cc
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O2 -DBENCH_HOST \
            -I../../libbench/include -I../benchplugin/Sources -I../../codec/include
 CFLAGS  += $(SAN)
-TESTS   := test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots test_config_defaults test_fmt test_voice
+TESTS   := test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots test_config_defaults test_fmt test_voice test_beat
 
 .PHONY: test clean asan
 
@@ -30,6 +30,9 @@ test_audio: test_audio.c ../../tools/r3dconv/audio_place.h ../../tools/r3dconv/a
 
 test_unwrap: test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/clip.c ../../prep/source/join.c ../../prep/include/unwrap.h ../../prep/include/clip.h ../../prep/include/join.h ../../codec/include/r3d_format.h
 	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -DUNWRAP_POINT_BYTES=700000u -I../../prep/include -o $@ test_unwrap.c ../../prep/source/unwrap.c ../../prep/source/clip.c ../../prep/source/join.c
+
+test_beat: test_beat.c ../../app/source/beat_core.h
+	$(CC) $(CFLAGS) -I../../app/source -o $@ test_beat.c
 
 clean:
 	rm -f $(TESTS)

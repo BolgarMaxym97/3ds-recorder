@@ -17,8 +17,9 @@ The same topics are in the app: **Help** on the panel.
   seconds all the time (the LED glows faint blue): 30 at first, Settings → Replay → **Replay Length** picks 15 s,
   30 s, 1, 2 or 5 min. It begins about 15 seconds after a game starts, so the game
   loads undisturbed.
-- **X + SELECT** (Settings → Replay → **Save a clip** changes it) saves them as a clip: the LED blinks green twice. Red three times instead: Replay is not running
-  there (it is off, or the game started less than 15 seconds ago).
+- **X + SELECT** (Settings → Replay → **Save a clip** changes it) saves them as a clip: the LED blinks green twice. Red three times instead: no clip, Replay is not running
+  there — it is off, the game started less than 15 seconds ago, or you are in the HOME Menu alone or in 3DS Recorder
+  itself. 3DS Recorder then says which of these it was (right away when it is open, or the next time you open it).
 - A clip is that long, a few seconds more at times. It is saved at once and is in the Gallery, marked *Replay*, ready
   to watch and download. When 3DS Recorder is open next, it makes the clip's file smaller (*Compacting clip*, about a
   minute each, before the MP4s); closing the app before that is fine: it goes on the next time.

@@ -217,6 +217,8 @@ int main(int argc, char **argv)
     static aptHookCookie aptCookie;
     aptHook(&aptCookie, apt_log, NULL);
     u64 roundAt = osGetTime();
+    if (ready)
+        recorder_beat_start();
 
 #ifdef UI_TOUR
     gfxSetDoubleBuffering(GFX_TOP, false);
@@ -229,8 +231,10 @@ int main(int argc, char **argv)
     u32 idle = 0, skipped = 0; /* frames without input; frames not drawn since the last drawn one */
     touchPosition first = {0, 0}, last = {0, 0};
     while (ready && aptMainLoop() && !app.quit) {
+        recorder_beat_round();
         const u64 nowMs = osGetTime();
-        if (nowMs - roundAt > 1500 && !g_aptAway)
+        /* (osGetTime is the console's clock: set back, it runs backwards for once) */
+        if (nowMs > roundAt && nowMs - roundAt > 1500 && !g_aptAway)
             app_log("main loop stood still %llu ms (screen %d, busy %s)", (unsigned long long)(nowMs - roundAt),
                     (int)app.screen, app.busy ? "yes" : "no");
         roundAt = nowMs;
@@ -327,6 +331,7 @@ int main(int argc, char **argv)
 #endif
     }
 
+    recorder_beat_stop();
     lid_exit();
     app_exit(&app);
     if (zlzr)

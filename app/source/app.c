@@ -159,6 +159,10 @@ void refresh(App *a, bool files)
         } else
             say(a, T(S_MSG_REPLAY_WRITE));
     }
+    /* the clip hotkey saved nothing (red three times), here or since this app was last open: why
+       (2.0.2 logs: mostly pressed in the HOME Menu or in this app, where Replay does not run) */
+    if (a->st.clipMissWhy && a->cfg.guideSeen)
+        say(a, T(a->st.clipMissWhy == REC_CLIP_MISS_OFF ? S_MSG_CLIP_OFF : S_MSG_CLIP_NOT_HERE));
     if (a->st.shots != a->shotsSeen) { /* the screenshot hotkey, while this app is open */
         if (a->st.shots > a->shotsSeen && a->cfg.guideSeen)
             say(a, T(S_MSG_SHOT_SAVED));

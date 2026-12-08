@@ -266,7 +266,7 @@ static const char *ScreensName(void)
 
 volatile RecShared g_shared __attribute__((aligned(0x1000), used)) = {
     REC_SHARED_MAGIC, REC_SHARED_VERSION, REC_STATE_STARTING, REC_CMD_NONE,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF, 0, { 0 },
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF, 0, { 0 }, 0, 0, 0,
 };
 
 /* ------------------------------------------------------------------ init */
@@ -1135,6 +1135,8 @@ int main(void)
         {
             Log("clip hotkey: no replay buffer runs (%s)", !g_cfg.replay ? "Replay is off" : "it has not started here");
             LED_SIGNAL(LED_EV_ERROR);
+            g_shared.clipMissWhy = !g_cfg.replay ? REC_CLIP_MISS_OFF : REC_CLIP_MISS_NOT_HERE;
+            g_shared.clipMiss = g_shared.clipMiss + 1;   /* after the reason: the app reads it once this changes */
         }
         /* the replay buffer: on whenever the setting is and nothing else records. Not while a
            recording is about to go on (lid, HOME), nor while the next recording's file is still

@@ -9,7 +9,7 @@
 #include <3ds/types.h>
 
 #define REC_SHARED_MAGIC   0x43455233u   /* "3REC" */
-#define REC_SHARED_VERSION 5u   /* 2: recovered, recoveredFile; 3: replay (REC_STATE_REPLAY, appBeat, clips); 4: autoState; 5: shots */
+#define REC_SHARED_VERSION 6u   /* 2: recovered, recoveredFile; 3: replay (REC_STATE_REPLAY, appBeat, clips); 4: autoState; 5: shots; 6: clipMiss */
 #define REC_TITLE_ID       0x0004013000F1D302ULL
 #define REC_PROCESS_NAME   "rec3ds"
 
@@ -45,7 +45,17 @@ typedef struct {
     volatile u32 autoState; /* launch on startup (config.ini autostart=on): REC_AUTO_* */
     u32 shots;              /* screenshots taken since start (2.1) */
     char lastShot[32];      /* the newest: yyyymmdd_hhmmss.bmp in /3ds/recorder/screenshots */
+    /* the clip hotkey pressed with no replay buffer running (red three times; 2.0.3): how often since
+       start, and why the last time (REC_CLIP_MISS_*). The app tells why once it sees a new one and
+       sets clipMissSeen to clipMiss (it may have been closed meanwhile). */
+    volatile u32 clipMiss;
+    volatile u32 clipMissWhy;
+    volatile u32 clipMissSeen;
 } RecShared;
+
+/* RecShared.clipMissWhy: Replay is off; or it is on but runs not there (HOME Menu alone, this app,
+   an applet, a game's first ~15 s) */
+enum { REC_CLIP_MISS_NONE, REC_CLIP_MISS_OFF, REC_CLIP_MISS_NOT_HERE };
 
 enum { REC_REPLAY_OK, REC_REPLAY_NO_SPACE, REC_REPLAY_NO_MEMORY, REC_REPLAY_WRITE_ERROR };
 

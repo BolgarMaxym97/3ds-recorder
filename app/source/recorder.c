@@ -12,6 +12,7 @@
 #include "../../sysmod/source/autostart.h"
 #include "shared_addr.h"
 #include "stats.h"
+#include "beat_core.h"
 
 Result svcControlService(u32 op, ...);
 Result svcMapProcessMemoryEx(Handle dstProcess, u32 destAddress, Handle srcProcess, u32 srcAddress, u32 size, u32 flags);
@@ -295,9 +296,110 @@ static void Status(RecStatus *out, bool beat)
             out->shots = s->shots;
             snprintf(out->lastShot, sizeof(out->lastShot), "%.31s", (const char *)s->lastShot);
         }
+        if (s->version >= 6 && beat) { /* told once: the UI loop's look takes it */
+            const u32 miss = s->clipMiss;
+            if (miss != s->clipMissSeen) {
+                out->clipMissWhy = s->clipMissWhy;
+                s->clipMissSeen = miss;
+            }
+        }
         UnmapShared();
     }
     svcCloseHandle(m);
+}
+
+/* ------------------------------------------------------------------ the app's beat */
+
+/* The beat (shared.h appBeat) from a thread of its own, every second: the UI loop's own beat
+   (recorder_poll) stopped whenever that loop stood still over 4 s, and the module then took the
+   app for gone and started the replay buffer over it (2.0.2 logs: 7 of 34 consoles with Replay on;
+   a stuck Wi-Fi start, a settings write, the converter on an Old 2DS). It stops at once when APT
+   sends the app away (HOME, sleep, exit), and when the UI loop has stood still a minute
+   (beat_core.h). */
+static Thread g_beatThread;
+static LightEvent g_beatWake;
+static volatile bool g_beatQuit;
+/* APT's events, each undone only by its own counterpart: a wake-up while HOME is in front must not
+   bring the beat back (restore does that) */
+static volatile bool g_beatAway, g_beatAsleep, g_beatExit;
+static volatile u32 g_beatRoundMs;   /* the UI loop's last round (BeatNowMs) */
+static aptHookCookie g_beatHook;
+
+static u32 BeatNowMs(void) { return (u32)(svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000)); }
+
+static void BeatApt(APT_HookType hook, void *param)
+{
+    (void)param;
+    if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP)
+        g_beatRoundMs = BeatNowMs();   /* the UI loop runs again: the time away is no stall */
+    if (hook == APTHOOK_ONSUSPEND)
+        g_beatAway = true;
+    else if (hook == APTHOOK_ONRESTORE)
+        g_beatAway = false;
+    else if (hook == APTHOOK_ONSLEEP)
+        g_beatAsleep = true;
+    else if (hook == APTHOOK_ONWAKEUP)
+        g_beatAsleep = false;
+    else if (hook == APTHOOK_ONEXIT)
+        g_beatExit = true;
+}
+
+static void BeatOnce(void)
+{
+    Handle m = OpenModule();
+    if (!m)
+        return;
+    volatile RecShared *s = MapShared(m);
+    if (s) {
+        if (s->version >= 3) /* an older module has no replay buffer */
+            s->appBeat = s->appBeat + 1;
+        UnmapShared();
+    }
+    svcCloseHandle(m);
+}
+
+static void BeatMain(void *arg)
+{
+    (void)arg;
+    while (!g_beatQuit) {
+        if (beat_due(!g_beatAway && !g_beatAsleep && !g_beatExit, BeatNowMs(), g_beatRoundMs))
+            BeatOnce();
+        LightEvent_WaitTimeout(&g_beatWake, 1000 * 1000 * 1000LL);
+    }
+}
+
+void recorder_beat_start(void)
+{
+    if (g_beatThread)
+        return;
+    g_beatRoundMs = BeatNowMs();
+    g_beatAway = g_beatAsleep = g_beatExit = false;
+    g_beatQuit = false;
+    LightEvent_Init(&g_beatWake, RESET_ONESHOT);
+    aptHook(&g_beatHook, BeatApt, NULL);
+    s32 prio = 0x30;
+    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+    /* above the UI: a busy UI loop on its core must not hold it up (it takes well under 1 ms) */
+    g_beatThread = threadCreate(BeatMain, NULL, 8 * 1024, prio > 0x18 ? prio - 1 : prio, -2, false);
+    if (!g_beatThread) {
+        aptUnhook(&g_beatHook);
+        app_log("beat: thread not created, the UI loop beats alone");
+    }
+}
+
+void recorder_beat_round(void) { g_beatRoundMs = BeatNowMs(); }
+
+void recorder_beat_stop(void)
+{
+    if (!g_beatThread)
+        return;
+    g_beatExit = true;
+    g_beatQuit = true;
+    LightEvent_Signal(&g_beatWake);
+    threadJoin(g_beatThread, U64_MAX);
+    threadFree(g_beatThread);
+    g_beatThread = NULL;
+    aptUnhook(&g_beatHook);
 }
 
 bool recorder_command(u32 cmd)

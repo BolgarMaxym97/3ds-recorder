@@ -61,6 +61,8 @@ typedef struct {
     u32 autoState;           /* launch on startup: REC_AUTO_* (shared.h) */
     u32 shots;               /* screenshots taken since the module started (2.1; 0 from an older one) */
     char lastShot[32];
+    u32 clipMissWhy;         /* the clip hotkey saved nothing since the app last looked (recorder_poll):
+                                REC_CLIP_MISS_* (shared.h), 0 not (or a module older than 2.0.3) */
 } RecStatus;
 
 typedef struct {
@@ -82,6 +84,12 @@ void recorder_status(RecStatus *out);
    replay buffer pauses meanwhile: shared.h appBeat). Not from background threads: they run while
    the app is suspended too. */
 void recorder_poll(RecStatus *out);
+/* The same beat from a thread, every second, so that a UI loop that stands still a few seconds does
+   not let the replay buffer start over the app: started before the UI loop, stopped after it;
+   recorder_beat_round() at each round of it. */
+void recorder_beat_start(void);
+void recorder_beat_round(void);
+void recorder_beat_stop(void);
 /* Recordings the module rebuilt at start-up from ones cut off by power loss / a crash: their
    number (0: none) and the last one's name; reported once. */
 int recorder_take_recovered(char *name, size_t cap);

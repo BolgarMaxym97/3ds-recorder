@@ -95,7 +95,7 @@ by [noctis1008-wq](https://github.com/noctis1008-wq)).
 
 **The LED** (as it comes; Settings → LED changes it): blue for a moment — ready · red, breathing — recording · faint
 blue — Replay is on · green twice — saved · violet — a screenshot · red three times — something went wrong (usually a
-full SD card), open the app to see why.
+full SD card; after the clip hotkey: Replay does not run there), open the app to see why.
 
 **After each power-on, open the app once** to start the recorder again — or turn on Settings → Recorder →
 **Launch On Startup** and it starts with the console (needs Luma's **Enable game patching** too).

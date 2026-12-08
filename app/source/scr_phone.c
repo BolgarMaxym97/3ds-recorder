@@ -8,6 +8,7 @@ static u8 g_qr[qrcodegen_BUFFER_LEN_FOR_VERSION(6)];
 static bool g_qrOk;
 static u64 g_prepSeenAt;   /* the preparation's progress at the first look, for the time left */
 static int g_prepSeen;
+static u32 g_wakeUntil;    /* a->frame: just after the lid opened, a server with no Wi-Fi yet is tried every second */
 
 static void phone_start(App *a)
 {
@@ -86,6 +87,7 @@ void app_lid_opened(App *a)
     app_log("download: the lid opened, the server starts again (%s)", ss.state != SRV_RUNNING ? "it was not running"
             : slept ? "the console slept" : !server_address_same() ? "another address" : "the phone did not ask meanwhile");
     server_stop();
+    g_wakeUntil = a->frame + 20 * 60;
     phone_start(a);
 }
 
@@ -96,14 +98,16 @@ void update_phone(App *a, const Input *in)
     /* while the MP4 goes to the phone, other recordings wait: the Wi-Fi needs the CPU */
     const bool sending = ss.connections > 0 && prepare_state(a->phoneName, NULL) == PS_READY;
     prepare_hold(PREP_HOLD_SEND, sending);
-    /* not running (no Wi-Fi yet after the lid, a failed start): tried again every 3 s, and on A */
+    /* not running (no Wi-Fi yet after the lid, a failed start): tried again every 5 s, and on A;
+       in the first 20 s after the lid opened, a Wi-Fi still coming back every second */
+    const u32 every = ss.state == SRV_NO_WIFI && a->frame < g_wakeUntil ? 60 : 300;
     static u32 retryAt;
     if (ss.state == SRV_RUNNING)
         retryAt = 0;
-    else if (!retryAt)
-        retryAt = a->frame + 300;
+    else if (!retryAt || retryAt > a->frame + every)
+        retryAt = a->frame + every;
     if (ss.state != SRV_RUNNING && ((in->down & KEY_A) || a->frame >= retryAt)) {
-        retryAt = a->frame + 300;
+        retryAt = a->frame + every;
         server_stop();
         phone_start(a);
     }
