@@ -48,8 +48,8 @@ jobs:
             h="sha384-$(openssl dgst -sha384 -binary "_site/smooth/$f" | base64 -w0)"
             grep -qF "'$h'" web/smooth.js || { echo "web/smooth.js: $f is $h"; exit 1; }
           done
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
