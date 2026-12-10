@@ -458,16 +458,20 @@
         pics.push(await loadImage(URL.createObjectURL(new Blob(parts, { type: 'image/bmp' }))));
       }
       step(1, 'done', 100, t('ready'));
-      // one picture: the top screen over the bottom one, centred (as the recorder's own)
+      // one picture: the top screen over the bottom one, centred (as the recorder's own), 3x with
+      // sharp pixels: a phone's gallery blurs the console's 400x240 when it zooms (the BMP stays 1x)
+      const S = 3;
       const c = document.createElement('canvas');
       const two = pics.length > 1;
-      c.width = Math.max(...pics.map((p) => p.naturalWidth));
-      c.height = pics.reduce((h, p) => h + p.naturalHeight, 0);
+      const w = Math.max(...pics.map((p) => p.naturalWidth));
+      c.width = w * S;
+      c.height = pics.reduce((h, p) => h + p.naturalHeight, 0) * S;
       const g = c.getContext('2d');
+      g.imageSmoothingEnabled = false;
       g.fillStyle = '#000';
       g.fillRect(0, 0, c.width, c.height);
       let y = 0;
-      for (const p of pics) { g.drawImage(p, (c.width - p.naturalWidth) / 2, y); y += p.naturalHeight; }
+      for (const p of pics) { g.drawImage(p, (w - p.naturalWidth) / 2 * S, y * S, p.naturalWidth * S, p.naturalHeight * S); y += p.naturalHeight; }
       const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
       if (!blob) throw new Error('png');
       offerShot(blob, stamp, two);
