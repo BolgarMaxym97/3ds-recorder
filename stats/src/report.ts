@@ -86,7 +86,7 @@ export function configLang(config: string): string {
   return match ? match[1] : "en";
 }
 
-// Short columns read from recorder.log, so the statistics outlive the 180-day log text.
+// Short columns read from recorder.log, so the statistics outlive the 30-day log text.
 export function extract(recLog: string | null): Extracted {
   const log = recLog ?? "";
   const titles = new Set<string>();

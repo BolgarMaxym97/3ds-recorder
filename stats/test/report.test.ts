@@ -212,7 +212,7 @@ describe("routing", () => {
 });
 
 describe("expire", () => {
-  it("drops log text and dumps older than 180 days and keeps the statistics", async () => {
+  it("drops log text and dumps older than 30 days and keeps the statistics", async () => {
     await postReport(report);
     await postReport(report);
     await post("/v1/dump", dumpBytes(), { "X-Id": "K7QM29XD", "X-Name": "crash_dump_00000001.dmp" });
@@ -231,7 +231,24 @@ describe("expire", () => {
     expect(dumps).toEqual([{ name: "crash_dump_00000002.dmp" }]);
   });
 
-  it("deletes upstream_errors rows older than 180 days", async () => {
+  it("keeps log text for 30 days", async () => {
+    await env.DB.exec("DELETE FROM reports");
+    await postReport(report);
+    await postReport(report);
+    await env.DB.exec(
+      "UPDATE reports SET received_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-31 days') WHERE id = (SELECT MIN(id) FROM reports)",
+    );
+    await env.DB.exec(
+      "UPDATE reports SET received_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-29 days') WHERE id = (SELECT MAX(id) FROM reports)",
+    );
+
+    await expire(env.DB);
+
+    const { results } = await env.DB.prepare("SELECT app_log IS NULL AS gone FROM reports ORDER BY id").all();
+    expect(results).toEqual([{ gone: 1 }, { gone: 0 }]);
+  });
+
+  it("deletes upstream_errors rows older than 30 days", async () => {
     await env.DB.exec("DELETE FROM upstream_errors");
     await env.DB.exec(
       "INSERT INTO upstream_errors (at, version, ext, range, status1, status2) VALUES ('2020-01-01T00:00:00Z', '1.0.0', 'cia', 0, 502, 502)",

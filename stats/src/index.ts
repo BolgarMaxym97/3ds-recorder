@@ -119,9 +119,9 @@ async function dump(db: D1Database, headers: Headers, body: Uint8Array): Promise
   return new Response(null, { status: 204 });
 }
 
-// Log text and dumps go after 180 days; the short columns stay for the statistics.
+// Log text and dumps go after 30 days; the short columns stay for the statistics.
 export async function expire(db: D1Database): Promise<void> {
-  const cutoff = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-180 days')";
+  const cutoff = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days')";
   await db.batch([
     db.prepare(
       `UPDATE reports SET app_log = NULL, rec_log = NULL

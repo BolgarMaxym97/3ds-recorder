@@ -19,7 +19,7 @@ and the console is on Wi-Fi, and it never shows the result (`app/source/stats.h`
 - Both POSTs: at most 10 a minute from one client address (Workers Rate Limiting binding
   `LIMITER`), else `429`. A launch sends 1-2; the counters are per Cloudflare location and
   approximate, so a burst gets through a little past 10 before the 429s start.
-- Cron `0 3 * * *` — clears `app_log` / `rec_log` and deletes dumps older than 180 days; the short
+- Cron `0 3 * * *` — clears `app_log` / `rec_log` and deletes dumps older than 30 days; the short
   columns stay.
 
 The app moves its "sent up to here" marks (`/3ds/recorder/stats.ini`) on a 2xx, so nothing is
@@ -44,7 +44,7 @@ again 2026-11-19: workers.dev has an ECDSA certificate and refuses the RSA / CBC
   (`Range` too); only the manifest's version (no open proxy). When GitHub answers anything but
   200 / 206 / 416 (or nothing), the Worker asks once more after 500 ms, then `502`; both answers go
   into the D1 table `upstream_errors` (version, cia/3dsx, Range or not, the two statuses: nothing about
-  the console), deleted after 180 days by the cron. Same `LIMITER` as the POSTs.
+  the console), deleted after 30 days by the cron. Same `LIMITER` as the POSTs.
 
 The Worker holds no key: the manifest is signed on the maintainer's Mac and the app
 (`app/source/update.c`) checks the signature (Ed25519, public key in `app/source/update_key.h`)

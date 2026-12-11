@@ -20,7 +20,7 @@ screen size, language) and the recording's name (its date).
 serial number, Friend Code, name, Mii, and never your voice (Settings → Recorder → Microphone keeps it only in the
 recording on the SD card).
 
-**How long:** log text and crash reports are deleted after 180 days. The short figures taken from them (console
+**How long:** log text and crash reports are deleted after 30 days. The short figures taken from them (console
 model, versions, settings, title IDs, frame counts) stay for the statistics.
 
 **How it travels:** over plain HTTP, the way the console's own network stack reaches the server, so it is not
