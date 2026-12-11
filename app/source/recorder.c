@@ -13,6 +13,7 @@
 #include "shared_addr.h"
 #include "stats.h"
 #include "beat_core.h"
+#include "logq_core.h"
 
 Result svcControlService(u32 op, ...);
 Result svcMapProcessMemoryEx(Handle dstProcess, u32 destAddress, Handle srcProcess, u32 srcAddress, u32 size, u32 flags);
@@ -23,6 +24,7 @@ Result svcUnmapProcessMemoryEx(Handle process, u32 destAddress, u32 size);
 static FS_Archive g_sd;
 
 static LightLock g_logLock;   /* the UI, server and conversion threads all log */
+static LightLock g_logFileLock;   /* one writer of app.log at a time (app_log_flush) */
 static LightLock g_mapLock;   /* MAP_VA is one page: one thread maps the module's shared page at a time */
 static char g_about[256];
 
@@ -30,36 +32,142 @@ void recorder_init(FS_Archive sd)
 {
     g_sd = sd;
     LightLock_Init(&g_logLock);
+    LightLock_Init(&g_logFileLock);
     LightLock_Init(&g_mapLock);
 }
 FS_Archive recorder_archive(void) { return g_sd; }
 
 static volatile bool g_logOff;   /* uninstall: app.log is gone and must not come back */
 
+/* app.log goes through a queue in RAM (logq_core.h) and a log thread writes it: a line costs the UI
+   a copy, never a wait for the SD card. g_logFileLock: one writer of the file at a time (the thread,
+   app_log_flush, the uninstall). Before the thread runs and after it stops, lines go straight to
+   the file as before. */
+#define LOG_QUEUE (16 * 1024)
+#define LOG_TICK_NS (250ull * 1000 * 1000)
+static char g_logQBuf[LOG_QUEUE], g_logOut[LOG_QUEUE];
+static LogQ g_logQ;
+static Thread g_logThread;
+static LightEvent g_logWake;
+static volatile bool g_logQuit;
+
+static void LogWrite(const char *text, size_t n)
+{
+    FILE *f = fopen(REC_APP_LOG, "a");
+    if (!f)
+        return;
+    fwrite(text, 1, n, f);
+    fclose(f);
+}
+
+static size_t LogStamp(char *out, size_t cap)
+{
+    const time_t now = time(NULL);
+    struct tm tm;
+    gmtime_r(&now, &tm); /* the console clock is local time */
+    const int n = snprintf(out, cap, "[%04d-%02d-%02d %02d:%02d:%02d.%03u] ", tm.tm_year + 1900, tm.tm_mon + 1,
+                           tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (unsigned)(osGetTime() % 1000));
+    return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
+}
+
 void app_log(const char *fmt, ...)
 {
+    char line[640];
+    size_t n = LogStamp(line, sizeof(line));
+    va_list ap;
+    va_start(ap, fmt);
+    const int m = vsnprintf(line + n, sizeof(line) - n - 1, fmt, ap);
+    va_end(ap);
+    if (m > 0)
+        n += (size_t)m < sizeof(line) - n - 1 ? (size_t)m : sizeof(line) - n - 2;
+    line[n++] = '\n';
     LightLock_Lock(&g_logLock);
     if (g_logOff) { /* under the lock: a line being written finishes before app.log goes */
         LightLock_Unlock(&g_logLock);
         return;
     }
-    FILE *f = fopen(REC_APP_LOG, "a");
-    if (!f) {
+    if (!g_logThread) {
+        LogWrite(line, n);
         LightLock_Unlock(&g_logLock);
         return;
     }
-    const time_t now = time(NULL);
-    struct tm tm;
-    gmtime_r(&now, &tm); /* the console clock is local time */
-    fprintf(f, "[%04d-%02d-%02d %02d:%02d:%02d.%03u] ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
-            tm.tm_min, tm.tm_sec, (unsigned)(osGetTime() % 1000));
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fputc('\n', f);
-    fclose(f);
+    logq_push(&g_logQ, line, (uint32_t)n);
+    const bool urgent = logq_urgent(&g_logQ);
     LightLock_Unlock(&g_logLock);
+    if (urgent)
+        LightEvent_Signal(&g_logWake);
+}
+
+void app_log_flush(void)
+{
+    LightLock_Lock(&g_logFileLock);
+    uint32_t lost = 0;
+    LightLock_Lock(&g_logLock);
+    const uint32_t n = logq_take(&g_logQ, g_logOut, &lost);
+    const bool off = g_logOff;
+    LightLock_Unlock(&g_logLock);
+    if (!off && (n || lost)) {
+        if (n)
+            LogWrite(g_logOut, n);
+        if (lost) {   /* the queue was full: the card did not take the lines as fast as they came */
+            char note[96];
+            const size_t k = LogStamp(note, sizeof(note));
+            snprintf(note + k, sizeof(note) - k, "app.log: %lu lines lost (the queue was full)\n", (unsigned long)lost);
+            LogWrite(note, strlen(note));
+        }
+    }
+    LightLock_Unlock(&g_logFileLock);
+}
+
+static void LogMain(void *arg)
+{
+    (void)arg;
+    while (!g_logQuit) {
+        LightEvent_WaitTimeout(&g_logWake, LOG_TICK_NS);
+        app_log_flush();
+    }
+}
+
+static void LogThreadStart(void)
+{
+    logq_init(&g_logQ, g_logQBuf, sizeof(g_logQBuf));
+    LightEvent_Init(&g_logWake, RESET_ONESHOT);
+    g_logQuit = false;
+    s32 prio = 0x30;
+    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+    /* just below the UI: it waits on the card most of the time; at the lowest priority a busy
+       conversion on the same core would starve it and the queue would fill */
+    Thread t = threadCreate(LogMain, NULL, 8 * 1024, prio + 1 > 0x3F ? 0x3F : prio + 1, -2, false);
+    LightLock_Lock(&g_logLock);
+    g_logThread = t;
+    LightLock_Unlock(&g_logLock);
+}
+
+void app_log_stop(void)
+{
+    if (!g_logThread)
+        return;
+    g_logQuit = true;
+    LightEvent_Signal(&g_logWake);
+    threadJoin(g_logThread, U64_MAX);
+    threadFree(g_logThread);
+    app_log_flush();
+    LightLock_Lock(&g_logLock);
+    g_logThread = NULL;   /* from here on, straight to the file */
+    LightLock_Unlock(&g_logLock);
+    app_log_flush();      /* a line queued between the two */
+}
+
+/* Uninstall: app.log goes, and nothing may write it again (or the folder stays). */
+static void LogOff(bool off)
+{
+    LightLock_Lock(&g_logFileLock);   /* a write by the log thread finishes first */
+    LightLock_Lock(&g_logLock);
+    g_logOff = off;
+    if (off)
+        g_logQ.len = g_logQ.lost = 0;
+    LightLock_Unlock(&g_logLock);
+    LightLock_Unlock(&g_logFileLock);
 }
 
 const char *app_about(void) { return g_about; }
@@ -110,6 +218,7 @@ void app_log_start(void)
         const size_t n = strlen(g_about);
         snprintf(g_about + n, sizeof(g_about) - n, " | %lld MHz, L2 %s", (long long)mhz, l2 ? "on" : "off");
     }
+    LogThreadStart();
     app_log("=== app start: %s", g_about);
 }
 
@@ -187,13 +296,19 @@ static bool FindShared(Handle module)
 /* Maps the module's shared page at MAP_VA; caller unmaps (UnmapShared), which also lets the next
    thread map it. Two threads at once (prepare's status every 2 s, the UI, the worker's stop): the
    loser got NULL and a command such as REC_CMD_EXIT was lost. */
+static volatile u32 g_mapHolder;   /* thread id inside MapShared..UnmapShared, 0: none (the beat's log) */
+
 static volatile RecShared *MapShared(Handle module)
 {
     LightLock_Lock(&g_mapLock);
+    u32 tid = 0;
+    svcGetThreadId(&tid, CUR_THREAD_HANDLE);
+    g_mapHolder = tid;
     MemInfo mi;
     PageInfo pi;
     if (R_FAILED(svcQueryMemory(&mi, &pi, MAP_VA)) || mi.state != MEMSTATE_FREE ||
         (!MapPage(module, g_sharedVa) && !FindShared(module))) {
+        g_mapHolder = 0;
         LightLock_Unlock(&g_mapLock);
         return NULL;
     }
@@ -203,6 +318,7 @@ static volatile RecShared *MapShared(Handle module)
 static void UnmapShared(void)
 {
     svcUnmapProcessMemoryEx(CUR_PROCESS_HANDLE, MAP_VA, 0x1000);
+    g_mapHolder = 0;
     LightLock_Unlock(&g_mapLock);
 }
 
@@ -327,6 +443,22 @@ static aptHookCookie g_beatHook;
 
 static u32 BeatNowMs(void) { return (u32)(svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000)); }
 
+/* Once the beat stopped together with a stalled UI (WDX8RB8K, 2026-12-10: the Download screen, 19.7 s,
+   Replay over the app, no file being made): these lines say where the beat thread waited next time.
+   At most one a minute. */
+#define BEAT_SLOW_MS 1000u
+static u32 g_beatUiTid, g_beatSaidAt;
+static bool g_beatSaid;
+
+static bool BeatMaySay(u32 now)
+{
+    if (g_beatSaid && now - g_beatSaidAt < 60000u)
+        return false;
+    g_beatSaid = true;
+    g_beatSaidAt = now;
+    return true;
+}
+
 static void BeatApt(APT_HookType hook, void *param)
 {
     (void)param;
@@ -346,10 +478,17 @@ static void BeatApt(APT_HookType hook, void *param)
 
 static void BeatOnce(void)
 {
+    const u32 t0 = BeatNowMs();
     Handle m = OpenModule();
+    const u32 t1 = BeatNowMs();
+    const u32 holder = g_mapHolder;   /* who has the page as the beat asks for it */
+    volatile RecShared *s = m ? MapShared(m) : NULL;
+    const u32 t2 = BeatNowMs();
+    if ((t1 - t0 > BEAT_SLOW_MS || t2 - t1 > BEAT_SLOW_MS) && BeatMaySay(t2))
+        app_log("beat: slow: process list %lu ms, the module's page %lu ms (held by %s)", (unsigned long)(t1 - t0),
+                (unsigned long)(t2 - t1), !holder ? "nobody" : holder == g_beatUiTid ? "the UI thread" : "another thread");
     if (!m)
         return;
-    volatile RecShared *s = MapShared(m);
     if (s) {
         if (s->version >= 3) /* an older module has no replay buffer */
             s->appBeat = s->appBeat + 1;
@@ -361,9 +500,19 @@ static void BeatOnce(void)
 static void BeatMain(void *arg)
 {
     (void)arg;
+    u32 last = BeatNowMs();
+    bool dueBefore = false;
     while (!g_beatQuit) {
-        if (beat_due(!g_beatAway && !g_beatAsleep && !g_beatExit, BeatNowMs(), g_beatRoundMs))
+        const u32 now = BeatNowMs();
+        const bool due = beat_due(!g_beatAway && !g_beatAsleep && !g_beatExit, now, g_beatRoundMs);
+        /* the thread itself got no time (a busier thread above it on this core) */
+        if (due && dueBefore && now - last > 2500u && BeatMaySay(now))
+            app_log("beat: thread woke %lu ms late (UI round %lu ms ago)", (unsigned long)(now - last - 1000u),
+                    (unsigned long)(now - g_beatRoundMs));
+        dueBefore = due;
+        if (due)
             BeatOnce();
+        last = BeatNowMs();   /* (a slow BeatOnce says so itself) */
         LightEvent_WaitTimeout(&g_beatWake, 1000 * 1000 * 1000LL);
     }
 }
@@ -373,6 +522,7 @@ void recorder_beat_start(void)
     if (g_beatThread)
         return;
     g_beatRoundMs = BeatNowMs();
+    svcGetThreadId(&g_beatUiTid, CUR_THREAD_HANDLE);   /* called from the UI thread */
     g_beatAway = g_beatAsleep = g_beatExit = false;
     g_beatQuit = false;
     LightEvent_Init(&g_beatWake, RESET_ONESHOT);
@@ -610,9 +760,19 @@ u32 recorder_luma_version(void)
     return (u32)v >> 8; /* major << 24 | minor << 16 | build << 8 */
 }
 
+bool recorder_luma_too_old(void)
+{
+    const u32 v = recorder_luma_version();
+    return v != 0 && v < REC_LUMA_MIN;
+}
+
 Result recorder_install_and_start(const char **step)
 {
     *step = "";
+    if (recorder_luma_too_old()) {   /* (the app does not ask then; a start from elsewhere) */
+        *step = "luma_old";
+        return -4;
+    }
     app_log("start: checking the module file");
     InstallLauncher();
     if (recorder_module_file() != MODULE_SAME) {
@@ -735,9 +895,7 @@ bool recorder_uninstall(bool recordings, const char *selfPath)
     RemoveLauncherOrder();
     FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, REC_CXI_FS));
     FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, REC_PATH_CONFIG));
-    LightLock_Lock(&g_logLock);
-    g_logOff = true;
-    LightLock_Unlock(&g_logLock);
+    LogOff(true);
     static const char *const files[] = {REC_PATH_LOG, REC_PATH_LOG_OLD, REC_PATH_SYSTEM_STOP,
                                         REC_APP_LOG_FS, REC_APP_LOG_OLD_FS, STATS_INI_FS,
                                         REC_LAUNCH_FS, REC_PATH_PLG_BY_US, REC_PATH_ORDER_TMP, REC_LAUNCH_FS ".new", REC_CXI_FS ".new",
@@ -772,6 +930,6 @@ bool recorder_uninstall(bool recordings, const char *selfPath)
     }
     const bool ok = !appLeft && !FileExists(REC_CXI_FS);
     if (!ok) /* the app stays: its log too */
-        g_logOff = false;
+        LogOff(false);
     return ok;
 }

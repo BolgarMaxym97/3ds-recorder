@@ -497,6 +497,12 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_batStart.pct, batEnd.pct, g_batStart.mv, batEnd.mv, g_batStart.charger || batEnd.charger ? ", ON THE CHARGER" : "",
             (u32)g_writeRc, clip ? "clip saved: " : saveClip ? "CLIP NOT SAVED" : "no clip",
             clip ? name : "", why);
+        if (g_cfg.audio)   /* frames lost to a slower poll show up here (2.1.0: 2 ms on an Old 3DS) */
+            Log("replay audio: poll %s%lu us, %lu polls a second, frames %lu (queue full %lu, still-writing polls %lu, "
+                "poll gap max %lu us, gaps > 4 ms %lu, no new frame for 1 s %lu times)",
+                g_cfg.audioPollUs || g_isNew3ds ? "every " : "1000 us while a frame is half seen, else ",
+                g_cfg.audioPollUs ? (u32)g_cfg.audioPollUs : g_isNew3ds ? AUDIO_POLL_US : AUDIO_POLL_O3DS_US,
+                seconds ? g_audioPolls / seconds : 0u, g_audioFrames, g_audioQueueFull, g_audioUnstable, g_audioMaxGapUs, g_audioGapsOver4ms, g_audioStalls);
         /* New 3DS at 45 / 60 fps: the buffer's file is sized by the second (main.c ReplayBytesFor), not by
            the fps, so a busy 60 fps clip may hold less than replay_sec: its real length, and the fps steps */
         if (clip)

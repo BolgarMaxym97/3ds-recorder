@@ -162,6 +162,12 @@ static inline u64 ReplayBytesFor(u32 sec)
 #define AUDIO_QUEUE     512u          /* frames between the audio thread and the converter (~2.5 s; raw mode ~0.3 s) */
 #define AUDIO_QUEUE_LITE 256u
 #define AUDIO_POLL_US   1000u         /* a region holds a frame ~9.8 ms; two equal reads needed */
+/* Old 3DS: every 2 ms while no frame is half seen, 1 ms while one is (a changed block waits for its
+   second equal read). A wake-up every 1 ms at 0x18 on the system core made the music stutter in Taiko
+   no Tatsujin Dokodon with the converter there too (O3DS 2026-12-11: fine with audio=off, and at 2 ms).
+   2 ms throughout lost frames a region gets twice in a row: 45 filled in over 21.8 s of a Taiko clip,
+   4 at 1 ms, 6 this way (437 wake-ups a second instead of 1000). */
+#define AUDIO_POLL_O3DS_US 2000u
 #define AUDIO_TRAILER   16u           /* R3DA payload after the samples, see r3d_format.h */
 #define AUDIO_RESERVE   (256u * KB)   /* ring space video frames leave for audio (~1.6 s) */
 #define DSP_SNAP_US     30000000u     /* audio_debug only: full DSP region snapshot every 30 s (ring < 50%) */
@@ -208,6 +214,7 @@ typedef struct {
        each recording takes the next of TEST_VARS (codec, cores). One session of a tester's gives
        what the New 3DS defaults need. */
     bool n3dsTest;
+    u16 audioPollUs;    /* audio_poll_us=N (a test, not in the app): the audio thread's period, 500-5000; 0 default */
     s8 o3dsCore;        /* o3ds_core=0 or 1 (a test, not in the app): the Old 3DS converter always on that core; -1 auto */
     s32 axiQos;         /* axi_qos=<hex> (a test, not in the app): GSPGPU SetAxiConfigQoSMode at a recording's start; -1 none */
     bool o3dsDual;      /* o3ds_dual=on (a test, not in the app): both converters at once on an Old 3DS. Off:

@@ -1,6 +1,8 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { fileResponse, manifestResponse, manifestVersion, RELEASES, type Fetcher } from "../src/update";
+import { env } from "cloudflare:workers";
+import { recordUpstream } from "../src/index";
+import { fileResponse, manifestResponse, manifestVersion, RELEASES, type Fetcher, type UpstreamError } from "../src/update";
 
 const MANIFEST = "version=1.7.0\ncia=8352704 " + "a".repeat(64) + "\nnotes.en=One|Two\n";
 const SIG = "0f".repeat(64);
@@ -71,9 +73,61 @@ describe("file", () => {
     expect(calls.length).toBe(0);
   });
 
-  it("an upstream error is a 502", async () => {
-    const { fetcher } = fake(404);
-    expect((await fileResponse("/v1/update/1.7.0/cia", new Request("https://x/"), MANIFEST, fetcher))!.status).toBe(502);
+  it("an upstream error twice is a 502, tried once more and recorded", async () => {
+    const { calls, fetcher } = fake(404);
+    const rows: UpstreamError[] = [];
+    const r = await fileResponse("/v1/update/1.7.0/cia", new Request("https://x/"), MANIFEST, fetcher, {
+      retryDelayMs: 0,
+      record: (e) => rows.push(e),
+    });
+    expect(r!.status).toBe(502);
+    expect(calls.length).toBe(2);
+    expect(rows).toEqual([{ version: "1.7.0", ext: "cia", range: false, status1: 404, status2: 404 }]);
+  });
+
+  it("a 5xx then a 206: the console gets its piece, the first answer is recorded", async () => {
+    const answers = [502, 206];
+    const calls: RequestInit[] = [];
+    const fetcher: Fetcher = async (_url, init) => {
+      calls.push(init);
+      const status = answers.shift()!;
+      return new Response(status === 206 ? "tail" : "bad", { status, headers: { "Content-Range": "bytes 4-7/8" } });
+    };
+    const rows: UpstreamError[] = [];
+    const req = new Request("https://x/", { headers: { Range: "bytes=4-" } });
+    const r = await fileResponse("/v1/update/1.7.0/3dsx", req, MANIFEST, fetcher, { retryDelayMs: 0, record: (e) => rows.push(e) });
+    expect(r!.status).toBe(206);
+    expect(await r!.text()).toBe("tail");
+    expect(new Headers(calls[1].headers).get("Range")).toBe("bytes=4-");
+    expect(rows).toEqual([{ version: "1.7.0", ext: "3dsx", range: true, status1: 502, status2: 206 }]);
+  });
+
+  it("no answer at all (a network error) is status 0, then a 502", async () => {
+    const fetcher: Fetcher = async () => {
+      throw new Error("network");
+    };
+    const rows: UpstreamError[] = [];
+    const r = await fileResponse("/v1/update/1.7.0/cia", new Request("https://x/"), MANIFEST, fetcher, { retryDelayMs: 0, record: (e) => rows.push(e) });
+    expect(r!.status).toBe(502);
+    expect(rows[0]).toMatchObject({ status1: 0, status2: 0 });
+  });
+
+  it("a 416 and a 200 are not retried nor recorded", async () => {
+    for (const status of [416, 200]) {
+      const { calls, fetcher } = fake(status);
+      const rows: UpstreamError[] = [];
+      const r = await fileResponse("/v1/update/1.7.0/cia", new Request("https://x/"), MANIFEST, fetcher, { record: (e) => rows.push(e) });
+      expect(r!.status).toBe(status);
+      await r!.body?.cancel();
+      expect(calls.length).toBe(1);
+      expect(rows.length).toBe(0);
+    }
+  });
+
+  it("the record lands in upstream_errors", async () => {
+    await recordUpstream(env.DB, { version: "1.7.0", ext: "cia", range: true, status1: 503, status2: 206 });
+    const row = await env.DB.prepare("SELECT version, ext, range, status1, status2 FROM upstream_errors ORDER BY id DESC").first();
+    expect(row).toEqual({ version: "1.7.0", ext: "cia", range: 1, status1: 503, status2: 206 });
   });
 
   it("unknown update paths are 404 on the Worker", async () => {

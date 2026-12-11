@@ -39,6 +39,7 @@ typedef struct {
     RecFiles files;
     u32 sdFreeMb, lumaVersion;
     bool lumaModules;
+    bool lumaOld;           /* Luma3DS below 13.2 (recorder_luma_too_old): the first-run screen says to update */
     ModuleFile moduleFile;
     u32 frame;
     char msg[512];   /* UTF-8: Ukrainian takes two bytes a letter */

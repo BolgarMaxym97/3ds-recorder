@@ -2,7 +2,7 @@ import manifest from "../update/latest.txt";
 import manifestSig from "../update/latest.sig.txt";
 import { DUMP_NAME, extract, INSTALL_ID, isDump, MAX_DUMP, MAX_REPORT, parseReport } from "./report";
 import { supportResponse } from "./support";
-import { type Fetcher, fileResponse, manifestResponse } from "./update";
+import { type Fetcher, fileResponse, manifestResponse, type UpstreamError } from "./update";
 
 // POST /v1/report - new log lines from one app launch (JSON); 204
 // POST /v1/dump   - one Luma crash dump (raw bytes, X-Id and X-Name headers); 204
@@ -11,7 +11,7 @@ import { type Fetcher, fileResponse, manifestResponse } from "./update";
 // GET  /v1/support - Help's support links from .github/FUNDING.yml (src/support.ts)
 // The app only looks at the status: 2xx means "sent, do not send it again".
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
 
     if (pathname === "/v1/health" && request.method === "GET") return new Response("ok");
@@ -28,7 +28,11 @@ export default {
       // RELEASES_URL: a local test only (`wrangler dev --var RELEASES_URL:http://...`, README)
       const releases = (env as { RELEASES_URL?: string }).RELEASES_URL;
       const fetcher: Fetcher = (url, init) => fetch(url, init);
-      return (await fileResponse(pathname, request, manifest, fetcher, releases || undefined)) ?? new Response(null, { status: 404 });
+      const record = (e: UpstreamError) => ctx.waitUntil(recordUpstream(env.DB, e));
+      return (
+        (await fileResponse(pathname, request, manifest, fetcher, { releases: releases || undefined, record })) ??
+        new Response(null, { status: 404 })
+      );
     }
     if (pathname !== "/v1/report" && pathname !== "/v1/dump") return new Response(null, { status: 404 });
     if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -124,5 +128,14 @@ export async function expire(db: D1Database): Promise<void> {
        WHERE received_at < ${cutoff} AND (app_log IS NOT NULL OR rec_log IS NOT NULL)`,
     ),
     db.prepare(`DELETE FROM dumps WHERE received_at < ${cutoff}`),
+    db.prepare(`DELETE FROM upstream_errors WHERE at < ${cutoff}`),
   ]);
+}
+
+// Workers Logs stay off (README: no IP, nothing about the client), so what GitHub answered goes here.
+export async function recordUpstream(db: D1Database, e: UpstreamError): Promise<void> {
+  await db
+    .prepare("INSERT INTO upstream_errors (version, ext, range, status1, status2) VALUES (?, ?, ?, ?, ?)")
+    .bind(e.version, e.ext, e.range ? 1 : 0, e.status1, e.status2)
+    .run();
 }

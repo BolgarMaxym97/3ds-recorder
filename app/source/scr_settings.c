@@ -37,9 +37,23 @@ static const Rect SET_MODE = {278, 7, 32, 18};   /* a mode page's own switch, ri
 
 /* ------------------------------------------------------------------ settings */
 
+/* A setting stepped through quickly (the LED studio: ~12 lines a visit, D1 2026-12-10) logs once in
+   3 s; the report carries config.ini as it ends up. */
+static void log_setting(const char *key, const char *value)
+{
+    static char last[24];
+    static u64 lastAt;
+    const u64 now = osGetTime();
+    if (strcmp(key, last) == 0 && now >= lastAt && now - lastAt < 3000)
+        return;
+    snprintf(last, sizeof(last), "%s", key);
+    lastAt = now;
+    app_log("setting: %s=%s", key, value);
+}
+
 void apply_setting(App *a, const char *key, const char *value)
 {
-    app_log("setting: %s=%s", key, value);
+    log_setting(key, value);
     config_set(key, value);
     app_config_load(a);
     recorder_command(REC_CMD_RELOAD); /* the module reads it now, or after a running recording */
@@ -49,7 +63,7 @@ void apply_setting(App *a, const char *key, const char *value)
 void apply_settings(App *a, const char *const *keys, const char *const *values, int n)
 {
     for (int i = 0; i < n; i++)
-        app_log("setting: %s=%s", keys[i], values[i]);
+        log_setting(keys[i], values[i]);
     config_set_many(keys, values, n);
     app_config_load(a);
     recorder_command(REC_CMD_RELOAD);

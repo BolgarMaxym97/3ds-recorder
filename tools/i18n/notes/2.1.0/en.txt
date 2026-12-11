@@ -1,0 +1,5 @@
+Luma3DS older than 13.2: the app says to update it, instead of the recorder half working
+Old 3DS: no more music stutter in some games (Taiko no Tatsujin) with Replay on
+Fewer freezes of the app while the recorder prepares its file on a slow SD card
+Download: a busy console is waited for, not shown as a lost connection
+Screenshots saved from the phone page are 3x and sharp

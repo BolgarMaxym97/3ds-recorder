@@ -6,6 +6,7 @@
  */
 #include "prepare.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -396,6 +397,7 @@ static void unwrap_named(const char *name)
     LightLock_Unlock(&g_lock);
     g_clipFrom = -1;
     const u64 t0 = osGetTime();
+    errno = 0;
     const int rc = r3d_unwrap(src, part, clip_progress, NULL);
     LightLock_Lock(&g_lock);
     g_clipNow[0] = 0;
@@ -413,9 +415,15 @@ static void unwrap_named(const char *name)
         app_log("clip %s: the copy stopped at %d%% after %llu s, it goes on later", name, g_clipPermille / 10,
                 (unsigned long long)((osGetTime() - t0) / 1000));
     else {
+        /* (-2 once in the field, 2.0.3: what failed is in errno, the sizes and how far it got) */
+        const int err = errno;
+        struct stat st;
+        const long long srcKb = stat(src, &st) == 0 ? (long long)st.st_size / 1024 : -1;
         r3d_unwrap_forget(part);
         clip_failed(name);   /* the card is full, or cannot be read: later */
-        app_log("clip %s: could not be made into a recording (%d)", name, rc);
+        app_log("clip %s: could not be made into a recording (%d%s, errno %d, %lld KB, at %d%%, %llu s)", name, rc,
+                rc == UNWRAP_OK ? ": the rename" : "", err, srcKb, g_clipPermille / 10,
+                (unsigned long long)((osGetTime() - t0) / 1000));
     }
     g_clipPermille = -1;
     if (g_clips > 0)

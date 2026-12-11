@@ -81,6 +81,7 @@
     X(S_FR_LUMA, "Luma3DS") \
     X(S_FR_LUMA_OK, "v%lu.%lu · supported") \
     X(S_FR_LUMA_UNKNOWN, "not detected") \
+    X(S_FR_LUMA_OLD, "v%lu.%lu · 13.2 or newer needed") \
     X(S_FR_OPTION, "Luma: external modules") \
     X(S_FR_ON, "on") \
     X(S_FR_OFF, "off") \
@@ -96,6 +97,8 @@
     X(S_FR_START_BODY, "The recorder is not running. Press Start. Then you can leave this app: the recorder keeps running until the console is turned off or restarts.") \
     X(S_FR_LED, "The LED glows blue for 1.5 s: ready") \
     X(S_FR_LUMA_TITLE, "Turn on a Luma option") \
+    X(S_FR_LUMA_OLD_TITLE, "Update Luma3DS") \
+    X(S_FR_LUMA_OLD_BODY, "This Luma3DS is too old: with it Replay, the recorder's status and Stop do not work right. Install Luma3DS 13.2 or newer, then open this app again.") \
     X(S_FR_LUMA_BODY, "Hold SELECT while turning the console on. In the Luma menu enable \"Enable loading external FIRMs and modules\", save with START, then open this app again.") \
     X(S_LATER, "Later") \
     X(S_START, "Start") \

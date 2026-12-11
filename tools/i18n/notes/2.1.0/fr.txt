@@ -1,0 +1,5 @@
+Luma3DS avant 13.2 : l’app demande de le mettre à jour, au lieu d’un enregistreur à moitié fonctionnel
+Old 3DS : plus de musique saccadée dans certains jeux (Taiko no Tatsujin) avec la relecture
+Moins de blocages de l’app pendant que l’enregistreur prépare son fichier sur une carte SD lente
+Télécharger : une console occupée est attendue, au lieu de « connexion perdue »
+Les captures enregistrées depuis la page du téléphone sont en 3x et nettes

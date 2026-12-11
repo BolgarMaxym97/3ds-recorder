@@ -217,6 +217,7 @@ int main(int argc, char **argv)
     static aptHookCookie aptCookie;
     aptHook(&aptCookie, apt_log, NULL);
     u64 roundAt = osGetTime();
+    u32 updateMs = 0, drawMs = 0;   /* the last round's parts, for the stall line */
     if (ready)
         recorder_beat_start();
 
@@ -234,10 +235,13 @@ int main(int argc, char **argv)
         recorder_beat_round();
         const u64 nowMs = osGetTime();
         /* (osGetTime is the console's clock: set back, it runs backwards for once) */
+        /* (update / draw: where the round's time went; the rest is aptMainLoop, the lid, the frame wait) */
         if (nowMs > roundAt && nowMs - roundAt > 1500 && !g_aptAway)
-            app_log("main loop stood still %llu ms (screen %d, busy %s)", (unsigned long long)(nowMs - roundAt),
-                    (int)app.screen, app.busy ? "yes" : "no");
+            app_log("main loop stood still %llu ms (screen %d, busy %s; update %lu ms, draw %lu ms)",
+                    (unsigned long long)(nowMs - roundAt), (int)app.screen, app.busy ? "yes" : "no",
+                    (unsigned long)updateMs, (unsigned long)drawMs);
         roundAt = nowMs;
+        updateMs = drawMs = 0;
         g_aptAway = false;
         hidScanInput();
         Input in = {.down = hidKeysDown(), .held = hidKeysHeld()};
@@ -280,7 +284,9 @@ int main(int argc, char **argv)
                 break;
         }
 #endif
+        const u64 updateAt = osGetTime();
         app_update(&app, &in);
+        updateMs = (u32)(osGetTime() - updateAt);
         static bool lidWasShut;
         const bool lidShut = lid_step(app.cfg.lidWork);
         if (!lidShut && lidWasShut)
@@ -302,6 +308,7 @@ int main(int argc, char **argv)
         skipped = 0;
 
         ui_frame_begin();
+        const u64 drawAt = osGetTime();
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 #ifdef PERF_LOG
         const u64 perfT0 = svcGetSystemTick();
@@ -316,6 +323,7 @@ int main(int argc, char **argv)
         perf_frame(&app, svcGetSystemTick() - perfT0);
 #endif
         C3D_FrameEnd(0);
+        drawMs = (u32)(osGetTime() - drawAt);
 #ifdef UI_TOUR
         if (--tourWait == 0) {
             gspWaitForVBlank();
@@ -336,6 +344,7 @@ int main(int argc, char **argv)
     app_exit(&app);
     if (zlzr)
         irrstExit();
+    app_log_stop();
     ui_exit();
     C2D_Fini();
     C3D_Fini();

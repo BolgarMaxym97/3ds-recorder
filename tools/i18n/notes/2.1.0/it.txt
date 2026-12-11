@@ -1,0 +1,5 @@
+Luma3DS prima della 13.2: l’app chiede di aggiornarlo, invece di un registratore che va a metà
+Old 3DS: niente più musica a scatti in alcuni giochi (Taiko no Tatsujin) con il replay attivo
+Meno blocchi dell’app mentre il registratore prepara il file su una SD lenta
+Scarica: una console occupata viene attesa, invece di «connessione persa»
+Le istantanee salvate dalla pagina del telefono sono 3x e nitide

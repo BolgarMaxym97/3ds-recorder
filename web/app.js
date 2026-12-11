@@ -69,8 +69,26 @@
     } catch (e) { /* no fetch */ }
   }
   const why = (e) => (e && (e.name ? e.name + ': ' : '') + (e.message || '')) || String(e);
+
+  // The console serves 8 connections; with all of them taken (a reloaded page whose old pieces still
+  // hold theirs, until the console drops them after 5 s) it answers 503 + Retry-After: wait, ask again,
+  // not "the connection was lost" (iPhone, 2026-12-10: four error screens in a row). Other answers as they are.
+  const BUSY_TRIES = 15;
+  async function fetchBusy(url, init) {
+    for (let i = 1; ; i++) {
+      const r = await fetch(url, init);
+      if (r.status !== 503 || i >= BUSY_TRIES) return r;
+      if (i === 1) report('console busy (503): waiting');
+      try { if (r.body && r.body.cancel) await r.body.cancel(); } catch (e) { /* already closed */ }
+      await sleep(1000 * Math.min(Number(r.headers.get('Retry-After')) || 1, 5));
+    }
+  }
   R3DDownload.setLog(report);   // a download's retries go into app.log too
-  window.addEventListener('error', (e) => report('js error: ' + e.message + ' (' + (e.filename || '').split('/').pop() + ':' + e.lineno + ')'));
+  // (Firefox on iPhone puts a script of its own into every page and its errors land here: not ours)
+  window.addEventListener('error', (e) => {
+    if (/__firefox__/.test(String(e.message))) return;
+    report('js error: ' + e.message + ' (' + (e.filename || '').split('/').pop() + ':' + e.lineno + ')');
+  });
   // where a rejection came from: "Error: Na" alone (Chrome on iPhone, 2026-11-23) told nothing
   const at = (e) => {
     const line = e && typeof e.stack === 'string' ? e.stack.split('\n').find((l) => /\d+:\d+/.test(l)) : '';
@@ -276,7 +294,9 @@
         lastFast = !!mode.fast;
         offer(blob);
       } catch (e) {
-        report('browser video failed: ' + why(e));
+        let more = '';
+        try { if (enc && enc.info) more = ' | ' + enc.info(); } catch (x) { /* the encoder is gone */ }
+        report('browser video failed: ' + why(e) + more + (navigator.deviceMemory ? ` | mem ${navigator.deviceMemory} GB` : ''));
         fail(t(LOCAL ? 'failedLocal' : 'failed', e && e.message ? e.message : e));
       }
     };
@@ -384,7 +404,7 @@
       ` | mem ${navigator.deviceMemory || '?'} GB | secure ${window.isSecureContext} | VideoEncoder ${typeof VideoEncoder}` +
       ` | MediaRecorder ${typeof MediaRecorder}`);
     try {
-      const r = await fetch(keyed('/api/rec'), { cache: 'no-store' });
+      const r = await fetchBusy(keyed('/api/rec'), { cache: 'no-store' });
       if (r.status === 403) { report('no key or an old one: 403'); fail(t('notFound')); return; }
       info = await r.json();
     } catch (e) { fail(t('lost'), main); return; }
@@ -442,7 +462,7 @@
       const total = (info.size || 0) + (info.size1 || 0);
       let got = 0;
       for (let i = 0; i < info.files; i++) {
-        const r = await fetch(keyed('/shot/' + i), { cache: 'no-store' });
+        const r = await fetchBusy(keyed('/shot/' + i), { cache: 'no-store' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const parts = [];
         if (r.body && r.body.getReader) { // the bar moves as the bytes come (the console's Wi-Fi is slow)
@@ -640,7 +660,7 @@
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 6000);
     try {
-      const r = await fetch(keyed('/api/rec'), { cache: 'no-store', signal: ctl.signal });
+      const r = await fetchBusy(keyed('/api/rec'), { cache: 'no-store', signal: ctl.signal });
       if (r.status === 403) { const e = new Error('403'); e.notFound = true; throw e; }
       const st = await r.json();
       if (!st.clip && st.name === name && $('raw')) $('raw').hidden = false; // the clip's .r3d is made (also on the console's MP4 path)

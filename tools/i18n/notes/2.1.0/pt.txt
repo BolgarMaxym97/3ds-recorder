@@ -1,0 +1,5 @@
+Luma3DS anterior à 13.2: o app pede para atualizá-lo, em vez de o gravador funcionar pela metade
+Old 3DS: a música não engasga mais em alguns jogos (Taiko no Tatsujin) com a repetição ligada
+Menos travamentos do app enquanto o gravador prepara o arquivo num cartão SD lento
+Baixar: espera o console ocupado, em vez de dizer que a conexão caiu
+As capturas salvas pela página do celular ficam 3x maiores e nítidas

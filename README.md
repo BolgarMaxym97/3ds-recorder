@@ -52,7 +52,7 @@ as it is (400 × 480), only cut shorter.* More, as they came out:
 
 ## What you need
 
-- A Nintendo 3DS, 3DS XL, 2DS, New 3DS, New 3DS XL or New 2DS XL with **Luma3DS** custom firmware.
+- A Nintendo 3DS, 3DS XL, 2DS, New 3DS, New 3DS XL or New 2DS XL with **Luma3DS** 13.2 or newer custom firmware.
 - **FBI** to install the `.cia` (or the Homebrew Launcher for the `.3dsx`).
 - Free SD space: up to **~320 MB a minute** in 3D games (both screens, 30 fps; menus and 2D games take much less).
   The MP4 is about 25 MB a minute. Replay needs 700 MB free for 30 s (up to 5.2 GB for 5 min).

@@ -42,6 +42,7 @@ static void LoadConfig(void)
     bool ledSet[LED_EV_COUNT] = {false};
     LedEvent ledRead[LED_EV_COUNT];
     g_cfg.o3dsCore = -1;   /* a test key: auto again once it is gone from the file */
+    g_cfg.audioPollUs = 0;
     g_cfg.axiQos = -1;
     g_cfg.o3dsDual = false;
     while (fgets(line, sizeof(line), f))
@@ -146,6 +147,11 @@ static void LoadConfig(void)
             g_cfg.c420 = strcasecmp(v, "on") == 0 ? 1 : strcasecmp(v, "off") == 0 ? 0 : -1;
         else if (strcasecmp(p, "codec_arm") == 0)
             g_cfg.codecArm = strcasecmp(v, "on") == 0 ? 1 : strcasecmp(v, "off") == 0 ? 0 : -1;
+        else if (strcasecmp(p, "audio_poll_us") == 0)
+        {
+            const int us = atoi(v);
+            g_cfg.audioPollUs = us >= 500 && us <= 5000 ? (u16)us : 0;
+        }
         else if (strcasecmp(p, "o3ds_core") == 0)
             g_cfg.o3dsCore = strcmp(v, "0") == 0 ? 0 : strcmp(v, "1") == 0 ? 1 : -1;
         else if (strcasecmp(p, "o3ds_dual") == 0)

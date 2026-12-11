@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/122e7c76-d4c6-4f60-9426-aeed7d322776
 
 ## Що потрібно
 
-- Nintendo 3DS, 3DS XL, 2DS, New 3DS, New 3DS XL або New 2DS XL з кастомною прошивкою **Luma3DS**.
+- Nintendo 3DS, 3DS XL, 2DS, New 3DS, New 3DS XL або New 2DS XL з кастомною прошивкою **Luma3DS** 13.2 або новішою.
 - **FBI**, щоб встановити `.cia` (або Homebrew Launcher для `.3dsx`).
 - Місце на SD: до **~320 MB на хвилину** у 3D-іграх (обидва екрани, 30 fps; меню і 2D-ігри — набагато менше).
   MP4 — близько 25 MB на хвилину. Для Повтору треба 700 MB вільного місця на 30 с (до 5,2 GB на 5 хв).

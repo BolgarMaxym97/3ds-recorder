@@ -285,7 +285,7 @@ static bool StartRecordingAs(bool replay)
     g_aq = !g_cfg.audio ? NULL : g_inPlg ? plgAq : aqFirst ? aqFirst : BigAlloc(g_aqCap * sizeof(AudioItem));
     g_audioReserve = g_aq != NULL;
     g_aqHead = g_aqTail = 0;
-    g_audioFrames = g_audioDropped = g_dspSnaps = g_dspOffPolls = 0;
+    g_audioFrames = g_audioDropped = g_dspSnaps = g_dspOffPolls = g_audioPolls = 0;
     g_dspCntSeen = g_audioInStall = false;
     g_dspCntChanges = g_audioStalls = 0;
     g_dspOffOr = g_dspOffLast = 0;

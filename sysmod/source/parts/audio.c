@@ -19,6 +19,7 @@ static volatile u32 g_aqHead, g_aqTail;    /* main thread produces, converter co
 static u32          g_audioLast[2][AUDIO_FRAME];   /* last frame queued, per region */
 static u32          g_audioCur[2][AUDIO_FRAME];
 static u32          g_audioPrev[2][AUDIO_FRAME];   /* previous poll's read */
+static u32          g_audioPolls;                  /* polls in this recording / replay buffer (the wake-ups) */
 static bool         g_audioActive[2];              /* region being written (frame not complete yet) */
 static u64          g_audioStartTick[2];
 static u32          g_audioQueueFull;
@@ -262,7 +263,18 @@ static void PollAudioRaw(void)
         LightEvent_Signal(PackerOn() ? &g_packEvent : &g_convEvent);
 }
 
-/* Audio thread: polls the DSP output every 1 ms while recording (the main loop's
+/* The poll's period: audio_poll_us= in config.ini, else 1 ms on a New 3DS; on an Old 3DS 1 ms while a
+   changed block waits for its second read, 2 ms otherwise. */
+static u32 AudioPollUs(void)
+{
+    if (g_cfg.audioPollUs)
+        return g_cfg.audioPollUs;
+    if (g_isNew3ds || g_audioActive[0] || g_audioActive[1])
+        return AUDIO_POLL_US;
+    return AUDIO_POLL_O3DS_US;
+}
+
+/* Audio thread: polls the DSP output every 1 ms (Old 3DS: 2 ms) while recording (the main loop's
    2 ms period stretches when it starts frame DMAs, and frames were missed). */
 static void AudioMain(void *arg)
 {
@@ -274,6 +286,7 @@ static void AudioMain(void *arg)
         const bool active = g_recording && g_aq;
         if (active)
         {
+            g_audioPolls++;
             if (g_cfg.audioDebug)
                 PollAudioRaw();
             else
@@ -281,7 +294,7 @@ static void AudioMain(void *arg)
         }
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         g_audioInPoll = false;
-        svcSleepThread(!active ? 20ull * 1000 * 1000 : g_cfg.audioDebug ? 250ull * 1000 : AUDIO_POLL_US * 1000ull);
+        svcSleepThread(!active ? 20ull * 1000 * 1000 : g_cfg.audioDebug ? 250ull * 1000 : AudioPollUs() * 1000ull);
     }
 }
 

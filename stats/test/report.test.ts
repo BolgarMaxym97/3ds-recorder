@@ -230,6 +230,17 @@ describe("expire", () => {
     const { results: dumps } = await env.DB.prepare("SELECT name FROM dumps").all();
     expect(dumps).toEqual([{ name: "crash_dump_00000002.dmp" }]);
   });
+
+  it("deletes upstream_errors rows older than 180 days", async () => {
+    await env.DB.exec("DELETE FROM upstream_errors");
+    await env.DB.exec(
+      "INSERT INTO upstream_errors (at, version, ext, range, status1, status2) VALUES ('2020-01-01T00:00:00Z', '1.0.0', 'cia', 0, 502, 502)",
+    );
+    await env.DB.exec("INSERT INTO upstream_errors (version, ext, range, status1, status2) VALUES ('1.0.1', 'cia', 0, 502, 206)");
+    await expire(env.DB);
+    const { results } = await env.DB.prepare("SELECT version FROM upstream_errors").all();
+    expect(results).toEqual([{ version: "1.0.1" }]);
+  });
 });
 
 describe("rate limit", () => {

@@ -188,6 +188,7 @@ static bool Delivered(u32 status) { return status >= 200 && status < 300; }
 
 static bool SendReport(void)
 {
+    app_log_flush();   /* the queued lines into app.log first: they belong to this report */
     const Piece app = Collect(REC_APP_LOG, REC_APP_LOG_OLD, &g_state.app, APP_CAP, g_appBuf);
     const Piece rec = Collect(REC_LOG, REC_LOG_OLD, &g_state.rec, REC_CAP, g_recBuf);
     size_t configLen = 0;
@@ -279,6 +280,8 @@ static void LogDumpDates(void)
     /* Luma writes its dumps with its own clock (2001-02-14 on a console at 2026-11-21, field logs
        2026-11-21): app.log, just written through the system, gives that clock's "now" beside it */
     u64 now = 0;
+    if (logged)
+        app_log_flush();   /* the file's time is the write's */
     if (logged && R_SUCCEEDED(archive_getmtime(REC_APP_LOG, &now))) {
         const time_t t = (time_t)now;
         struct tm tm;

@@ -41,8 +41,10 @@ again 2026-11-19: workers.dev has an ECDSA certificate and refuses the RSA / CBC
 - `GET /v1/update` — the signed manifest of the newest release (`update/latest.txt`, the signature
   in `X-Sig`), `404` until one is signed. Nothing about the console is sent with it.
 - `GET /v1/update/<version>/<cia|3dsx>` — that release's file from GitHub, passed through
-  (`Range` too); only the manifest's version (no open proxy), `502` when GitHub fails. Same
-  `LIMITER` as the POSTs.
+  (`Range` too); only the manifest's version (no open proxy). When GitHub answers anything but
+  200 / 206 / 416 (or nothing), the Worker asks once more after 500 ms, then `502`; both answers go
+  into the D1 table `upstream_errors` (version, cia/3dsx, Range or not, the two statuses: nothing about
+  the console), deleted after 180 days by the cron. Same `LIMITER` as the POSTs.
 
 The Worker holds no key: the manifest is signed on the maintainer's Mac and the app
 (`app/source/update.c`) checks the signature (Ed25519, public key in `app/source/update_key.h`)

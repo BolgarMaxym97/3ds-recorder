@@ -314,9 +314,14 @@ static bool AfterReboot(void)
     const bool weTurnedOn = !keep && SdFileExists(PLG_BY_US_FS);
     if (weTurnedOn && PluginLoader(0) == 0)   /* the record goes only once the loader is off */
         FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, PLG_BY_US_FS));
+    /* Two kernel panics (Old 3DS, pc FFF1C1D8 in svcGetSystemInfo under osGetMemRegionFree, 2.0.2 and
+       1.5.0, D1 2026-12-08/09) came right here, around a reboot. This line first, so the next dump says
+       whether the query is what panics (the line before it is then the last one in recorder.log). */
+    Log("memory mode %lu: asking the kernel for the free memory", mode);
+    const u32 sysFree = osGetMemRegionFree(MEMREGION_SYSTEM), baseFree = osGetMemRegionFree(MEMREGION_BASE);
     Log("memory mode %lu (%s): APPLICATION %lu KB, SYSTEM free %lu KB of %lu KB, BASE free %lu KB; launcher order %s%s",
-        mode, MemModeName(mode), OS_KernelConfig->memregion_sz[0] / KB, osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
-        OS_KernelConfig->memregion_sz[1] / KB, osGetMemRegionFree(MEMREGION_BASE) / KB,
+        mode, MemModeName(mode), OS_KernelConfig->memregion_sz[0] / KB, sysFree / KB,
+        OS_KernelConfig->memregion_sz[1] / KB, baseFree / KB,
         keep ? "found, kept until the plugin is in the game" : order > 0 ? "found (started by the plugin?), removed" : order < 0 ? "of another program, left" : "none",
         weTurnedOn ? "; plugin loader turned off again" : "");
     if (order > 0)

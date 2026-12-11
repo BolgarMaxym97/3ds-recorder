@@ -1,0 +1,5 @@
+Luma3DS anterior a 13.2: la app pide actualizarlo, en vez de que la grabadora funcione a medias
+Old 3DS: ya no se entrecorta la música en algunos juegos (Taiko no Tatsujin) con la repetición
+Menos bloqueos de la app mientras la grabadora prepara su archivo en una SD lenta
+Descargar: espera a una consola ocupada en vez de decir que se perdió la conexión
+Las capturas guardadas desde la página del móvil son 3x y nítidas

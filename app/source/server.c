@@ -429,6 +429,11 @@ static void start_request(Client *c)
     g_stats.lastActivityMs = (u32)osGetTime();
     LightLock_Unlock(&g_lock);
     const bool page = strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0;
+    /* browsers ask for an icon on their own (no key): a quiet 404, not a line in app.log */
+    if (strncmp(path, "/favicon.", 9) == 0 || strncmp(path, "/apple-touch-icon", 17) == 0) {
+        send_text(c, "404 Not Found", "text/plain", strdup("no icon"));
+        return;
+    }
     if (!page && !srv_token_ok(q, g_token)) { /* the data only with the key from the QR code */
         if (g_refused++ < 5)   /* a few: a stranger's requests do not fill app.log */
             app_log("srv: %s refused: no key or a wrong one", path);
@@ -570,6 +575,7 @@ static void serve_diagnostics(Client *c)
     add_dir(&t, "recordings", REC_SDMC(REC_PATH_RECORDINGS));
     add_dir(&t, "recorder folder", REC_SDMC(REC_PATH_DIR));
     add_dir(&t, "Luma crash dumps (arm11)", "sdmc:/luma/dumps/arm11");
+    app_log_flush();
     add_file(&t, "app.log", REC_APP_LOG, 100 * 1024);
     add_file(&t, "recorder.log", REC_SDMC(REC_PATH_LOG), 100 * 1024);
     add_file(&t, "recorder.old.log", REC_SDMC(REC_PATH_LOG_OLD), 16 * 1024);

@@ -312,6 +312,7 @@ void app_init(App *a, const char *selfPath)
     app_config_load(a);
     apply_language(a);
     a->lumaVersion = recorder_luma_version();
+    a->lumaOld = recorder_luma_too_old();
     SdInfo first; /* the first screen needs it: read once here, then by the info thread */
     info_read(&first, true);
     g_infoSnap = first;
@@ -346,7 +347,7 @@ void app_init(App *a, const char *selfPath)
        (only when idle: a recording is never cut for it). */
     const bool outdated = a->st.running && a->moduleFile == MODULE_DIFFERENT &&
                           (a->st.state == REC_STATE_IDLE || a->st.state == REC_STATE_REPLAY);
-    const bool autoStart = (!a->st.running || outdated) && a->lumaModules;
+    const bool autoStart = (!a->st.running || outdated) && a->lumaModules && !a->lumaOld;
     if (a->cfg.guideSeen) /* else after the first run's language and guide (in its language) */
         tell_system_stop(a);
     app_log("app: %s, lang %s, guide %s, module %s (state %lu, file %s), Luma modules %s%s, SD free %lu MB, "
@@ -357,6 +358,9 @@ void app_init(App *a, const char *selfPath)
             a->lumaModules ? "on" : "OFF", recorder_luma_sd_mode() ? "" : ", Luma STARTED FROM CTRNAND",
             (unsigned long)a->sdFreeMb, (unsigned long)a->files.count,
             (unsigned long long)(a->files.bytes >> 20), outdated ? ", outdated module: restarting it" : "");
+    if (a->lumaOld)   /* (Share Statistics: tells these consoles apart) */
+        app_log("Luma %lu.%lu.%lu below 13.2: the module's page cannot be mapped; first-run screen", (unsigned long)(a->lumaVersion >> 16),
+                (unsigned long)(a->lumaVersion >> 8 & 0xFF), (unsigned long)(a->lumaVersion & 0xFF));
     if (autoStart) {
         /* The recorder was not running: the console has been turned on (or restarted) since it last
            did. The replay buffer starts each such session switched off: it is turned on for a play
@@ -372,7 +376,8 @@ void app_init(App *a, const char *selfPath)
         a->pending = ACT_START;
         a->busy = T(S_STATE_STARTING);
     }
-    const Screen next = a->st.running || autoStart ? SCR_PANEL : SCR_FIRSTRUN;
+    /* (old Luma: the screen that says to update it, at every launch, even with the module running) */
+    const Screen next = (a->st.running || autoStart) && !a->lumaOld ? SCR_PANEL : SCR_FIRSTRUN;
     if (!a->cfg.guideSeen) { /* the very first run: the language, how to use it, then on */
         a->afterGuide = next;
         a->guidePage = 0;
@@ -478,6 +483,10 @@ static bool run_pending(App *a)
             say(a, T(S_MSG_STARTED));
             if (a->screen == SCR_FIRSTRUN)
                 go(a, SCR_PANEL, 0);
+        } else if (g_workRc == -4) {
+            app_log("start refused: Luma below 13.2: first-run screen");
+            a->lumaOld = true;
+            go(a, SCR_FIRSTRUN, 0);
         } else if (g_workRc == -3) {
             /* recorder_install_and_start: Luma's "Enable loading external FIRMs and modules" is off.
                The first-run screen says how to turn it on; a toast "(luma, FFFFFFFD)" did not

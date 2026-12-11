@@ -154,9 +154,9 @@
       fastStart: 'in-memory',
       firstTimestampBehavior: 'offset',
     });
-    let error = null;
+    let error = null, errorFrom = '', nIn = 0;
     // a muxer error inside the callback (a timestamp going back) is kept, not lost: the file would be broken
-    const venc = new VideoEncoder({ output: (c, m) => { try { muxer.addVideoChunk(c, m); } catch (e) { error = error || e; } }, error: (e) => { error = e; } });
+    const venc = new VideoEncoder({ output: (c, m) => { try { muxer.addVideoChunk(c, m); } catch (e) { error = error || e; errorFrom = errorFrom || 'muxer'; } }, error: (e) => { error = e; errorFrom = 'video encoder'; } });
     // Discord: a size to keep, a constant bit rate (Chrome went 34% over a variable one there, 2026-11-22)
     venc.configure({ codec, width: W, height: H, bitrate: more.bitrate || bitrateFor(view, scale, quality), framerate: more.fps || hdr.fps, latencyMode: 'quality',
       ...(quality === 'discord' ? { bitrateMode: 'constant' } : {}), avc: { format: 'avc' } });
@@ -179,7 +179,7 @@
             m = { ...m, decoderConfig: { ...m.decoderConfig, description: undefined } };
           try { muxer.addAudioChunk(c, m); } catch (e) { error = error || e; }
         },
-        error: (e) => { error = e; },
+        error: (e) => { error = e; errorFrom = 'audio encoder'; },
       });
       const aRate = quality === 'discord' ? DISCORD_AUDIO : opus ? 128000 : 160000;
       aenc.configure(opus ? { codec: 'opus', sampleRate: AAC_RATE, numberOfChannels: 2, bitrate: aRate }
@@ -201,6 +201,7 @@
       // atUs: the recording's time of this frame (the buttons then); timeUs: its time in the video
       frame(rgba, index, pic, timeUs, atUs) {
         if (error) throw error;
+        nIn++;
         let inNew = false;
         if (inputsOn) {
           const st = more.conv.inputs.at(atUs === undefined ? index * usPerFrame : atUs);
@@ -243,6 +244,11 @@
           pend = []; pendN = 0;
           audioBlock(all);
         }
+      },
+      // for the report when it fails ("EncodingError: Encoding task did not complete", Old 2DS .r3d of 363 MB, 2026-12-10)
+      info() {
+        return `${errorFrom || 'no encoder error'}, ${nIn} frames in, ${codec} ${W}x${H} ${more.bitrate || bitrateFor(view, scale, quality)} b/s, ` +
+          `video ${venc.state} queue ${venc.encodeQueueSize}, audio ${aenc ? aenc.state : 'none'}, ${partsEnd} B out`;
       },
       async wait() { // keeps the encoders' queues short
         while (!error && (venc.encodeQueueSize > 24 || (aenc && aenc.encodeQueueSize > 24))) await sleep(4);

@@ -31,8 +31,13 @@
 
 /* Appends a time-stamped line to REC_APP_LOG (diagnostics of the app itself). Any thread. */
 void app_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-/* At start-up: rotates the log and writes the console line (model, region, Luma, versions). */
+/* At start-up: rotates the log and writes the console line (model, region, Luma, versions); from
+   then on lines wait in RAM and a log thread writes them (the UI never waits for the SD card). */
 void app_log_start(void);
+/* Writes the queued lines now (before app.log is read: Share Statistics, the diagnostics file). */
+void app_log_flush(void);
+/* At exit, after the other threads: the last lines written, then straight to the file again. */
+void app_log_stop(void);
 /* That console line, for the phone page's diagnostics file. */
 const char *app_about(void);
 /* The same facts one by one (for the statistics), set by app_log_start. */
@@ -77,7 +82,12 @@ FS_Archive recorder_archive(void); /* the SD card archive opened in main() */
 bool recorder_luma_modules_on(void);   /* Luma option "load external FIRMs and modules" */
 bool recorder_luma_sd_mode(void);       /* Luma started from the SD card, not CTRNAND (where it looks for modules) */
 bool recorder_luma_patching_on(void);  /* Luma option "enable game patching" (launch on startup needs it) */
-u32 recorder_luma_version(void);        /* major << 16 | minor << 8 | build, 0 unknown */
+u32 recorder_luma_version(void);
+/* Below Luma3DS 13.2 the app cannot map the module's shared page (no status, Stop only through pm,
+   Replay over the app: D1 2026-12-09, every start on 13.0.x / 13.1.x, normal from 13.2.1). 0 (no
+   Luma, an emulator): not too old. */
+#define REC_LUMA_MIN 0x0D0200u   /* 13.2.0, as recorder_luma_version gives it */
+bool recorder_luma_too_old(void);        /* major << 16 | minor << 8 | build, 0 unknown */
 ModuleFile recorder_module_file(void);
 void recorder_status(RecStatus *out);
 /* The same from the UI's loop, which also tells the module that the app is on the screen (the

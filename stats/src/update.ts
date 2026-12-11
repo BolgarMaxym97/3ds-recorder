@@ -27,13 +27,44 @@ export function manifestResponse(manifest: string, sig: string): Response {
   });
 }
 
+/** What GitHub answered when a file request went wrong: a row of upstream_errors (no client data). */
+export interface UpstreamError {
+  version: string;
+  ext: string;
+  range: boolean;
+  status1: number; // the first answer; 0: no answer (a network error)
+  status2: number; // the retry's answer, as above
+}
+
+export interface FileOptions {
+  releases?: string;
+  retryDelayMs?: number; // before the one retry
+  record?: (e: UpstreamError) => void;
+}
+
+const RETRY_DELAY_MS = 500;
+
+// GitHub's CDN sometimes answers a 5xx (or a 404 right after a release is published) where a moment
+// later the same request works: 16 of 134 downloads of 2.0.3 got a 502 here, all fine when the
+// console asked again (D1, 2026-12-09). So one retry, and a record of both answers.
+async function fetchStatus(fetcher: Fetcher, url: string, init: RequestInit): Promise<Response | number> {
+  try {
+    const r = await fetcher(url, init);
+    if (r.status === 200 || r.status === 206 || r.status === 416) return r;
+    await r.body?.cancel();
+    return r.status;
+  } catch {
+    return 0;
+  }
+}
+
 /** null: not an update file path. */
 export async function fileResponse(
   pathname: string,
   request: Request,
   manifest: string,
   fetcher: Fetcher,
-  releases = RELEASES,
+  options: FileOptions = {},
 ): Promise<Response | null> {
   const m = FILE_PATH.exec(pathname);
   if (!m) return null;
@@ -41,15 +72,18 @@ export async function fileResponse(
   if (version !== manifestVersion(manifest)) return new Response(null, { status: 404 });
 
   const range = request.headers.get("Range");
-  const upstream = await fetcher(`${releases}/v${version}/3ds-recorder.${ext}`, {
-    headers: range ? { Range: range } : {},
-    redirect: "follow",
-  });
-  if (upstream.status === 416) return new Response(null, { status: 416 });
-  if (upstream.status !== 200 && upstream.status !== 206) {
-    await upstream.body?.cancel();
-    return new Response(null, { status: 502 });
+  const url = `${options.releases ?? RELEASES}/v${version}/3ds-recorder.${ext}`;
+  const init: RequestInit = { headers: range ? { Range: range } : {}, redirect: "follow" };
+  let upstream = await fetchStatus(fetcher, url, init);
+  if (typeof upstream === "number") {
+    const status1 = upstream;
+    await new Promise((resolve) => setTimeout(resolve, options.retryDelayMs ?? RETRY_DELAY_MS));
+    upstream = await fetchStatus(fetcher, url, init);
+    const status2 = typeof upstream === "number" ? upstream : upstream.status;
+    options.record?.({ version, ext, range: range !== null, status1, status2 });
+    if (typeof upstream === "number") return new Response(null, { status: 502 });
   }
+  if (upstream.status === 416) return new Response(null, { status: 416 });
   const headers = new Headers({ "Content-Type": "application/octet-stream" });
   for (const name of ["Content-Length", "Content-Range", "Accept-Ranges"]) {
     const value = upstream.headers.get(name);

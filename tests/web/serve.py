@@ -9,6 +9,7 @@ Everything but the page needs the key from the printed address (k=, app/source/s
 Details (length, closed, screens, sound) come from build/r3dconv --info.
 Usage: tests/web/serve.py <file.r3d> [--port 8090] [--host 0.0.0.0] [--kbs 420] [--lang uk]
                           [--mp4 FILE [--prep-s 10]] [--prep failed] [--clip-s 8]
+--busy N: the first N /api/rec answers are 503 + Retry-After: 1 (all the console's connections taken)
 --clip-s N: a replay clip still a .rpl for its first N seconds ("clip": true, the .r3d answers 503)
 """
 import argparse, json, os, re, secrets, subprocess, sys, time
@@ -20,6 +21,7 @@ ap.add_argument('--kbs', type=int, default=0); ap.add_argument('--lang', default
 ap.add_argument('--mp4'); ap.add_argument('--prep-s', type=float, default=10); ap.add_argument('--prep')
 ap.add_argument('--clip-s', type=float, default=0)
 ap.add_argument('--keys', action='store_true')  # the console's Buttons In Video is on
+ap.add_argument('--busy', type=int, default=0)
 ap.add_argument('--stall-every', type=int, default=0)  # weak signal: every Nth file request stops halfway
 a = ap.parse_args()
 key = secrets.token_hex(8)  # the console makes a new one each time the transfer screen opens
@@ -58,6 +60,10 @@ class H(BaseHTTPRequestHandler):
         if key not in parse_qs(urlparse(self.path).query).get('k', []):
             print('refused (no key):', path, flush=True)
             return self.send(403, 'text/plain', b'open the address from the QR code')
+        if path == '/api/rec' and a.busy > 0:
+            a.busy -= 1
+            print('busy: 503', flush=True)
+            return self.send(503, 'text/plain', b'', [('Retry-After', '1')])
         if path == '/api/rec':
             clip = time.time() - started < a.clip_s
             return self.send(200, 'application/json', json.dumps({**info, **prep_info(), 'clip': clip}).encode())

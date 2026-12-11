@@ -66,7 +66,7 @@ turned on or restarts, with Replay as you left it, and you never have to open th
   modules** and **Enable game patching**. The app says so if one is off.
 - It adds one small file for Luma to the SD card (`/luma/titles/<system title>/exheader.bin`), which makes the console
   start the recorder together with its own system modules. Nothing in the console's own memory is changed. Needs
-  Luma3DS 13.0 or newer.
+  Luma3DS 13.2 or newer.
 - Before it puts the file there, the recorder checks on your console that a missing recorder cannot stop the console
   from starting, and afterwards that Luma really uses the file. If either check fails it changes nothing and tells you.
 - If the console ever does not get to the HOME Menu with it, turn the console on again: the recorder notices the failed

@@ -1,6 +1,7 @@
 #include "config.h"
 #include "config_defaults.h"
 #include "rec_paths.h"
+#include "recorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,14 +15,27 @@ static const char DEFAULTS[] = REC_CONFIG_DEFAULTS;
 
 #define MAX_FILE 4096
 
+/* The settings are read and written on the UI thread: a card kept busy by the module (its 1 GB file)
+   held the UI still for seconds (D1 2026-12-11). Slow calls are logged, to see whether these are
+   what still holds it now that app.log goes through a queue. */
+#define SLOW_MS 500
+static void NoteSlow(const char *what, u64 t0)
+{
+    const u64 ms = osGetTime() - t0;
+    if (ms >= SLOW_MS && ms < 600000)
+        app_log("config: %s took %llu ms (UI thread, the card busy)", what, (unsigned long long)ms);
+}
+
 static size_t ReadAll(char *buf, size_t cap)
 {
+    const u64 t0 = osGetTime();
     FILE *f = fopen(CONFIG_PATH, "r");
     if (!f)
         return 0;
     size_t n = fread(buf, 1, cap - 1, f);
     fclose(f);
     buf[n] = 0;
+    NoteSlow("read", t0);
     return n;
 }
 
@@ -224,6 +238,7 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
     /* Over the old bytes, then cut to the new length: never "w", which empties the file first. On an
        Old 3DS the system (Process9) crashed twice while LED Studio wrote it a few times a second,
        and left the file empty: every setting gone, and launch on startup with them. */
+    const u64 t0 = osGetTime();
     FILE *f = fopen(CONFIG_PATH, "r+");
     if (!f)
         f = fopen(CONFIG_PATH, "w");
@@ -233,6 +248,7 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
     if (ok)   /* (the file may be longer than what was read: MAX_FILE) */
         ok = ftruncate(fileno(f), (off_t)o) == 0;
     fclose(f);
+    NoteSlow("write", t0);
     return ok;
 }
 

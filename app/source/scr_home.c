@@ -154,7 +154,7 @@ void update_panel(App *a, const Input *in)
 void update_firstrun(App *a, const Input *in)
 {
     const u32 d = in->down;
-    const bool canStart = a->lumaModules;
+    const bool canStart = a->lumaModules && !a->lumaOld;
     if (d & KEY_DLEFT)
         a->focus = 0;
     if (d & KEY_DRIGHT && canStart)
@@ -456,8 +456,9 @@ void draw_firstrun_top(App *a)
     ui_text(14, 25, 17, FONT_BOLD, COL_TEXT, T(S_FR_ALMOST));
     const u32 v = a->lumaVersion;
     if (v)
-        snprintf(val, sizeof(val), T(S_FR_LUMA_OK), (unsigned long)(v >> 16), (unsigned long)((v >> 8) & 0xFF));
-    check_row(58, v != 0, v == 0, T(S_FR_LUMA), v ? val : T(S_FR_LUMA_UNKNOWN));
+        snprintf(val, sizeof(val), T(a->lumaOld ? S_FR_LUMA_OLD : S_FR_LUMA_OK), (unsigned long)(v >> 16),
+                 (unsigned long)((v >> 8) & 0xFF));
+    check_row(58, v != 0 && !a->lumaOld, v == 0 || a->lumaOld, T(S_FR_LUMA), v ? val : T(S_FR_LUMA_UNKNOWN));
     check_row(89, a->lumaModules, !a->lumaModules, T(S_FR_OPTION), T(a->lumaModules ? S_FR_ON : S_FR_OFF));
     check_row(120, a->moduleFile == MODULE_SAME, false, T(S_FR_MODULE),
               T(a->moduleFile == MODULE_SAME ? S_FR_MODULE_OK
@@ -710,6 +711,17 @@ void draw_panel_bottom(App *a)
 
 void draw_firstrun_bottom(App *a)
 {
+    if (a->lumaOld) { /* no option to turn on: an update of Luma3DS itself */
+        ui_text(12, 10, 11, FONT_BOLD, COL_TEXT, T(S_FR_LUMA_OLD_TITLE));
+        ui_text_wrap(12, 32, 296, 10, FONT_REG, COL_SOFT, T(S_FR_LUMA_OLD_BODY));
+        float hx = 12;
+        hx += ui_key_hint(hx, 176, "X", T(S_LANGUAGE)) + 12;
+        hx += ui_key_hint(hx, 176, "B", T(S_LATER)) + 12;
+        ui_key_hint(hx, 176, "START", T(S_EXIT));
+        button(FR_LATER, T(S_LATER), 0, a->focus == 0);
+        button(FR_START, T(S_START), 3, false);
+        return;
+    }
     if (!a->lumaModules) { /* the Luma option, step by step */
         ui_text(12, 10, 11, FONT_BOLD, COL_TEXT, T(S_FR_LUMA_TITLE));
         static const Str STEP[3] = {S_FR_STEP1, S_FR_STEP2, S_FR_STEP3};
