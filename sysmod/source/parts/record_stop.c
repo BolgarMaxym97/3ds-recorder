@@ -247,6 +247,7 @@ static void RecFromReplay(void)
     const bool replayNormal = !g_lite;
     const u32 clips = g_shared.clips;
     g_logHold = true;
+    if (g_recoveryPending) return;
     PreTakeFiles();
     const u64 tPre = Ticks();
     g_saveClip = true;
@@ -581,7 +582,14 @@ static void StopRecording(const char *why, bool releaseFirst)
         snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
         rn = FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path));
     }
-    CloseInfo();   /* saved: nothing to recover */
+    if (g_written && R_FAILED(rn)) {
+        g_recoveryPending = true;
+        if (g_infoFile) FSFILE_Close(g_infoFile);
+        g_infoFile = 0;
+        Log("rename failed: keeping %s for recovery, recording blocked until restart", NEXT_FS);
+    } else {
+        CloseInfo();
+    }
     if (R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
     {
         g_savedOk = true;
@@ -605,11 +613,11 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_oldPolls, g_extraPolls, g_paceSkips[0], g_paceSkips[1], g_stillSkips,
             g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0] / 1000, g_gapMax[1] / 1000);
 #if REC_OLD30 == 2
-    if (g_old30 || g_newMetrics)
+    if (g_old30 || g_timingMetrics)
         Log("pace30 summary core=%ld gap50=%lu/%lu gap100=%lu/%lu maxUs=%lu/%lu dsp12=%lu pair=%lu guard=%lu",
             g_convCores[g_convActive], g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0], g_gapMax[1],
             g_dspHoles, g_pairs, g_guardSkips);
-    if (g_old30 || g_newMetrics)
+    if (g_old30 || g_timingMetrics)
         Log("pace30 timing firstUs=%lu/%lu gap65near5s=%lu/%lu maxPollUs=%lu atMs=%lu poll50=%lu lendTicks=%lu dspCatchup=%lu",
             g_earlyGap[0], g_earlyGap[1], g_gapNear5[0], g_gapNear5[1], g_maxPollUs, g_pollAtMax, g_late50,
             g_lendTicks, g_audioCatchups);

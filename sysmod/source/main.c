@@ -1240,8 +1240,10 @@ int main(void)
         if (h)
             FSFILE_Close(h);
     }
-    FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));
-    FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, INFO_FS));
+    if (!g_recoveryPending) {
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, INFO_FS));
+    }
     if (!systemEnd)   /* a power-off keeps them for the next start; an uninstall or update does not */
         ReplayRemoveFiles();
     LedOff();

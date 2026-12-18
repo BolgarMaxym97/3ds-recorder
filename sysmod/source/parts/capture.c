@@ -644,7 +644,7 @@ static u32 PollScreens(void)
     const int second = SecondScreen();
     const u32 fpsNow = g_fpsCap ? g_fpsCap : g_cfg.fps;
 #if REC_OLD30 == 2
-    if ((g_old30 || g_newMetrics) && g_lastPollUs)
+    if ((g_old30 || g_timingMetrics) && g_lastPollUs)
     {
         const u32 elapsed = (u32)(nowUs - g_lastPollUs);
         g_pollLate += elapsed >= 12000;

@@ -366,7 +366,7 @@ static void DrainAudioImpl(void)
             RingCommit(adv);
 #if REC_OLD30 == 2
             /* Timestamp discontinuities, including silence. Not a count of audible losses. */
-            if (g_old30 || g_newMetrics)
+            if (g_old30 || g_timingMetrics)
             {
                 const u32 gap = it->timeUs - g_dspPrevious;
                 if (g_audioFrames && gap >= 12000 && gap < 0x80000000u)

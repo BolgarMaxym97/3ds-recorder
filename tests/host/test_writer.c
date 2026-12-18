@@ -23,7 +23,7 @@ typedef int32_t Result;
 #define REC_OLD30 2
 #define R_FAILED(x) ((x)<0)
 #define R_SUCCEEDED(x) ((x)>=0)
-static bool g_replay,g_writerBusy,g_writerActive=true,g_old30=true,g_pairOn,g_powerOffQuiet;
+static bool g_recording=true,g_replay,g_writerBusy,g_writerActive=true,g_old30=true,g_pairOn,g_powerOffQuiet;
 static u64 g_allocated,g_written,g_w,g_r,g_writeTicks,clockUs;
 static u32 g_block=MB/2,g_ringSize=4*MB,g_pairs,g_sdBusyMs,g_growCount,g_growMaxMs;
 static u32 g_growing,g_growSteps,g_growLast,g_writeGrowBlocks,g_writeGrowMs,g_writeMaxMs,g_writeMaxGrow;
@@ -74,6 +74,13 @@ int main(void)
     assert(!flushes);
     drain(g_block);
     assert(flushes==1);
+    g_recording=false;
+    clockUs+=6000000;
+    g_logLen=50;
+    u32 checkpoint=infos;
+    drain(g_block);
+    assert(infos==checkpoint && flushes==1);
+    g_recording=true;
     g_pairOn=true;
     drain(2*MB);
     assert(g_pairs==2);
@@ -101,6 +108,9 @@ int main(void)
     assert(!g_sdStop);
     for (unsigned i=0;i<12;i++) drain(MB);
     assert(g_sdStop && !g_writeRc);
+    g_noGrowth=false;
+    freeMb=MIN_SD_FREE_MB+33;
+    assert(!WriterGrow(g_allocated+1) && g_noGrowth && g_shared.sdFreeMb==65);
     g_replay=true;
     assert(WriterGrow(g_allocated+1)==0);
     g_written=REPLAY_BYTES-10;

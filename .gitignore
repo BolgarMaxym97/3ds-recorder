@@ -72,5 +72,6 @@ tools/smooth/node_modules/
 
 tests/host/test_write_check
 tests/host/test_writer
+tests/host/test_recovery
 tests/host/test_old30
 tests/host/test_pace30

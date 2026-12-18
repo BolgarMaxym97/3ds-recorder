@@ -80,6 +80,7 @@ static void CardQuietFor(u64 us)
 }
 
 static u32 RingFill(void);
+static bool g_recoveryPending; /* NEXT_FS contains an unsaved recording. */
 
 static void PrepMain(void *arg)
 {
@@ -104,7 +105,8 @@ static void PrepMain(void *arg)
             g_prepPaused = false;
             /* under the replay buffer: only while its ring in memory is nearly empty, as for the
                buffer's own files (ReplayPrepMain); a step keeps the card busy and the ring filled up */
-            while (g_recording && g_ringSize && RingFill() > g_ringSize / 4u && !g_prepStop)
+            while (!g_prepStop && g_recording &&
+                   (g_lite || !g_replay || (g_ringSize && RingFill() > g_ringSize / 4u)))
                 svcSleepThread(50ll * 1000 * 1000);
             if (g_prepStop)
                 break;
@@ -144,7 +146,7 @@ static volatile bool g_rpReady[2];     /* the file is there at its full size */
 /* The replay buffer's file the recording took: the buffer's files are not made again while that
    game runs (made at once, 1 GB + 2 x 256 MB right after a light recording, Ultra Moon restarted,
    O3DS 2026-11-30); "an application has ended" clears it. */
-static bool        g_rpHold;
+static volatile bool g_rpHold;
 static u32    g_rpCur;                 /* the one the buffer uses (next) */
 static Thread g_rpThread;
 static volatile bool g_rpStop, g_rpDone;
@@ -184,14 +186,19 @@ static void ReplayPrepMain(void *arg)
     {
         if (g_rpReady[i])
             continue;
+        if (g_rpHold || CardQuiet() || g_lidShut || (g_recording && !g_replay))
+            break;
         if (ReplayFileWhole(i))
         {
             g_rpReady[i] = true;
             continue;
         }
         const FS_Path p = fsMakePath(PATH_ASCII, REPLAY_FS[i]);
+        if (g_rpStop || g_rpHold || CardQuiet() || g_lidShut || (g_recording && !g_replay))
+            break;
         FSUSER_DeleteFile(g_sd, p);
-        if (SdFreeMb() < (u32)(REPLAY_FILE_BYTES / MB) + 2 * MIN_SD_FREE_MB)
+        const u32 freeMb = SdFreeMb();
+        if (freeMb == UINT32_MAX || freeMb < (u32)(REPLAY_FILE_BYTES / MB) + 2 * MIN_SD_FREE_MB)
         {
             g_rpNoSpace = true;
             break;
@@ -215,7 +222,7 @@ static void ReplayPrepMain(void *arg)
                 svcSleepThread(250 * 1000 * 1000);
                 continue;
             }
-            if (g_recording && ((g_ringSize && RingFill() > g_ringSize / 4u) ||
+            if (g_recording && (!g_replay || (g_ringSize && RingFill() > g_ringSize / 4u) ||
                                 (g_lite && (!g_replay || g_rpReady[0] || g_rpReady[1]))))   /* (ReplayPrepare) */
             {
                 if (!waiting)
@@ -255,12 +262,12 @@ static void ReplayPrepare(void)
         threadFree(g_rpThread);
         g_rpThread = NULL;
     }
-    if (!g_cfg.replay || !g_sd || g_shutdownSeen || g_lidShut || (g_rpReady[0] && g_rpReady[1]) || g_rpHold)
+    if (CardQuiet() || !g_cfg.replay || !g_sd || g_shutdownSeen || g_lidShut || (g_rpReady[0] && g_rpReady[1]) || g_rpHold)
         return;
     /* a recording runs and the buffer has a file for when it ends: the other one after it. Made
        next to a recording, a file's steps held the card for up to 2 s and cost it frames (Pokémon
        Ultra Moon, "waited for the ring 6 times", O3DS 2026-11-17). */
-    if (g_recording && !g_replay && (g_rpReady[0] || g_rpReady[1]))
+    if (g_recording && !g_replay)
         return;
     /* the light profile's buffer (ring 768 KB) cannot wait out the card either: a file made under
        it after a clip dropped 112 frames in 11 s (O3DS, 2026-11-30). It has the other file; the
@@ -323,7 +330,7 @@ static Handle TakePrepared(void);
 /* From the main loop: the file asked for, once no program has started for a while. */
 static void PrepareNextTick(void)
 {
-    if (!g_prepWanted || Ticks() < g_nextAfter || CardQuiet())
+    if (g_recoveryPending || !g_prepWanted || Ticks() < g_nextAfter || CardQuiet())
         return;
     /* the light profile's ring (768 KB) cannot wait out the card: 1 GB grown under the replay
        buffer dropped 201 frames of 868 (Ultra Moon, O3DS, 2026-11-29). Its recordings do not use

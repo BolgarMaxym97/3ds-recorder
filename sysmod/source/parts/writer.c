@@ -44,7 +44,7 @@ static Result WriterGrow(u64 required)
     g_allocated = next;
     g_shared.sdFreeMb = mb - add;
     g_checkedExtent = next;
-    if (mb - add <= MIN_SD_FREE_MB) g_noGrowth = true;
+    if (mb - add < MIN_SD_FREE_MB + 16u) g_noGrowth = true;
     const u32 ms = TicksToUs(Ticks() - t0) / 1000u;
     g_growCount++;
     if (ms > g_growMaxMs) g_growMaxMs = ms;
@@ -129,7 +129,7 @@ static void WriterMain(void *arg)
             }
             /* Recovery takes priority. Never stack a log flush on the same
                block. Do not postpone the recovery checkpoint under load. */
-            if (g_infoFile && !g_powerOffQuiet &&
+            if (g_recording && g_infoFile && !g_powerOffQuiet &&
                 now - g_lastInfoTick > (u64)INFO_EVERY_US * (SYSCLOCK_ARM11 / 1000000u))
             {
                 g_lastInfoTick = now;
@@ -137,7 +137,7 @@ static void WriterMain(void *arg)
                 const u32 us = TicksToUs(Ticks() - now);
                 if (us > g_infoMaxUs) g_infoMaxUs = us;
             }
-            else if (g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11 &&
+            else if (g_recording && !g_powerOffQuiet && g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11 &&
                      (avail <= g_ringSize / 3u || g_logLen >= LOG_BUF / 2u))
             {
                 lastLog = now;

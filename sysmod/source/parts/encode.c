@@ -59,7 +59,7 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
     const u64 now = TicksToUs64(Ticks() - g_recStartTick);
     const u64 us = now - (u32)((u32)now - h->timeUs);
 #if REC_OLD30 == 2
-    if (g_old30 || g_newMetrics)
+    if (g_old30 || g_timingMetrics)
 #else
     if (g_old30)
 #endif

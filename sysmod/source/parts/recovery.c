@@ -91,35 +91,62 @@ static void RecoverCutOff(void)
     u32 got = 0;
     if (R_FAILED(FSUSER_OpenFile(&fi, g_sd, pi, FS_OPEN_READ, 0)))
         return;
-    const bool okInfo = R_SUCCEEDED(FSFILE_Read(fi, &got, 0, &info, sizeof(info))) && got == sizeof(info) &&
-                        info.magic == INFO_MAGIC;
+    const Result infoRc = FSFILE_Read(fi, &got, 0, &info, sizeof(info));
     FSFILE_Close(fi);
-    FSUSER_DeleteFile(g_sd, pi);
-    if (!okInfo || R_FAILED(FSUSER_OpenFile(&fn, g_sd, pn, FS_OPEN_READ | FS_OPEN_WRITE, 0)))
+    if (R_FAILED(infoRc)) {
+        g_recoveryPending = true;
         return;
+    }
+    if (got != sizeof(info) || info.magic != INFO_MAGIC) return;
+    const Result openRc = FSUSER_OpenFile(&fn, g_sd, pn, FS_OPEN_READ | FS_OPEN_WRITE, 0);
+    if (R_FAILED(openRc)) {
+        /* A crash between a successful rename and info cleanup leaves only the marker. */
+        if (R_DESCRIPTION(openRc) == RD_NOT_FOUND) FSUSER_DeleteFile(g_sd, pi);
+        else g_recoveryPending = true;
+        return;
+    }
     R3dFileHeader fh;
     u64 size = 0;
-    FSFILE_GetSize(fn, &size);
-    if (R_FAILED(FSFILE_Read(fn, &got, 0, &fh, sizeof(fh))) || got != sizeof(fh) || fh.magic != R3D_MAGIC_FILE ||
+    if (R_FAILED(FSFILE_GetSize(fn, &size))) {
+        FSFILE_Close(fn);
+        g_recoveryPending = true;
+        return;
+    }
+    if (R_FAILED(FSFILE_Read(fn, &got, 0, &fh, sizeof(fh)))) {
+        FSFILE_Close(fn);
+        g_recoveryPending = true;
+        return;
+    }
+    if (got != sizeof(fh) || fh.magic != R3D_MAGIC_FILE ||
         fh.startTimeMs != info.startMs) {
         FSFILE_Close(fn);
         Log("cut-off recording: %s does not match %s, left alone", NEXT_FS, INFO_FS);
         return;
     }
     /* from the safe record on, as long as records look like this recording's */
-    u64 at = info.safe >= sizeof(fh) && info.safe < size ? info.safe : sizeof(fh), end = at, last = at;
+    u64 at = info.safe >= sizeof(fh) && info.safe <= size ? info.safe : sizeof(fh), end = at, last = at;
     u32 prevUs = 0, records = 0;
     bool haveTime = false, closed = false;   /* the first timed record (at the safe point) sets the time */
-    for (;;) {
+    while (at + sizeof(R3dRecHeader) <= size) {
         R3dRecHeader h;
-        if (R_FAILED(FSFILE_Read(fn, &got, at, &h, sizeof(h))) || got != sizeof(h))
-            break;
+        if (R_FAILED(FSFILE_Read(fn, &got, at, &h, sizeof(h)))) {
+            FSFILE_Close(fn);
+            g_recoveryPending = true;
+            Log("recovery read failed, original kept");
+            return;
+        }
+        if (got != sizeof(h)) {
+            FSFILE_Close(fn);
+            g_recoveryPending = true;
+            return;
+        }
         if (!RecordFits(&h, prevUs, haveTime, at, size))
             break;
         const bool delta = h.magic == R3D_MAGIC_XFRAME || h.magic == R3D_MAGIC_YFRAME || h.magic == R3D_MAGIC_HFRAME ||
                            h.magic == R3D_MAGIC_QFRAME || h.magic == R3D_MAGIC_CFRAME;
-        last = at;
         at += sizeof(h) + (delta ? ((h.len + 15u) & ~15u) : h.len);
+        if (at > size) break; /* a delta payload without its alignment padding */
+        last = end;
         end = at;
         records++;
         if (h.magic != R3D_MAGIC_PAD && h.magic != R3D_MAGIC_DSPMEM) {
@@ -139,16 +166,48 @@ static void RecoverCutOff(void)
     }
     if (end <= sizeof(fh)) {   /* cut off before its first frame reached the card: nothing to keep */
         FSFILE_Close(fn);
+        FSUSER_DeleteFile(g_sd, pi);
         FSUSER_DeleteFile(g_sd, pn);
         Log("cut-off recording: no frame on the card, deleted");
         return;
     }
-    FSFILE_SetSize(fn, end);
+    /* Persist the proven boundary before trimming. If rename then fails,
+       the next boot must not discard another record from the same tail. */
+    if (!closed && end > info.safe) {
+        u32 done = 0;
+        if (R_FAILED(FSUSER_OpenFile(&fi, g_sd, pi, FS_OPEN_WRITE, 0))) {
+            FSFILE_Close(fn);
+            g_recoveryPending = true;
+            return;
+        }
+        const Result rc = FSFILE_Write(fi, &done, __builtin_offsetof(RecInfo, safe), &end, sizeof(end), FS_WRITE_FLUSH);
+        FSFILE_Close(fi);
+        if (R_FAILED(checked_write(rc, done, sizeof(end)))) {
+            FSFILE_Close(fn);
+            g_recoveryPending = true;
+            return;
+        }
+    }
+    if (size != end && R_FAILED(FSFILE_SetSize(fn, end))) {
+        FSFILE_Close(fn);
+        g_recoveryPending = true;
+        return;
+    }
     FSFILE_Close(fn);
     char name[32], path[96];
-    FormatName(name, sizeof(name), info.startMs);
-    snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
-    const Result rn = FSUSER_RenameFile(g_sd, pn, g_sd, fsMakePath(PATH_ASCII, path));
+    Result rn;
+    for (u32 i = 0; i < 10; i++) {
+        FormatName(name, sizeof(name), info.startMs + 1000ull * i);
+        snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
+        rn = FSUSER_RenameFile(g_sd, pn, g_sd, fsMakePath(PATH_ASCII, path));
+        if (R_SUCCEEDED(rn)) break;
+    }
+    if (R_FAILED(rn)) {
+        g_recoveryPending = true;
+        Log("recovery rename failed %08lX, kept %s", (u32)rn, NEXT_FS);
+        return;
+    }
+    FSUSER_DeleteFile(g_sd, pi);
     Log("cut-off recording recovered: %s, %llu KB (%lu records past the safe point, %lu s, %s), rename rc %08lX",
         name, end / KB, records, prevUs / 1000000u, closed ? "closed" : "no end record", (u32)rn);
     if (R_SUCCEEDED(rn)) {

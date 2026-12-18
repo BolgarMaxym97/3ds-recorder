@@ -21,6 +21,16 @@ static int g_fail;
 int main(void)
 {
     CHECK(PLG_RING_BYTES % BLOCK == 0);
+    CHECK(plg_audio_capacity(8*BLOCK, BLOCK, 1024, 512)==512);
+    CHECK(plg_audio_capacity(8*BLOCK-1, BLOCK, 1024, 512)==256);
+    CHECK(plg_audio_capacity(5*BLOCK, BLOCK, 1024, 512)==128);
+    CHECK(!plg_audio_capacity(5*BLOCK-1, BLOCK, 1024, 512));
+    const uint32_t caps[] = {564*KB, 304*KB};
+    for (unsigned mask=1; mask<=3; ++mask) {
+        uint32_t a=plg_arena(caps,0,mask&1,mask&2), b=plg_arena(caps,1,mask&1,mask&2);
+        CHECK(a+b==caps[0]+caps[1] && a && b);
+        CHECK(mask==3 ? a==caps[0] : mask==1 ? a>=800*960 : b>=2*320*960);
+    }
 
     /* the replay buffer left 1024-1151 KB, a recording 768-895 KB (O3DS 1.2.0): the same ring */
     CHECK(plg_ring_size(1024u * KB, BLOCK) == PLG_RING_BYTES);
