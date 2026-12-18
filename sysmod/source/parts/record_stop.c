@@ -117,6 +117,8 @@ static void WriteEnd(void)
     if (R_FAILED(g_writeRc))
         return;
     u32 done = 0;
+    g_writeRc = WriterGrow(g_written + sizeof(end));
+    if (R_FAILED(g_writeRc)) return;
     g_writeRc = FSFILE_Write(g_file, &done, g_written, &end, sizeof(end), FS_WRITE_FLUSH);
     g_writeRc = checked_write(g_writeRc, done, sizeof(end));
     g_written += done;
@@ -549,6 +551,10 @@ static void StopRecording(const char *why, bool releaseFirst)
         g_shared.state = REC_STATE_IDLE;
         return;
     }
+    /* Writer has stopped. Batch the many summary lines in one flush
+       instead of opening and flushing recorder.log for each line. */
+    const bool holdWas = g_logHold;
+    g_logHold = true;
     WriteEnd();
 
     /* a recording going on from its replay clip never takes the clip's name (the clip is still an
@@ -603,7 +609,13 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("pace30 summary core=%ld gap50=%lu/%lu gap100=%lu/%lu maxUs=%lu/%lu dsp12=%lu pair=%lu guard=%lu",
             g_convCores[g_convActive], g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0], g_gapMax[1],
             g_dspHoles, g_pairs, g_guardSkips);
+    if (g_old30 || g_newMetrics)
+        Log("pace30 timing firstUs=%lu/%lu gap65near5s=%lu/%lu maxPollUs=%lu atMs=%lu poll50=%lu lendTicks=%lu dspCatchup=%lu",
+            g_earlyGap[0], g_earlyGap[1], g_gapNear5[0], g_gapNear5[1], g_maxPollUs, g_pollAtMax, g_late50,
+            g_lendTicks, g_audioCatchups);
 #endif
+    Log("IO: spaceQueries=%lu spaceMaxUs=%lu recoveryMaxUs=%lu recoveryErrors=%lu logMaxUs=%lu reservedMB=%lu lowSpace=%u",
+        g_freeChecks, g_freeMaxUs, g_infoMaxUs, g_infoFailures, g_logMaxUs, (u32)(g_allocated / MB), (unsigned)g_sdStop);
     C420hBenchEnd(seconds);
     if (g_testVar)
         IdleProbe("recording ends");
@@ -702,7 +714,14 @@ static void StopRecording(const char *why, bool releaseFirst)
         LED_SIGNAL(LED_EV_ERROR);
     else
         LED_SIGNAL(LED_EV_SAVED);
-    PrepareNext();
+    Log("stop: %llu ms to idle, next file deferred 60 s", (TicksToUs64(Ticks() - g_recStartTick) - endUs) / 1000u);
+    g_logHold = holdWas;
+    if (!holdWas) LogFlush();
+    /* Do not race a return to HOME or the post-recording control sample.
+       A manual restart can still make its own file immediately. */
+    g_nextAfter = Ticks() + 60ull * SYSCLOCK_ARM11;
+    if (g_savedOk)
+        PrepareNext();
 }
 
 /* The app says why a recording stopped when it is opened next (recorder_take_system_stop). */

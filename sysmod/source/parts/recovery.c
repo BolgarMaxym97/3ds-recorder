@@ -31,7 +31,8 @@ static void WriteInfo(void)
     g_infoSafe = safe;
     const RecInfo info = {INFO_MAGIC, 1, g_recStartMs, safe};
     u32 done = 0;
-    FSFILE_Write(g_infoFile, &done, 0, &info, sizeof(info), FS_WRITE_FLUSH);
+    const Result rc = FSFILE_Write(g_infoFile, &done, 0, &info, sizeof(info), FS_WRITE_FLUSH);
+    if (R_FAILED(checked_write(rc, done, sizeof(info)))) g_infoFailures++;
 }
 
 static void OpenInfo(void)

@@ -20,5 +20,12 @@ int main(void)
         assert(checked_write(0, n - 1, n) == (int32_t)0xE0000006);
         assert(checked_write(-1, n - 1, n) == -1);
     }
+    assert(!growth_mb(UINT32_MAX,64,32));
+    assert(prep_step_mb(0)==16 && prep_step_mb(120)==8 && prep_step_mb(500)==4);
+    for (unsigned mb=0; mb<=4096; ++mb) {
+        unsigned n=growth_mb(mb,64,32);
+        assert(n<=32 && (!n || n+64<=mb));
+        assert(n==(mb<=64 ? 0 : mb>=96 ? 32 : mb-64));
+    }
     puts("test_write_check: ok");
 }

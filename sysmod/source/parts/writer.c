@@ -13,10 +13,48 @@ static u64 FileOffset(u64 at)
     return g_replay ? REPLAY_DATA_OFF + at % REPLAY_BYTES : at;
 }
 
+/* The writer owns the free-space snapshot. No synchronous filesystem
+   calls from the capture loop. Space inside an allocated file is already
+   paid for; query near its end and always before another allocation. */
+static volatile bool g_sdStop;
+static bool g_noGrowth;
+static u32 g_freeChecks, g_freeMaxUs, g_infoMaxUs, g_infoFailures, g_logMaxUs;
+static u64 g_checkedExtent, g_lastInfoTick;
+static u32 WriterSpace(void)
+{
+    const u64 start = Ticks();
+    const u32 mb = SdFreeMb();
+    const u32 us = TicksToUs(Ticks() - start);
+    if (us > g_freeMaxUs) g_freeMaxUs = us;
+    g_freeChecks++;
+    if (mb != UINT32_MAX) g_shared.sdFreeMb = mb;
+    return mb;
+}
+
+static Result WriterGrow(u64 required)
+{
+    if (g_replay || required <= g_allocated) return 0;
+    const u32 mb = WriterSpace();
+    const u32 add = growth_mb(mb, MIN_SD_FREE_MB, CHUNK_ALLOC / MB);
+    const u64 next = g_allocated + (u64)add * MB;
+    if (required > next) return (Result)0xE0000001;
+    const u64 t0 = Ticks();
+    const Result rc = FSFILE_SetSize(g_file, next);
+    if (R_FAILED(rc)) return rc;
+    g_allocated = next;
+    g_shared.sdFreeMb = mb - add;
+    g_checkedExtent = next;
+    if (mb - add <= MIN_SD_FREE_MB) g_noGrowth = true;
+    const u32 ms = TicksToUs(Ticks() - t0) / 1000u;
+    g_growCount++;
+    if (ms > g_growMaxMs) g_growMaxMs = ms;
+    return 0;
+}
+
 static void WriterMain(void *arg)
 {
     (void)arg;
-    u64 lastInfo = 0, lastLog = 0;
+    u64 lastLog = 0;
     for (;;)
     {
         g_writerBusy = true;
@@ -45,19 +83,18 @@ static void WriterMain(void *arg)
 #endif
         if (R_SUCCEEDED(g_writeRc))
         {
-            if (!g_replay && g_written + batch > g_allocated)
+            if (!g_replay && g_checkedExtent != g_allocated && g_written + CHUNK_ALLOC >= g_allocated)
             {
-                const u64 t0 = osGetTime();
-                const u64 next = g_allocated + CHUNK_ALLOC;
-                g_writeRc = FSFILE_SetSize(g_file, next);
-                if (R_FAILED(g_writeRc))
-                    continue;   /* no write into space that was never reserved */
-                g_allocated = next;
-                const u32 ms = (u32)(osGetTime() - t0);
-                g_growCount++;
-                if (ms > g_growMaxMs)
-                    g_growMaxMs = ms;
+                g_checkedExtent = g_allocated;
+                const u32 mb = WriterSpace();
+                if (mb != UINT32_MAX && mb < MIN_SD_FREE_MB + 16u) g_noGrowth = true;
             }
+            /* Leave room to drain queued frames even on a low-space stop.
+               Do not immediately stop a newly allocated 16 MiB file. */
+            if (!g_replay && g_noGrowth && w + 4ull * MB >= g_allocated)
+                g_sdStop = true;
+            g_writeRc = WriterGrow(g_written + batch);
+            if (R_FAILED(g_writeRc)) continue;
             u32 done = 0;
             const u32 grow0 = g_growing, growSteps0 = g_growSteps;
             const u64 w0 = Ticks();
@@ -90,13 +127,23 @@ static void WriterMain(void *arg)
                 g_writeMaxMs = wms;
                 g_writeMaxGrow = grow;
             }
-            if (g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11) {   /* lines kept while capturing (Log) */
+            /* Recovery takes priority. Never stack a log flush on the same
+               block. Do not postpone the recovery checkpoint under load. */
+            if (g_infoFile && !g_powerOffQuiet &&
+                now - g_lastInfoTick > (u64)INFO_EVERY_US * (SYSCLOCK_ARM11 / 1000000u))
+            {
+                g_lastInfoTick = now;
+                WriteInfo();
+                const u32 us = TicksToUs(Ticks() - now);
+                if (us > g_infoMaxUs) g_infoMaxUs = us;
+            }
+            else if (g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11 &&
+                     (avail <= g_ringSize / 3u || g_logLen >= LOG_BUF / 2u))
+            {
                 lastLog = now;
                 LogFlush();
-            }
-            if (now - lastInfo > (u64)INFO_EVERY_US * (SYSCLOCK_ARM11 / 1000000u)) {
-                lastInfo = now;
-                WriteInfo();
+                const u32 us = TicksToUs(Ticks() - now);
+                if (us > g_logMaxUs) g_logMaxUs = us;
             }
         }
         __atomic_store_n(&g_r, g_r + batch, __ATOMIC_RELEASE);
@@ -119,6 +166,8 @@ static void WriterFlushTail(void)
         if (g_replay && n > REPLAY_BYTES - g_written % REPLAY_BYTES)
             n = REPLAY_BYTES - g_written % REPLAY_BYTES;
         u32 done = 0;
+        g_writeRc = WriterGrow(g_written + n);
+        if (R_FAILED(g_writeRc)) break;
         g_writeRc = FSFILE_Write(g_file, &done, FileOffset(g_written), g_ring + pos, (u32)n, FS_WRITE_FLUSH);
         g_written += done;
         g_writeRc = checked_write(g_writeRc, done, (u32)n);

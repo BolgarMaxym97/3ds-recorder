@@ -609,7 +609,7 @@ int main(void)
     u32 lastPlg = 0;
     bool reloadPending = false;
     int ledPreview = -1;   /* LED Studio's Preview waits for the reload of its settings */
-    u64 lastSdCheck = 0;
+    u64 lastHomeEvent = 0;
     u64 startedLogAt = 0;    /* an application started: its log line is due at this tick */
     u64 appMemFixAt = 0, appMemFixFrom = 0;   /* AppMemFix is due (an application ended with the limit low) */
     for (;;)
@@ -705,6 +705,8 @@ int main(void)
            (2 while our launcher plugin is swapped out for HOME, 1 again in the game). */
         if (nid == 0x204)
         {
+            lastHomeEvent = Ticks();
+            CardQuietFor(CARD_QUIET_US); /* before any logging or FS operation */
             if (!g_recording && (g_shot.own[0] || g_shot.own[1]))   /* HOME Menu wants memory: an idle screenshot's goes now */
                 ShotTick(SHOT_ABORT);
             /* what runs at that moment: HOME in a replay buffer hung the console twice (N2DS XL and
@@ -713,12 +715,13 @@ int main(void)
                process changes its memory panicked the kernel twice (pc FFF1C1D8 lr FFF14754: the
                applet guard's polling in 0.12, this module's restart by the 1.5.0 update, 2026-11-21),
                and HOME Menu takes its memory right now. */
-            Log("HOME pressed: SYSTEM free %lu KB; %s%s%s, applet guard %d%s",
+            Log("HOME pressed: SYSTEM free %lu KB; %s%s%s, applet guard %d%s, growing=%lu prepMB=%lu",
                 osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
                 g_recording ? g_replay ? "the replay buffer runs" : "a recording runs" : "not recording",
                 g_recording && g_lite ? " (light profile)" : "", g_recording && g_inPlg ? " (in the plugin's memory)" : "",
                 (int)g_guard.st,
-                g_recording && g_lite && !g_inPlg && !ag_lite(&g_guard) ? "; the recording is saved to give HOME Menu its memory" : "");
+                g_recording && g_lite && !g_inPlg && !ag_lite(&g_guard) ? "; the recording is saved to give HOME Menu its memory" : "",
+                g_growing, (u32)(g_prepReached / MB));
             /* not a light recording next to an applet (appletguard.h): that one is the guard's.
                A light replay buffer (no-plugin list) ends as well and starts again in the game. */
             if (g_recording && g_lite && !g_inPlg && !ag_lite(&g_guard))
@@ -851,6 +854,11 @@ int main(void)
                 nid == 0x202 ? "POWER pressed" : nid == 0x203 ? "POWER held (forced power-off)" :
                 nid == 0x20C ? "fatal hardware condition (mcu)" : "an application has ended",
                 g_recording ? g_replay ? "the replay buffer runs" : "a recording runs" : "not recording");
+            if (nid >= 0x110 && nid <= 0x113 && lastHomeEvent)
+            {
+                Log("HOME to application end %llu ms, growing=%lu", TicksToUs64(Ticks()-lastHomeEvent)/1000u, g_growing);
+                lastHomeEvent = 0;
+            }
             if (nid >= 0x110 && nid <= 0x113)
                 g_rpHold = false;   /* the buffer's files are made again (TakeReplayFile) */
             /* pm puts the application memory limit back when the application ends (front.h
@@ -1119,13 +1127,8 @@ int main(void)
             }
             else if (R_FAILED(g_writeRc))
                 why = "SD write error";
-            else if (now - lastSdCheck > 5ull * SYSCLOCK_ARM11)
-            {
-                lastSdCheck = now;
-                g_shared.sdFreeMb = SdFreeMb();
-                if (g_written + 2 * CHUNK_ALLOC >= g_allocated && g_shared.sdFreeMb < MIN_SD_FREE_MB)
-                    why = "SD card full";
-            }
+            else if (g_sdStop)
+                why = "SD reserve reached";
 #if REC_OLD30 == 2
             const bool post = toggle && g_compare && g_trialComplete && !g_cfg.replay && !g_shutdownSeen;
 #endif

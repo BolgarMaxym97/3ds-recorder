@@ -14,3 +14,18 @@ static inline uint32_t first_file_mb(uint32_t freeMb, uint32_t reserve, uint32_t
         return 0;
     return freeMb - reserve < target ? freeMb - reserve : target;
 }
+
+/* Check the card only near the end of a reservation. A failed resource
+   query is not evidence that the SD has four billion MiB free. */
+static inline uint32_t growth_mb(uint32_t freeMb, uint32_t reserve, uint32_t chunk)
+{
+    if (freeMb == UINT32_MAX || freeMb <= reserve)
+        return 0;
+    return freeMb - reserve < chunk ? freeMb - reserve : chunk;
+}
+
+/* Small steps bound the work already submitted when HOME arrives. */
+static inline uint32_t prep_step_mb(uint32_t slowestMs)
+{
+    return slowestMs >= 500 ? 4 : slowestMs >= 120 ? 8 : 16;
+}

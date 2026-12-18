@@ -128,6 +128,9 @@ static void PollAudio(void)
     if (g_audioLastPollTick)
     {
         const u32 gap = TicksToUs(tick - g_audioLastPollTick);
+#if REC_OLD30 == 2
+        if (g_compareAudio) g_audioRecover = gap > 4200;
+#endif
         if (gap > g_audioMaxGapUs)
             g_audioMaxGapUs = gap;
         if (gap > 4000)
@@ -271,6 +274,16 @@ static u32 AudioPollUs(void)
         return g_cfg.audioPollUs;
     if (g_isNew3ds || g_audioActive[0] || g_audioActive[1])
         return AUDIO_POLL_US;
+#if REC_OLD30 == 2
+    /* A late wake-up in the experimental race: take just the next
+       reading sooner. Never enter the permanent 1 ms mode on Old. */
+    if (g_old30 && g_compareAudio && g_audioLastPollTick && g_audioRecover)
+    {
+        g_audioRecover = false;
+        g_audioCatchups++;
+        return AUDIO_POLL_US;
+    }
+#endif
     return AUDIO_POLL_O3DS_US;
 }
 

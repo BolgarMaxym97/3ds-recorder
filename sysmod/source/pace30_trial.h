@@ -6,8 +6,9 @@ typedef struct {
 } PaceSample;
 static PaceSample g_ps;
 static bool g_trialComplete, g_compare, g_adapt, g_protect;
+static u32 g_coreChanges;
 static u32 g_refHz, g_pollLate, g_swStall[2], g_guardSkips, g_peakFill, g_peakWait;
-static u32 g_trialWindow, g_slowWindows;
+static u32 g_trialWindow;
 static u64 g_trialDue, g_speedAt;
 static u32 g_speedSwaps, g_speedLate, g_badSpeed, g_minHz, g_goodSamples;
 
@@ -38,17 +39,20 @@ static void PaceSpeed(u64 nowUs)
     g_speedLate = g_pollLate;
 }
 static char g_trialMode;
-static void PaceRecheck(void);
+
 
 static void TrialStart(void)
 {
+    g_coreChanges = 0;
     g_trialMode = 'A';
     g_speedAt = g_badSpeed = g_goodSamples = 0;
     g_minHz = 999;
-    g_compare = g_old30 && !g_trialComplete;
-    g_trialWindow = g_slowWindows = g_pollLate = g_guardSkips = g_peakFill = g_peakWait = 0;
+    g_compare = g_old30 && g_manualRace && !g_trialComplete;
+    g_trialWindow = g_pollLate = g_guardSkips = g_peakFill = g_peakWait = 0;
     g_swStall[0] = g_swStall[1] = 0;
-    g_protect = g_adapt = false;
+    g_protect = false;
+    g_adapt = g_old30 && !g_compare;
+    if (!g_compare) g_refHz = 0;
     g_trialDue = g_old30 ? 17000000ull : 0;
     g_ps = (PaceSample){0};
 }
@@ -65,28 +69,19 @@ static void TrialStep(u64 nowUs)
         .dsp = g_dspHoles, .drops = g_dropped, .skips = g_throttled, .quiet = g_stillSkips, .guard = g_guardSkips
     };
 #define DELTA(f) (s.f - g_ps.f)
-    const int main = g_cfg.mainBottom ? 1 : 0;
     const u32 ms = DELTA(ms);
-    const u32 hz = (DELTA(swaps[main])*1000 + ms/2)/ms;
     Log("pace30 %lu %s end=%lu ms=%lu core=%ld swaps=%lu/%lu frames=%lu/%lu gap50=%lu/%lu "
         "stall25=%lu/%lu late12=%lu polls=%lu encUs=%lu/%lu KB=%lu sdKB=%lu busyMs=%lu pair=%lu "
-        "peakKB=%lu wait=%lu drops=%lu skip=%lu quiet=%lu guard=%lu loss=%lu dsp12=%lu protect=%u minHz=%lu samples=%lu",
+        "peakKB=%lu wait=%lu drops=%lu skip=%lu quiet=%lu guard=%lu loss=%lu dsp12=%lu protect=%u minHz=%lu samples=%lu switches=%lu",
         g_trialWindow, !g_trialWindow ? "probe" : g_adapt ? "adaptive" : "stock",
         s.ms, ms, g_convCores[g_convActive], DELTA(swaps[0]),DELTA(swaps[1]),DELTA(frames[0]),DELTA(frames[1]),
         DELTA(gaps[0]),DELTA(gaps[1]),DELTA(stalls[0]),DELTA(stalls[1]),DELTA(late),DELTA(polls),
         DELTA(enc[0]),DELTA(enc[1]),DELTA(kb),DELTA(sent),DELTA(busy),DELTA(pairs),g_peakFill/KB,g_peakWait,
         DELTA(drops),DELTA(skips),DELTA(quiet),DELTA(guard),DELTA(loss),DELTA(dsp), (unsigned)g_protect,
-        g_goodSamples ? g_minHz : 0ul, g_goodSamples);
+        g_goodSamples ? g_minHz : 0ul, g_goodSamples, g_coreChanges);
+    g_coreChanges = 0;
     g_minHz = 999;
     g_goodSamples = 0;
-    const bool behind = hz >= 29 && DELTA(frames[main])*1000 < 25*ms &&
-                        g_peakWait >= 3 && g_peakFill < g_ringSize/3;
-    g_slowWindows = behind ? g_slowWindows + 1 : 0;
-    if (g_slowWindows >= 2 && (!g_compare || g_trialWindow >= 4))
-    {
-        PaceRecheck();
-        g_slowWindows = 0;
-    }
 #undef DELTA
     g_peakWait = g_peakFill = 0;
     g_ps = s;
@@ -99,5 +94,5 @@ static void TrialStep(u64 nowUs)
         g_trialComplete = true;
         Log("pace30 comparison complete, adaptive on");
     }
-    g_trialDue = nowUs + (g_trialWindow <= 12 ? 10000000ull : 30000000ull);
+    g_trialDue = g_trialWindow >= 24 ? 0 : nowUs + (g_trialWindow <= 12 ? 10000000ull : 30000000ull);
 }

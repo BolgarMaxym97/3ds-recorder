@@ -52,7 +52,7 @@ static void LogWriteGrow(void)
 
 static void LogGrow(const char *what, u64 size, u32 stepMb, const GrowStat *st, u64 startTick)
 {
-    Log("%s: %llu MB in %lu steps of %lu MB, %lu ms in them (slowest %lu ms), %lu ms from start to end; "
+    Log("%s: %llu MB in %lu steps of up to %lu MB, %lu ms in them (slowest %lu ms), %lu ms from start to end; "
         "%lu steps with the buffer or a recording running (%lu ms, slowest %lu ms), waited for the ring %lu times",
         what, size / MB, st->steps, stepMb, st->ms, st->maxMs, TicksToUs(Ticks() - startTick) / 1000u,
         st->busySteps, st->busyMs, st->busyMaxMs, st->waits);
@@ -63,14 +63,20 @@ static void LogGrow(const char *what, u64 size, u32 stepMb, const GrowStat *st, 
    Growing the 1 GB file at such a start took 12-17 s of the card, steps of up to 4 s (O3DS,
    2026-11-28). Set at the module's start and when a program starts. */
 #define CARD_QUIET_US (45ull * 1000 * 1000)
-static volatile u64 g_quietUntil;
+static u64 g_quietUntil;
+static u64 g_nextAfter; /* main loop only: defer speculative allocation after saving */
+static bool CardQuiet(void)
+{
+    return Ticks() < __atomic_load_n(&g_quietUntil, __ATOMIC_ACQUIRE);
+}
 static bool g_prepWanted;              /* PrepareNext asked; begun once the card is quiet */
 
 static void CardQuietFor(u64 us)
 {
     const u64 until = Ticks() + us * (SYSCLOCK_ARM11 / 1000000u);
-    if (until > g_quietUntil)
-        g_quietUntil = until;
+    /* Only the main loop extends this deadline. The two workers read it on ARM32. */
+    if (until > __atomic_load_n(&g_quietUntil, __ATOMIC_RELAXED))
+        __atomic_store_n(&g_quietUntil, until, __ATOMIC_RELEASE);
 }
 
 static u32 RingFill(void);
@@ -86,13 +92,14 @@ static void PrepMain(void *arg)
     {
         GrowStat st = { 0 };
         const u64 t0 = Ticks();
-        /* in 64 MB steps: a recording that starts meanwhile waits for one step only */
+        /* Keep a useful partial file. Yield between steps so a HOME/stop
+           notification can prevent the next request without joining here. */
         while (g_prepReached < g_prepSize && !g_prepStop)
         {
-            while (Ticks() < g_quietUntil && !g_prepStop)   /* a program began loading: later */
+            while (CardQuiet() && !g_prepStop)   /* a program began loading: later */
             {
                 g_prepPaused = true;   /* the replay buffer does not wait for it (main loop) */
-                svcSleepThread(250ll * 1000 * 1000);
+                svcSleepThread(50ll * 1000 * 1000);
             }
             g_prepPaused = false;
             /* under the replay buffer: only while its ring in memory is nearly empty, as for the
@@ -101,13 +108,18 @@ static void PrepMain(void *arg)
                 svcSleepThread(50ll * 1000 * 1000);
             if (g_prepStop)
                 break;
-            const u64 next = g_prepReached + 64ull * MB < g_prepSize ? g_prepReached + 64ull * MB : g_prepSize;
+            if (CardQuiet())
+                continue;
+            const u64 step = (u64)prep_step_mb(st.maxMs) * MB;
+            const u64 next = g_prepReached + step < g_prepSize ? g_prepReached + step : g_prepSize;
             if (R_FAILED(GrowStep(h, next, GROW_NEXT, &st)))
                 break;
             g_prepReached = next;
+            if (next < g_prepSize && !g_prepStop)
+                svcSleepThread((st.maxMs >= 120 ? 50ll : 8ll) * 1000 * 1000);
         }
-        LogGrow("next recording's file made", g_prepReached, 64u, &st, t0);
-        if (g_prepReached < FIRST_ALLOC / 2)
+        LogGrow("next recording's file made", g_prepReached, 16u, &st, t0);
+        if (g_prepReached < 16ull * MB)
         {
             FSFILE_Close(h);
             FSUSER_DeleteFile(g_sd, p);
@@ -195,7 +207,7 @@ static void ReplayPrepMain(void *arg)
         {
             /* as PrepMain: a program loading from the card goes first; the lid closed: the card is
                left alone (the console may sleep) */
-            if (Ticks() < g_quietUntil || g_lidShut)
+            if (CardQuiet() || g_lidShut)
             {
                 if (!waiting)
                     st.waits++;
@@ -295,10 +307,12 @@ static void PrepareNextNow(void)
         return;
     const u32 freeMb = SdFreeMb();
     const u32 keep = 4 * MIN_SD_FREE_MB + ReplayMissingMb();   /* and room for the replay buffer's files */
-    if (freeMb < (u32)(FIRST_ALLOC / MB) + keep)
+    if (freeMb == UINT32_MAX || freeMb < (u32)(FIRST_ALLOC / MB) + keep)
         return;   /* nearly full card: do not reserve space in advance */
     u64 size = ((u64)(freeMb - keep) * MB) & ~(32ull * MB - 1);   /* leave 256 MB free */
-    g_prepSize = size < PREP_ALLOC ? size : PREP_ALLOC;
+    /* On nearly full cards avoid consuming the last GiB in idle time. */
+    const u64 target = freeMb < keep + 1536u ? PREP_ALLOC / 2 : PREP_ALLOC;
+    g_prepSize = size < target ? size : target;
     g_prepDone = false;
     g_prepStop = false;
     g_prepThread = threadCreate(PrepMain, NULL, 8 * KB, 0x3F, 1, false);
@@ -309,7 +323,7 @@ static Handle TakePrepared(void);
 /* From the main loop: the file asked for, once no program has started for a while. */
 static void PrepareNextTick(void)
 {
-    if (!g_prepWanted || Ticks() < g_quietUntil)
+    if (!g_prepWanted || Ticks() < g_nextAfter || CardQuiet())
         return;
     /* the light profile's ring (768 KB) cannot wait out the card: 1 GB grown under the replay
        buffer dropped 201 frames of 868 (Ultra Moon, O3DS, 2026-11-29). Its recordings do not use

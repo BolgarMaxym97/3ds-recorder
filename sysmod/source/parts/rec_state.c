@@ -117,7 +117,9 @@ static bool   g_old30;
 static volatile u32 g_pairs, g_sdBusyMs, g_dspHoles;
 static u32 g_dspPrevious;
 static volatile bool g_pairOn;
-static bool g_manualRace, g_newMetrics;
+static bool g_manualRace, g_newMetrics, g_fastPair, g_compareAudio, g_audioRecover;
+static u32 g_pressureTicks, g_lend, g_lendTicks, g_maxPollUs, g_late50, g_gapNear5[2];
+static u32 g_earlyGap[2], g_pollAtMax, g_audioCatchups;
 #endif
 static u32    g_secondRepeats;   /* published by VideoStored, sampled by PollScreens */
 static u32    g_gap50[2], g_gap100[2], g_gapMax[2];   /* frame timestamps, microseconds */

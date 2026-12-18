@@ -659,6 +659,27 @@ uint32_t codec_changed_pct(const uint16_t *prev, const uint8_t *src, uint32_t co
     return seen ? changed * 100u / seen : 0;
 }
 
+/* Q565 vs XR32 needs only a yes/no answer. Stop reading both frames
+   when even the opposite result for every remaining sample cannot change
+   it. Keep the original rounded-down percentage, including exact ties. */
+int codec_prefer_q565(const uint16_t *prev, const uint8_t *src, uint32_t cols, uint32_t rows, uint32_t stride)
+{
+    const uint32_t perCol = (rows + 4u) / 8u;
+    const uint32_t total = ((cols + 3u) / 4u) * perCol;
+    if (!total) return 0;
+    const uint32_t target = (total * (Q565_CHANGED_PCT + 1u) + 99u) / 100u;
+    uint32_t changed = 0, left = total;
+    for (uint32_t c = 0; c < cols; c += 4) {
+        const uint16_t *col = (const uint16_t *)(src + (size_t)c * stride), *p = prev + (size_t)c * rows;
+        for (uint32_t r = 3; r < rows; r += 8)
+            changed += col[r] != p[r];
+        left -= perCol;
+        if (changed >= target) return 1;
+        if (changed + left < target) return 0;
+    }
+    return 0;
+}
+
 /* -------------------------------------------------------------------- C420 */
 
 /*
@@ -687,13 +708,19 @@ static inline __attribute__((always_inline)) uint32_t c420_block(uint32_t a, uin
 static inline __attribute__((always_inline)) uint32_t *c420_columns(const uint32_t *a, const uint32_t *b,
                                                                     uint32_t pairs, uint32_t *o, int hint)
 {
-    for (uint32_t r = 0; r < pairs; r++) {
-        if (hint && (r & 7u) == 0) {   /* one hint per 32-byte cache line */
+    uint32_t r = 0;
+    /* RGB565: one branch per cache line instead of testing for a
+       prefetch at every block. Never form pointers past the column. */
+    if (hint) {
+        for (; r + 32 < pairs; r += 8) {
             __builtin_prefetch(a + r + 32);
             __builtin_prefetch(b + r + 32);
+            for (uint32_t k = 0; k < 8; ++k)
+                *o++ = c420_block(a[r+k], b[r+k]);
         }
-        *o++ = c420_block(a[r], b[r]);
     }
+    for (; r < pairs; ++r)
+        *o++ = c420_block(a[r], b[r]);
     return o;
 }
 
@@ -845,6 +872,24 @@ void codec_c420_block(uint32_t w, uint16_t px[4])
 uint32_t codec_sample_changed(uint32_t *samples, const uint8_t *src, uint32_t cols, uint32_t rows, uint32_t stride,
                               uint32_t bpp, int first)
 {
+    /* The common RGB565 case only needs one halfword load per sample.
+       memcpy also works on unaligned input. The file and framebuffer
+       formats are little endian. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (bpp == 2) {
+        uint32_t n = 0, diff = 0;
+        for (uint32_t c = 0; c < cols; c += 4) {
+            const uint8_t *col = src + (size_t)c * stride;
+            for (uint32_t r = 3; r < rows; r += 8, ++n) {
+                uint16_t v;
+                memcpy(&v, col + 2*r, sizeof(v));
+                diff += samples[n] != v;
+                samples[n] = v;
+            }
+        }
+        return first || !n ? 100u : diff * 100u / n;
+    }
+#endif
     const uint32_t mask = bpp >= 4 ? 0xFFFFFFFFu : (1u << (8u * bpp)) - 1u;
     uint32_t seen = 0, changed = 0;
     for (uint32_t c = 0; c < cols; c += 4) {

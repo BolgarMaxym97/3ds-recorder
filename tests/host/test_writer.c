@@ -1,0 +1,117 @@
+/* Exercise the actual recording writer with a fake SD and clock. */
+#include <assert.h>
+#include <setjmp.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include "../../sysmod/source/write_check.h"
+#include "../../sysmod/source/pace30.h"
+
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int64_t s64;
+typedef int32_t Result;
+#define KB 1024u
+#define MB (1024u*KB)
+#define REPLAY_DATA_OFF MB
+#define REPLAY_BYTES (8ull*MB)
+#define CHUNK_ALLOC (32ull*MB)
+#define MIN_SD_FREE_MB 64u
+#define SYSCLOCK_ARM11 1000000ull
+#define INFO_EVERY_US 5000000u
+#define LOG_BUF (16*KB)
+#define FS_WRITE_FLUSH 1
+#define REC_OLD30 2
+#define R_FAILED(x) ((x)<0)
+#define R_SUCCEEDED(x) ((x)>=0)
+static bool g_replay,g_writerBusy,g_writerActive=true,g_old30=true,g_pairOn,g_powerOffQuiet;
+static u64 g_allocated,g_written,g_w,g_r,g_writeTicks,clockUs;
+static u32 g_block=MB/2,g_ringSize=4*MB,g_pairs,g_sdBusyMs,g_growCount,g_growMaxMs;
+static u32 g_growing,g_growSteps,g_growLast,g_writeGrowBlocks,g_writeGrowMs,g_writeMaxMs,g_writeMaxGrow;
+static u32 g_file=1,g_infoFile=2,g_writeFlags=1,g_logLen,freeMb=2048,checks,writes,infos,flushes;
+static unsigned char g_ring[4*MB];
+static struct {u32 sdLimitKb;} g_cfg;
+static struct {u32 sdFreeMb;} g_shared;
+static Result g_writeRc,growRc;
+static bool shortWrite;
+static jmp_buf idle;
+static u64 Ticks(void) { return clockUs; }
+static u32 TicksToUs(u64 t) { return (u32)t; }
+static u32 SdFreeMb(void) { checks++; clockUs+=85000; return freeMb; }
+static Result FSFILE_SetSize(u32 h,u64 size)
+{
+    assert(h==1 && size>g_allocated && size<=g_allocated+CHUNK_ALLOC);
+    clockUs+=50000;
+    return growRc;
+}
+static Result FSFILE_Write(u32 h,u32 *done,u64 at,const unsigned char *src,u32 n,u32 flags)
+{
+    assert(h==1 && flags==1 && src>=g_ring && src+n<=g_ring+g_ringSize);
+    assert(g_replay ? at+n<=REPLAY_DATA_OFF+REPLAY_BYTES : at+n<=g_allocated);
+    *done=n-shortWrite;
+    writes++;
+    clockUs+=90000;
+    return 0;
+}
+static void LogFlush(void) { flushes++; g_logLen=0; }
+static void WriteInfo(void) { infos++; }
+static void svcSleepThread(s64 ns) { assert(ns==4000000); longjmp(idle,1); }
+#include "../../sysmod/source/parts/writer.c"
+
+static void drain(u32 bytes)
+{
+    g_w+=bytes;
+    if (!setjmp(idle)) WriterMain(NULL);
+    assert(!g_writerBusy && g_w==g_r);
+}
+int main(void)
+{
+    g_allocated=512ull*MB;
+    for (unsigned i=0;i<400;i++) drain(MB);
+    assert(g_written==400ull*MB && !checks && infos>10 && !g_infoFailures);
+    g_logLen=50;
+    clockUs+=6000000;
+    drain(g_block);
+    assert(!flushes);
+    drain(g_block);
+    assert(flushes==1);
+    g_pairOn=true;
+    drain(2*MB);
+    assert(g_pairs==2);
+    g_allocated=g_written;
+    g_checkedExtent=g_allocated;
+    drain(MB);
+    assert(g_growCount==1 && g_freeMaxUs==85000 && checks==1);
+    g_allocated=g_written;
+    growRc=-1;
+    assert(WriterGrow(g_written+1)<0 && g_allocated==g_written);
+    growRc=0;
+    freeMb=UINT32_MAX;
+    assert(WriterGrow(g_written+1)<0);
+    freeMb=MIN_SD_FREE_MB;
+    assert(WriterGrow(g_written+1)<0);
+    freeMb+=16;
+    g_w+=125;
+    WriterFlushTail();
+    assert(g_noGrowth && g_w==g_r && g_shared.sdFreeMb==64 && !g_writeRc);
+    g_written=g_r=g_w=0;
+    g_allocated=16ull*MB;
+    g_checkedExtent=0;
+    freeMb=64;
+    drain(MB);
+    assert(!g_sdStop);
+    for (unsigned i=0;i<12;i++) drain(MB);
+    assert(g_sdStop && !g_writeRc);
+    g_replay=true;
+    assert(WriterGrow(g_allocated+1)==0);
+    g_written=REPLAY_BYTES-10;
+    g_r=g_ringSize-4;
+    g_w=g_r+20;
+    u32 before=writes;
+    WriterFlushTail();
+    assert(writes==before+3 && !g_writeRc);
+    shortWrite=true;
+    g_w+=20;
+    WriterFlushTail();
+    assert(g_writeRc<0);
+    puts("test_writer: ok");
+}

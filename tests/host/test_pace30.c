@@ -10,12 +10,11 @@ static struct { bool mainBottom; } g_cfg;
 static struct { u32 swaps; } g_track[2];
 static struct { u32 framesTop, framesBot; } g_shared;
 static u32 g_gap50[2],g_encodeSumUs[2],g_oldPolls,g_sdBusyMs,g_pairs,g_audioDropped,g_audioQueueFull;
-static u32 g_dspHoles,g_dropped,g_throttled,g_stillSkips,g_convActive,g_ringSize=8388608;
+static u32 g_dspHoles,g_dropped,g_throttled,g_stillSkips,g_convActive;
 static long g_convCores[2];
 static u64 g_w,g_r;
 static bool g_old30,g_pairOn;
-static int rechecks;
-static void PaceRecheck(void) { rechecks++; }
+static bool g_manualRace;
 static void Log(const char *fmt, ...) __attribute__((format(printf,1,2)));
 static void Log(const char *fmt, ...)
 {
@@ -71,7 +70,7 @@ int main(void)
     IdleBegin(false,42);
     clockUs+=6000000;
     assert(!IdleTakeStart(42,0));
-    g_old30=true;
+    g_manualRace=g_old30=true;
     TrialStart();
     assert(g_compare && g_trialDue==17000000);
     PaceSpeed(1000000);
@@ -95,7 +94,24 @@ int main(void)
         assert(!g_protect);
         assert(g_trialComplete==(i>=4));
     }
-    assert(rechecks==1);
+    g_manualRace=false;
+    TrialStart();
+    assert(!g_compare && g_adapt && !g_refHz);
+    assert(!pace_shortfall(30,0) && !pace_shortfall(180,81));
+    assert(pace_shortfall(180,80) && pace_shortfall(60,53));
+    unsigned streak=0;
+    for (int i=0;i<100;i++) {
+        streak=pace_pressure(streak,2,16);
+        assert(!streak);
+    }
+    assert(pace_pressure(0,3,0)==1 && pace_pressure(1,3,0)==2);
+    assert(pace_pressure(2,3,0)==3 && pace_pressure(3,0,0)==0);
+    assert(pace_pressure(0,6,0)==3 && pace_pressure(0,0,75)==3);
+    for (unsigned cut=0;cut<=384;cut++) {
+        unsigned shift=pace_shift(cut);
+        assert(shift<=cut/3 && shift<=16);
+        if (cut>96) assert(shift==0);
+    }
     IdleBegin(true,42);
     while (!IdleFinished()) clockUs+=2000;
     assert(!IdleTakeStart(42,mk7) && !g_idleTest.start);

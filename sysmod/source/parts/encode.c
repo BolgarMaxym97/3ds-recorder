@@ -67,6 +67,11 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
         if (g_hasFrame[sc] && us > g_storedUs[sc])
         {
             const u32 gap = (u32)(us - g_storedUs[sc]);
+#if REC_OLD30 == 2
+            if (!g_earlyGap[sc]) g_earlyGap[sc] = gap;
+            if (gap >= 65000 && g_storedUs[sc] >= 4900000)
+                g_gapNear5[sc] += (g_storedUs[sc] + 100000) % 5000000 <= 200000;
+#endif
             g_gap50[sc] += gap >= 50000;
             g_gap100[sc] += gap >= 100000;
             if (gap > g_gapMax[sc])
@@ -279,7 +284,7 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
     if (g_intraOn && busy && sameSize)
         g_intraBusy++;
     else if (g_intraOn && sameSize && g_codecFrames[sc] && !(fmt & WIDE_FMT) && (fmt & 7u) == FB_RGB565 &&
-             codec_changed_pct(g_prev[sc], src, cols, rows, stride) > Q565_CHANGED_PCT)
+             codec_prefer_q565(g_prev[sc], src, cols, rows, stride))
     {
         const u32 len = g_q565ArmBad ? (u32)codec_q565_encode(src, cols, rows, stride, dst, cap)
                                      : (u32)codec_q565_encode_arm(src, cols, rows, stride, dst, cap);

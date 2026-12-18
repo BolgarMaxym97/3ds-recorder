@@ -111,6 +111,8 @@ int codec_q565_decode(const uint8_t *in, size_t in_size, uint16_t *frame, size_t
 /* Percent of sampled pixels that differ from `prev` (packed, cols x rows): one in 8 rows of one
    in 4 columns. The recorder codes a frame as Q565 above Q565_CHANGED_PCT. */
 #define Q565_CHANGED_PCT 40u
+/* Equivalent to codec_changed_pct(...) > Q565_CHANGED_PCT. */
+int codec_prefer_q565(const uint16_t *prev, const uint8_t *src, uint32_t cols, uint32_t rows, uint32_t stride);
 uint32_t codec_changed_pct(const uint16_t *prev, const uint8_t *src, uint32_t cols, uint32_t rows, uint32_t stride);
 
 /*

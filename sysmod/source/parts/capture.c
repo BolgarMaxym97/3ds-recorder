@@ -348,7 +348,8 @@ typedef struct {
     u32 lastAddr, lastSel, lastFmt, lastStride;
     u64 lastNewUs, lastCapUs;   /* last swap seen; last capture slot (taken or throttled) */
     u64 lastRealUs;             /* last frame actually captured */
-    u64 modeUs;                 /* when its mode (format, stride, VRAM / FCRAM) last changed */
+    u64 modeUs;                 /* screenshots always wait for the initial format too */
+    u64 settleUntil;            /* only real mode transitions need a settling interval */
     bool vram;
     bool hasCap;
     u8 throttleN;               /* capture slots while throttled */
@@ -496,7 +497,12 @@ static u32 PaceRate(int sc)
         return old30_rate(g_paceCut, second);
     const u32 cut = !both ? g_paceCut / 2u : second ? g_paceCut * 2u / 3u : g_paceCut / 3u;
     const u32 most = !both || !second ? PACE_FULL / 2u : PACE_FULL * 5u / 8u;
-    return PACE_FULL - (cut < most ? cut : most);
+    const u32 base = PACE_FULL - (cut < most ? cut : most);
+#if REC_OLD30 == 2
+    if (g_fastPair && g_lend && g_fpsCap > 30)
+        return second ? base - g_lend : base + g_lend;
+#endif
+    return base;
 }
 
 static void PaceUpdate(u64 nowUs, u32 fill)
@@ -538,6 +544,21 @@ static void PaceUpdate(u64 nowUs, u32 fill)
     g_paceCutSum += g_paceCut;
     g_paceTicks++;
     FpsStepDown(nowUs);
+#if REC_OLD30 == 2
+    if (g_old30 || g_fastPair)
+        g_pressureTicks = pace_pressure(g_pressureTicks, g_paceWaiting, g_paceFill / (g_ringSize / 100u));
+    if (g_fastPair)
+    {
+        /* Only move budget while both screens are active. A game rendering
+           at 30 on a 60 Hz panel cannot donate the same number of slots. */
+        bool active = g_pressureTicks >= 3 && g_fpsCap > 30 && pct < 70;
+        for (int i = 0; active && i < 2; ++i)
+            active = g_track[i].swaps >= 3 && g_track[i].swapGapUs < 24000 &&
+                     nowUs - g_track[i].lastNewUs < 24000;
+        g_lend = active ? pace_shift(g_paceCut) : 0;
+        g_lendTicks += g_lend != 0;
+    }
+#endif
 }
 
 /* Whether this capture of the screen is kept. */
@@ -551,8 +572,9 @@ static bool PaceTake(int sc)
     {
         const bool still = g_adapt && g_paceCut && __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED) >= 20;
         const u32 before = rate;
-        rate = pace_limit(rate, g_adapt ? g_paceWaiting : 0,
-                          g_adapt ? g_paceFill / (g_ringSize / 100u) : 0, g_protect, still);
+        const bool sustained = g_adapt && g_pressureTicks >= 3;
+        rate = pace_limit(rate, sustained ? g_paceWaiting : 0,
+                          sustained ? g_paceFill / (g_ringSize / 100u) : 0, g_protect, still);
         if (rate < before && g_paceAcc[sc] + rate < PACE_FULL && g_paceAcc[sc] + before >= PACE_FULL)
         {
             g_guardSkips++;
@@ -622,11 +644,18 @@ static u32 PollScreens(void)
     const int second = SecondScreen();
     const u32 fpsNow = g_fpsCap ? g_fpsCap : g_cfg.fps;
 #if REC_OLD30 == 2
-    if (g_old30)
+    if ((g_old30 || g_newMetrics) && g_lastPollUs)
     {
-        if (g_lastPollUs && nowUs - g_lastPollUs >= 12000) g_pollLate++;
-        if (nowUs - g_speedAt >= 1000000ull) PaceSpeed(nowUs);
+        const u32 elapsed = (u32)(nowUs - g_lastPollUs);
+        g_pollLate += elapsed >= 12000;
+        g_late50 += elapsed >= 50000;
+        if (elapsed > g_maxPollUs)
+        {
+            g_maxPollUs = elapsed;
+            g_pollAtMax = (u32)(nowUs / 1000);
+        }
     }
+    if (g_compare && nowUs - g_speedAt >= 1000000ull) PaceSpeed(nowUs);
 #endif
     if (g_trialDue && nowUs >= g_trialDue)
         TrialStep(nowUs);
@@ -660,7 +689,10 @@ static u32 PollScreens(void)
             t->lastFmt = fmt;
             t->lastStride = stride;
             t->vram = IsVram(cur);
+            /* The first observation is not a transition. Keep the full
+               guard for actual changes and for launches in light profiles. */
             t->modeUs = nowUs;
+            t->settleUntil = (t->hasCap || g_lite || g_replay || FrontQuiet()) ? nowUs + MODE_SETTLE_US : 0;
             if (!g_replay)   /* the buffer runs for hours: the log's lines are for recordings */
                 Log("%s screen: format %03lX stride %lu at %s pa %08lX, %lu s", sc ? "bottom" : "top", fmt, stride,
                     IsVram(cur) ? "VRAM" : "FCRAM", cur, (u32)(nowUs / 1000000u));
@@ -721,7 +753,7 @@ static u32 PollScreens(void)
                           phase >= LATE_AFTER_US && phase <= VBLANK_US - LATE_BEFORE_US;
         if (!(due && capture_trigger(isNew, isStatic, late, t->pend, nowUs - t->lastNewUs, STATIC_GAP_US)))
             continue;
-        if (t->hasCap && nowUs - t->modeUs < MODE_SETTLE_US)
+        if (t->hasCap && nowUs < t->settleUntil)
             continue;   /* the screen's mode just changed: let it settle */
         /* not taken, still due: the first capture after them is at once (no lastCapUs, no pend change) */
         if (front_hold_fcram(hold, true, IsVram(cur)))
@@ -806,7 +838,7 @@ static u32 PollScreens(void)
     if (g_old30)
         g_oldPolls++;
 #if REC_OLD30 == 2
-    if (g_old30) return POLL_REC_US;
+    if (g_compare) return POLL_REC_US;
 #endif
     /* a game faster than the recording: every poll, so its swaps' times are known (late captures) */
     for (int sc = 0; sc < 2; sc++)

@@ -52,7 +52,10 @@ def report(rows):
         diff = f"{100*(game/ref-1):+.2f}%" if comparable and timing and game >= 45 and tag not in (
             "before", "after", "0 probe") else "n/a"
         frames = f"{rate(r,'frames'):4.1f}/{rate(r,'frames',1):4.1f}" if "frames" in r else "-"
-        core = "mixed" if tag == "0 probe" else r.get("core", "-")
+        mixed = int(r.get("switches", tag == "0 probe")) > 0
+        core = "mixed" if mixed else r.get("core", "-")
+        if tag == "0 probe" and not mixed:
+            tag = "0 initial"
         print(f"{tag:14} {core:5} {game:4.1f}/{rate(r,'swaps',1):4.1f}    {frames:>9}    "
               f"{diff:>9}   {r['stall25'].split('/')[0]:>9}   {r['late12']:>6}   {r.get('loss','-'):>4}")
     print("PDC swaps only. Compare like scenes and check race timer against video timestamps.")

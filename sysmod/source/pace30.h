@@ -27,8 +27,32 @@ static inline bool pace_pair(uint32_t block, uint64_t ready, uint32_t contiguous
 static inline unsigned pace_limit(unsigned rate, unsigned waiting, unsigned fillPct, bool protect, bool still)
 {
     unsigned cap = 256;
-    if (waiting >= 5 || fillPct >= 70) cap = 64;
-    else if (waiting >= 3 || fillPct >= 45 || protect || still) cap = 128;
-    else if (waiting >= 2 || fillPct >= 32) cap = 192;
+    if (waiting >= 6 || fillPct >= 75) cap = 96;
+    else if (waiting >= 5 || fillPct >= 60 || protect || still) cap = 128;
+    else if (waiting >= 3 || fillPct >= 45) cap = 192;
     return rate < cap ? rate : cap;
+}
+
+/* A single scheduler tick with two DMA completions is normal at 30+30.
+   React to a queue sustained over three ticks, or a nearly full ring. */
+static inline unsigned pace_pressure(unsigned streak, unsigned waiting, unsigned fill)
+{
+    if (fill >= 75 || waiting >= 6) return 3;
+    if (waiting < 3 && fill < 45) return 0;
+    return streak < 3 ? streak + 1 : 3;
+}
+
+/* 3-second windows. Use actual swaps as the ceiling for slow titles.
+   An inactive secondary must not trigger gratuitous core switches. */
+static inline bool pace_shortfall(uint32_t swaps, uint32_t frames)
+{
+    const uint32_t goal = swaps < 90 ? swaps : 90;
+    return goal >= 45 && frames * 10 < goal * 9;
+}
+
+/* New 3DS high-rate capture: lend up to 1/16 frame from the other
+   screen when both are really updating at the requested rate. */
+static inline unsigned pace_shift(unsigned cut)
+{
+    return cut > 0 && cut <= 96 ? (cut / 3 < 16 ? cut / 3 : 16) : 0;
 }

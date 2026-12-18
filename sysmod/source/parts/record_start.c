@@ -29,7 +29,7 @@ static bool StartRecordingAs(bool replay)
     else
     {
         g_shared.lastError = 0;
-        if (!g_sd || sdFree < MIN_SD_FREE_MB + 16)
+        if (!g_sd || sdFree == UINT32_MAX || sdFree < MIN_SD_FREE_MB + 16)
         {
             g_shared.lastError = (s32)0xE0000001;   /* SD missing or full */
             Log("start refused: SD free %lu MB", sdFree);
@@ -286,12 +286,20 @@ static bool StartRecordingAs(bool replay)
                             replay, g_c420On, g_cfg.fps);
 #if REC_OLD30 == 2
     g_newMetrics = g_isNew3ds && !replay && !g_cfg.audioDebug;
-    g_old30 = g_old30 && g_manualRace && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && !g_cfg.audioDebug &&
+    g_old30 = g_old30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && !g_cfg.audioDebug &&
               !g_lite && g_paced && !g_inPlg && g_cfg.o3dsCore < 0 && g_convCount == 2;
+    g_fastPair = g_newMetrics && g_cfg.fps > 30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
+                 !g_cfg.abTest && !g_testVar && !g_lite && !g_inPlg && g_paced && !g_cfg.lossless;
+    g_pressureTicks = g_lend = g_lendTicks = g_maxPollUs = g_late50 = g_pollAtMax = g_audioCatchups = 0;
+    g_gapNear5[0] = g_gapNear5[1] = g_earlyGap[0] = g_earlyGap[1] = 0;
     g_pairs = g_sdBusyMs = g_dspHoles = g_dspPrevious = 0;
     g_pairOn = false;
 #endif
     TrialStart();
+#if REC_OLD30 == 2
+    g_compareAudio = g_compare;
+    g_audioRecover = false;
+#endif
     g_oldPolls = g_extraPolls = g_stillSkips = g_secondRepeats = 0;
     for (int sc = 0; sc < 2; sc++)
         g_gapMax[sc] = g_gap50[sc] = g_gap100[sc] = g_paceSkips[sc] = 0;
@@ -364,6 +372,10 @@ static bool StartRecordingAs(bool replay)
         g_keyMarked[sc] = g_hasFrame[sc] = g_lastC420[sc] = false;
         g_keyUs[sc] = g_storedUs[sc] = 0;
     }
+    g_sdStop = g_noGrowth = false;
+    g_shared.sdFreeMb = sdFree >= initial / MB ? sdFree - (u32)(initial / MB) : 0;
+    g_checkedExtent = 0;
+    g_freeChecks = g_freeMaxUs = g_infoMaxUs = g_infoFailures = g_logMaxUs = 0;
     g_growCount = g_growMaxMs = 0;
     g_writeTicks = 0;
     g_writeMaxMs = 0;
@@ -405,12 +417,9 @@ static bool StartRecordingAs(bool replay)
 
     CpuBoost(true);
     g_recStartTick = Ticks();
+    g_lastInfoTick = g_recStartTick;
 #if REC_OLD30 == 2
-    if (g_compare && g_probeStep == 1)
-    {
-        g_probeStart = g_recStartTick;
-        g_probeAt = g_probeStart + 9ull * SYSCLOCK_ARM11;
-    }
+    if (g_old30 && g_probeStep == 1) PaceWatchBegin();
 #endif
     g_stageN = stages;   /* the packer takes over the ring (audio too) */
     g_dual = dualOn;
@@ -419,6 +428,10 @@ static bool StartRecordingAs(bool replay)
             stages);
     g_writerActive = true;
     g_recording = true;
+#if REC_OLD30 == 2
+    if (g_old30)
+        Log("pace30 start core=%ld cached=%u", g_convCores[g_convActive], (unsigned)g_cachedCore);
+#endif
     MicGo();
     g_batStart = BatteryNow();   /* after the capture began: the MCU's answer is no part of the start */
     g_shared.ringKb = g_ringSize / KB;
