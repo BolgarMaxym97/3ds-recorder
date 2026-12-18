@@ -34,9 +34,18 @@ static void WriterMain(void *arg)
             svcSleepThread(4 * 1000 * 1000);
             continue;
         }
+        u32 batch = g_block;
+#if REC_OLD30 == 2
+        if (g_old30 && g_pairOn && !g_replay && !g_cfg.sdLimitKb && g_allocated >= g_written &&
+            pace_pair(batch, avail, g_ringSize - (u32)(g_r % g_ringSize), g_allocated - g_written))
+        {
+            batch *= 2;
+            g_pairs++;
+        }
+#endif
         if (R_SUCCEEDED(g_writeRc))
         {
-            if (!g_replay && g_written + g_block > g_allocated)
+            if (!g_replay && g_written + batch > g_allocated)
             {
                 const u64 t0 = osGetTime();
                 const u64 next = g_allocated + CHUNK_ALLOC;
@@ -52,13 +61,13 @@ static void WriterMain(void *arg)
             u32 done = 0;
             const u32 grow0 = g_growing, growSteps0 = g_growSteps;
             const u64 w0 = Ticks();
-            g_writeRc = FSFILE_Write(g_file, &done, FileOffset(g_written), g_ring + (g_r % g_ringSize), g_block, g_writeFlags);
-            g_writeRc = checked_write(g_writeRc, done, g_block);
+            g_writeRc = FSFILE_Write(g_file, &done, FileOffset(g_written), g_ring + (g_r % g_ringSize), batch, g_writeFlags);
+            g_writeRc = checked_write(g_writeRc, done, batch);
             g_written += done;
             if (g_cfg.sdLimitKb)
             {
                 /* test: a slow card (the block takes at least as long as at sdLimitKb KB/s) */
-                const u32 wantUs = (u32)((u64)g_block * 1000000u / ((u64)g_cfg.sdLimitKb * KB));
+                const u32 wantUs = (u32)((u64)batch * 1000000u / ((u64)g_cfg.sdLimitKb * KB));
                 const u32 tookUs = TicksToUs(Ticks() - w0);
                 if (tookUs < wantUs)
                     svcSleepThread((s64)(wantUs - tookUs) * 1000);
@@ -66,6 +75,9 @@ static void WriterMain(void *arg)
             const u64 now = Ticks();
             g_writeTicks += now - w0;
             const u32 wms = TicksToUs(now - w0) / 1000u;
+#if REC_OLD30 == 2
+            if (g_old30) g_sdBusyMs += wms;
+#endif
             /* a file being made grew while this block waited for the card */
             const u32 grow = grow0 ? grow0 : g_growing ? g_growing : g_growSteps != growSteps0 ? g_growLast : 0u;
             if (grow)
@@ -87,7 +99,7 @@ static void WriterMain(void *arg)
                 WriteInfo();
             }
         }
-        __atomic_store_n(&g_r, g_r + g_block, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_r, g_r + batch, __ATOMIC_RELEASE);
         g_writerBusy = false;
     }
 }

@@ -598,6 +598,12 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("old30: polls %lu, held fast %lu, pacer skips %lu/%lu (quiet second %lu), gaps >=50 ms %lu/%lu, >=100 ms %lu/%lu, max ms %lu/%lu",
             g_oldPolls, g_extraPolls, g_paceSkips[0], g_paceSkips[1], g_stillSkips,
             g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0] / 1000, g_gapMax[1] / 1000);
+#if REC_OLD30 == 2
+    if (g_old30 || g_newMetrics)
+        Log("pace30 summary core=%ld gap50=%lu/%lu gap100=%lu/%lu maxUs=%lu/%lu dsp12=%lu pair=%lu guard=%lu",
+            g_convCores[g_convActive], g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0], g_gapMax[1],
+            g_dspHoles, g_pairs, g_guardSkips);
+#endif
     C420hBenchEnd(seconds);
     if (g_testVar)
         IdleProbe("recording ends");

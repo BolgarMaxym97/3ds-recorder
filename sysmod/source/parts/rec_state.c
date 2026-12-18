@@ -112,6 +112,13 @@ static u64    g_waitUs[2];               /* capture start to encode start, summe
 static u32    g_waitN[2];                /* frames in g_waitUs */
 static u32    g_waitMaxUs[2];
 static bool   g_old30;
+#if REC_OLD30 == 2
+#include "pace30.h"
+static volatile u32 g_pairs, g_sdBusyMs, g_dspHoles;
+static u32 g_dspPrevious;
+static volatile bool g_pairOn;
+static bool g_manualRace, g_newMetrics;
+#endif
 static u32    g_secondRepeats;   /* published by VideoStored, sampled by PollScreens */
 static u32    g_gap50[2], g_gap100[2], g_gapMax[2];   /* frame timestamps, microseconds */
 static bool   g_paced;                   /* the pacer (PaceUpdate) instead of the throttle steps */

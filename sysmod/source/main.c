@@ -370,6 +370,9 @@ void __ctru_exit(int rc)
 #include "parts/record_start.c"
 #include "parts/record_stop.c"
 #include "parts/loop_helpers.c"
+#if REC_OLD30 == 2
+#include "pace30_idle.h"
+#endif
 
 int main(void)
 {
@@ -961,6 +964,10 @@ int main(void)
             ledPreview = -1;
         }
 
+#if REC_OLD30 == 2
+        if (g_idleTest.start && (lidClosed || g_shutdownSeen || appOnScreen || g_recording || cmd || g_cfg.replay))
+            g_idleTest.start = 0;
+#endif
         if (lidClosed && !g_recording)   /* asleep: no LED, no buttons, no screens until the lid opens */
         {
             ShotTick(SHOT_POLL);   /* (a screenshot written as the lid closed gives its memory back)*/
@@ -1119,8 +1126,15 @@ int main(void)
                 if (g_written + 2 * CHUNK_ALLOC >= g_allocated && g_shared.sdFreeMb < MIN_SD_FREE_MB)
                     why = "SD card full";
             }
+#if REC_OLD30 == 2
+            const bool post = toggle && g_compare && g_trialComplete && !g_cfg.replay && !g_shutdownSeen;
+#endif
             if (why)
                 StopRecording(why, false);
+#if REC_OLD30 == 2
+            if (post && g_savedOk && !lidClosed)
+                IdleBegin(true, ApplicationPid());
+#endif
             if (goOn && g_savedOk && !StartRecording()) /* ~1-2 s between the two files */
                 LED_SIGNAL(LED_EV_ERROR);
             if (cmd == REC_CMD_EXIT)
@@ -1132,10 +1146,45 @@ int main(void)
 
         if (cmd == REC_CMD_EXIT)
             break;
+#if REC_OLD30 == 2
+        bool measured = false;
+        if (g_idleTest.start && toggle)
+        {
+            if (!g_idleTest.after) toggle = false; /* second press cancels the pending start */
+            g_idleTest.start = 0;
+        }
+        else if (g_idleTest.start)
+        {
+            if (!IdleFinished())
+            {
+                svcSleepThread(POLL_REC_US * 1000ull);
+                continue;
+            }
+            g_idleTest.start = 0;
+            measured = !g_idleTest.after && g_idleTest.pid && ApplicationPid() == g_idleTest.pid &&
+                       Ticks() - g_idleTest.start < 8ull * SYSCLOCK_ARM11 &&
+                       ApplicationTid() == 0x0004000000030700ull;
+            toggle = measured;
+        }
+        if (toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen && !g_trialComplete &&
+            old30_enabled(g_cfg.old30, g_isNew3ds || IsNew3ds(), g_cfg.replay, !g_cfg.lossless, g_cfg.fps) &&
+            !g_cfg.abTest && !g_cfg.audioDebug && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0 && g_cfg.c420 != 0 &&
+            g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && g_convCount == 2 &&
+            ApplicationTid() == 0x0004000000030700ull)
+        {
+            IdleBegin(false, ApplicationPid());
+            continue;
+        }
+        if (!measured) g_refHz = 0;
+        g_manualRace = measured;
+#endif
         if ((toggle || cmd == REC_CMD_START) && !g_shutdownSeen && !lidClosed)
         {
             if (!StartRecording())
                 LED_SIGNAL(LED_EV_ERROR);
+#if REC_OLD30 == 2
+            g_manualRace = false;
+#endif
             continue;
         }
         /* The clip hotkey with no replay buffer running (Replay off, HOME Menu alone, a game's first

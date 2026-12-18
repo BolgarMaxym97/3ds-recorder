@@ -137,6 +137,35 @@ static u32 ConvProbeBegin(void)
     return idx;
 }
 
+#if REC_OLD30 == 2
+static PaceScore g_scoreStart, g_scoreFirst;
+static u64 g_lastProbe;
+static void PaceRecheck(void)
+{
+    const u64 now = Ticks();
+    if (g_probeStep == 1 && now - g_lastProbe > 40ull * SYSCLOCK_ARM11 && now < g_probeAt)
+    {
+        g_probeAt = now;
+        Log("pace30 backlog, checking both cores");
+    }
+}
+static PaceScore ProbeScore(void)
+{
+    const int i = g_cfg.mainBottom ? 1 : 0;
+    return (PaceScore){g_track[i].swaps, i ? g_shared.framesBot : g_shared.framesTop,
+                       g_gap50[i], g_pollLate, g_audioDropped + g_audioQueueFull};
+}
+static PaceScore ProbeDelta(void)
+{
+    const PaceScore s = ProbeScore();
+    const PaceScore d = {s.swaps - g_scoreStart.swaps, s.main - g_scoreStart.main,
+                         s.gaps - g_scoreStart.gaps, s.late - g_scoreStart.late, s.lost - g_scoreStart.lost};
+    Log("pace30 core=%ld swaps=%lu primary=%lu gap50=%lu late12=%lu loss=%lu",
+        g_convCores[g_convActive], d.swaps,d.main,d.gaps,d.late,d.lost);
+    return d;
+}
+#endif
+
 /* From the main loop while recording: the probe's next step when it is due. */
 static void ConvProbeStep(void)
 {
@@ -149,6 +178,13 @@ static void ConvProbeStep(void)
     {
         if (!g_boosted && now - g_probeStart < PROBE_BOOST_US * (SYSCLOCK_ARM11 / 1000000u))
             return;   /* the system core is measured as it runs: boosted */
+#if REC_OLD30 == 2
+        if (g_old30)
+        {
+            g_scoreStart = ProbeScore();
+            g_lastProbe = now;
+        }
+#endif
         g_probeFrom = g_convActive;
         g_probePace = g_paceCut;
         g_probeFrames = frames;
@@ -158,6 +194,9 @@ static void ConvProbeStep(void)
     }
     if (g_probeStep == 2)
     {
+#if REC_OLD30 == 2
+        if (g_old30) g_scoreFirst = ProbeDelta();
+#endif
         g_probeA = frames - g_probeFrames;
         g_probeFrames = frames;
         ConvUse(g_probeFrom ^ 1u, NULL);
@@ -169,6 +208,9 @@ static void ConvProbeStep(void)
     if (g_probeStep == 3)
     {
         g_probeFrames = frames;
+#if REC_OLD30 == 2
+        if (g_old30) g_scoreStart = ProbeScore();
+#endif
         g_probeStep = 4;
         g_probeAt = now + window;
         return;
@@ -184,7 +226,26 @@ static void ConvProbeStep(void)
     const u32 game = g_convCores[g_probeFrom] == 0 ? g_probeA : b;   /* frames with each */
     const u32 sys = g_convCores[g_probeFrom] == 0 ? b : g_probeA;
     const u32 gameIdx = g_convCores[0] == 0 ? 0u : 1u;
-    const u32 best = game > sys + sys / 8u + 3u ? gameIdx : gameIdx ^ 1u;
+    u32 best = game > sys + sys / 8u + 3u ? gameIdx : gameIdx ^ 1u;
+#if REC_OLD30 == 2
+    if (g_old30)
+    {
+        const PaceScore other = ProbeDelta();
+        const PaceScore a = g_probeFrom == gameIdx ? g_scoreFirst : other;
+        const PaceScore bsys = g_probeFrom == gameIdx ? other : g_scoreFirst;
+        if (a.swaps < 45 || bsys.swaps < 45 || a.late > 4 || bsys.late > 4)
+        {
+            ConvUse(g_probeFrom, "pace30 inconclusive, keeping original core");
+            g_probeAt = now + 90ull * SYSCLOCK_ARM11;
+            return;
+        }
+        if (best == gameIdx && !pace_game_wins(a, bsys))
+        {
+            best = gameIdx ^ 1u;
+            Log("pace30 protecting game cadence, system core");
+        }
+    }
+#endif
     g_probeBest = best;
     g_probePid = ApplicationPid();
     CoresNote(ApplicationTid(), best == gameIdx);
@@ -199,7 +260,12 @@ static void ConvProbeStep(void)
     ConvUse(best, why);
     /* a clear winner (twice the frames): measured again 4x less often, the losing core's 3 s
        would show in a clip */
-    const bool clear = sys > 2u * game || game > 2u * sys;
+    bool clear = sys > 2u * game || game > 2u * sys;
+#if REC_OLD30 == 2
+    /* Avoid an unnecessary switch during a healthy race. PaceRecheck can
+       still bring the next probe forward after sustained degradation. */
+    if (g_old30) clear = true;
+#endif
     g_probeAt = now + (clear ? 4u : 1u) * PROBE_AGAIN_US * (SYSCLOCK_ARM11 / 1000000u);
 }
 

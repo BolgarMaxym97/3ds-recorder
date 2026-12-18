@@ -284,6 +284,13 @@ static bool StartRecordingAs(bool replay)
     g_lastPollUs = g_fastUntil = 0;
     g_old30 = old30_enabled(g_cfg.old30 && !g_cfg.abTest && !dual, g_isNew3ds || isN3ds,
                             replay, g_c420On, g_cfg.fps);
+#if REC_OLD30 == 2
+    g_newMetrics = g_isNew3ds && !replay && !g_cfg.audioDebug;
+    g_old30 = g_old30 && g_manualRace && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && !g_cfg.audioDebug &&
+              !g_lite && g_paced && !g_inPlg && g_cfg.o3dsCore < 0 && g_convCount == 2;
+    g_pairs = g_sdBusyMs = g_dspHoles = g_dspPrevious = 0;
+    g_pairOn = false;
+#endif
     TrialStart();
     g_oldPolls = g_extraPolls = g_stillSkips = g_secondRepeats = 0;
     for (int sc = 0; sc < 2; sc++)
@@ -398,6 +405,13 @@ static bool StartRecordingAs(bool replay)
 
     CpuBoost(true);
     g_recStartTick = Ticks();
+#if REC_OLD30 == 2
+    if (g_compare && g_probeStep == 1)
+    {
+        g_probeStart = g_recStartTick;
+        g_probeAt = g_probeStart + 9ull * SYSCLOCK_ARM11;
+    }
+#endif
     g_stageN = stages;   /* the packer takes over the ring (audio too) */
     g_dual = dualOn;
     if (dualOn && !replay)

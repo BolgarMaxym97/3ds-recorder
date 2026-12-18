@@ -17,7 +17,7 @@ CFLAGS   += $(INCLUDE) -D__3DS__
 CFLAGS   += $(if $(REC_MAX_FILE_MB),-DREC_MAX_FILE_MB=$(REC_MAX_FILE_MB))
 # New 3DS test build: make REC_TESTBUILD=1 (n3ds_test on by default: benches at start-up, a codec / core variant per recording)
 CFLAGS   += $(if $(REC_TESTBUILD),-DREC_TESTBUILD=1)
-# Local Old 3DS trial, disabled in normal builds. Use a separate build directory.
+# Local Old 3DS trials: 1 = six modes, 2 = MK7 pace comparison. Use a separate build directory.
 CFLAGS   += $(if $(REC_OLD30),-DREC_OLD30=$(REC_OLD30))
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)

@@ -351,6 +351,16 @@ static void DrainAudioImpl(void)
             h->srcFormat = (u8)it->region;
             h->cols = AUDIO_FRAME;
             RingCommit(adv);
+#if REC_OLD30 == 2
+            /* Timestamp discontinuities, including silence. Not a count of audible losses. */
+            if (g_old30 || g_newMetrics)
+            {
+                const u32 gap = it->timeUs - g_dspPrevious;
+                if (g_audioFrames && gap >= 12000 && gap < 0x80000000u)
+                    g_dspHoles++;
+                g_dspPrevious = it->timeUs;
+            }
+#endif
             g_audioFrames++;
         }
         else

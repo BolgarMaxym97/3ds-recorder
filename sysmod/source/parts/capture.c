@@ -479,7 +479,11 @@ static void FpsStepDown(u64 nowUs)
             g_fpsCap, from, (u32)(nowUs / 1000000u), cutBeforeStep, g_dropped);
 }
 
+#if REC_OLD30 == 2
+#include "pace30_trial.h"
+#else
 #include "old30_trial.h"
+#endif
 
 static u32 PaceRate(int sc)
 {
@@ -542,12 +546,27 @@ static bool PaceTake(int sc)
     u32 rate = PaceRate(sc);
     /* A quiet second screen at the default rate: probe at 15 fps under
        pressure, and return to normal on the first changed frame. */
+#if REC_OLD30 == 2
+    if (g_old30 && sc == SecondScreen() && (g_adapt || g_protect))
+    {
+        const bool still = g_adapt && g_paceCut && __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED) >= 20;
+        const u32 before = rate;
+        rate = pace_limit(rate, g_adapt ? g_paceWaiting : 0,
+                          g_adapt ? g_paceFill / (g_ringSize / 100u) : 0, g_protect, still);
+        if (rate < before && g_paceAcc[sc] + rate < PACE_FULL && g_paceAcc[sc] + before >= PACE_FULL)
+        {
+            g_guardSkips++;
+            g_stillSkips += still;
+        }
+    }
+#else
     if (g_old30 && g_trialMode == 'D' && sc == SecondScreen() && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
         g_paceCut && rate > PACE_FULL / 2 && __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED) >= 20)
     {
         rate = PACE_FULL / 2;
         g_stillSkips += g_paceAcc[sc] + rate < PACE_FULL;
     }
+#endif
     g_paceAcc[sc] += rate;
     if (g_paceAcc[sc] < PACE_FULL)
         return false;
@@ -602,6 +621,13 @@ static u32 PollScreens(void)
     const bool bothScreens = g_cfg.top && g_cfg.bottom;
     const int second = SecondScreen();
     const u32 fpsNow = g_fpsCap ? g_fpsCap : g_cfg.fps;
+#if REC_OLD30 == 2
+    if (g_old30)
+    {
+        if (g_lastPollUs && nowUs - g_lastPollUs >= 12000) g_pollLate++;
+        if (nowUs - g_speedAt >= 1000000ull) PaceSpeed(nowUs);
+    }
+#endif
     if (g_trialDue && nowUs >= g_trialDue)
         TrialStep(nowUs);
     const u32 normalSecond = bothScreens && g_cfg.bottomFps && g_cfg.bottomFps < fpsNow ? g_cfg.bottomFps : fpsNow;
@@ -610,6 +636,13 @@ static u32 PollScreens(void)
     u64 wakeUs = nowUs + 20000u;
     if (g_paced)
         PaceUpdate(nowUs, fill);
+#if REC_OLD30 == 2
+    if (g_old30)
+    {
+        if (fill > g_peakFill) g_peakFill = fill;
+        if (g_paceWaiting > g_peakWait) g_peakWait = g_paceWaiting;
+    }
+#endif
     for (int sc = 0; sc < 2; sc++)
     {
         if (sc == 0 ? !g_cfg.top : !g_cfg.bottom)
@@ -650,6 +683,9 @@ static u32 PollScreens(void)
             t->swapUs = vb_swap_time(&t->vb, nowUs, t->precise);
             if (!modeChanged)
             {
+#if REC_OLD30 == 2
+                if (g_old30 && t->swaps && t->swapGapUs >= 25000) g_swStall[sc]++;
+#endif
                 if (!t->swaps++)
                     t->firstSwapUs = t->swapUs;
                 t->swapsUs = (u32)(t->swapUs - t->firstSwapUs);
@@ -769,6 +805,9 @@ static u32 PollScreens(void)
     g_lastPollUs = nowUs;
     if (g_old30)
         g_oldPolls++;
+#if REC_OLD30 == 2
+    if (g_old30) return POLL_REC_US;
+#endif
     /* a game faster than the recording: every poll, so its swaps' times are known (late captures) */
     for (int sc = 0; sc < 2; sc++)
         if ((sc == 0 ? g_cfg.top : g_cfg.bottom) && g_track[sc].hasCap && g_track[sc].swapGapUs < FAST_SWAP_US)
