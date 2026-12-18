@@ -594,6 +594,10 @@ static void StopRecording(const char *why, bool releaseFirst)
     }
     g_curRoot[0] = 0;
     g_curTight = false;
+    if (g_old30)
+        Log("old30: polls %lu, held fast %lu, pacer skips %lu/%lu (quiet second %lu), gaps >=50 ms %lu/%lu, >=100 ms %lu/%lu, max ms %lu/%lu",
+            g_oldPolls, g_extraPolls, g_paceSkips[0], g_paceSkips[1], g_stillSkips,
+            g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0] / 1000, g_gapMax[1] / 1000);
     C420hBenchEnd(seconds);
     if (g_testVar)
         IdleProbe("recording ends");

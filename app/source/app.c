@@ -149,6 +149,17 @@ void refresh(App *a, bool files)
         a->st = g_tourSt;
 #endif
     autostart_tick(a);
+    /* Recording errors survive returning to HOME. Report the last SD
+       failure once, even if the user only opens the app after the stop. */
+    static Result notified;
+    if (a->st.readable && a->cfg.guideSeen && a->st.lastError != notified) {
+        notified = a->st.lastError;
+        if (R_FAILED(notified) && (u32)notified != 0xE0000002u && (u32)notified != 0xE0000004u) {
+            char msg[256];
+            snprintf(msg, sizeof(msg), T(S_SDT_FAIL), (unsigned long)notified);
+            say_important(a, msg);
+        }
+    }
     if (a->st.replayOn && (a->st.replayError == REC_REPLAY_NO_SPACE || a->st.replayError == REC_REPLAY_WRITE_ERROR) &&
         !a->replayWarned) {
         a->replayWarned = true;
@@ -401,6 +412,7 @@ static char videoKey[24], videoValue[24];
    until the worker has persisted the value, then reloads the module. */
 void save_video_setting(App *a, const char *key, const char *value)
 {
+    app_log("setting: %s=%s (worker)", key, value);
     snprintf(videoKey, sizeof(videoKey), "%s", key);
     snprintf(videoValue, sizeof(videoValue), "%s", value);
     a->pending = ACT_CONFIG;

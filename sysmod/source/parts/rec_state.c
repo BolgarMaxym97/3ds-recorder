@@ -111,6 +111,9 @@ static u32    g_lastCodec;               /* the codec of the frame EncodeFrame j
 static u64    g_waitUs[2];               /* capture start to encode start, summed: the converter's lag */
 static u32    g_waitN[2];                /* frames in g_waitUs */
 static u32    g_waitMaxUs[2];
+static bool   g_old30;
+static u32    g_secondRepeats;   /* published by VideoStored, sampled by PollScreens */
+static u32    g_gap50[2], g_gap100[2], g_gapMax[2];   /* frame timestamps, microseconds */
 static bool   g_paced;                   /* the pacer (PaceUpdate) instead of the throttle steps */
 static u32    g_abNext, g_abVariant;
 /* throttled bottom screen: 2 captures in every 3 (both screens; 1: 1 in 2). In Mario Kart 7 (O3DS

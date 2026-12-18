@@ -25,6 +25,7 @@ static bool IsNew3ds(void);
 static void LoadConfig(void)
 {
     g_cfgKeys = 0;
+    g_cfg.old30 = REC_OLD30 != 0;
     ledcfg_defaults(g_cfg.ledEv, (int)g_cfg.led);   /* (no file: 1.7's lights) */
     FILE *f = fopen(CONFIG_SD, "r");
     if (!f)
@@ -154,6 +155,8 @@ static void LoadConfig(void)
         }
         else if (strcasecmp(p, "o3ds_core") == 0)
             g_cfg.o3dsCore = strcmp(v, "0") == 0 ? 0 : strcmp(v, "1") == 0 ? 1 : -1;
+        else if (strcasecmp(p, "old30") == 0)
+            g_cfg.old30 = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "o3ds_dual") == 0)
             g_cfg.o3dsDual = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "axi_qos") == 0)

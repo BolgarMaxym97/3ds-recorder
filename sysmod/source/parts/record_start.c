@@ -281,7 +281,13 @@ static bool StartRecordingAs(bool replay)
     g_fpsRaised = 0;
     g_fpsGoodSince = 0;
     g_fpsUpUs = FPS_UP_US;
-    g_lastPollUs = 0;
+    g_lastPollUs = g_fastUntil = 0;
+    g_old30 = old30_enabled(g_cfg.old30 && !g_cfg.abTest && !dual, g_isNew3ds || isN3ds,
+                            replay, g_c420On, g_cfg.fps);
+    TrialStart();
+    g_oldPolls = g_extraPolls = g_stillSkips = g_secondRepeats = 0;
+    for (int sc = 0; sc < 2; sc++)
+        g_gapMax[sc] = g_gap50[sc] = g_gap100[sc] = g_paceSkips[sc] = 0;
     g_aq = !g_cfg.audio ? NULL : g_inPlg ? plgAq : aqFirst ? aqFirst : BigAlloc(g_aqCap * sizeof(AudioItem));
     g_audioReserve = g_aq != NULL;
     g_aqHead = g_aqTail = 0;

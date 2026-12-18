@@ -36,6 +36,7 @@
 #include "autostart.h"
 #include "front.h"
 #include "write_check.h"
+#include "old30.h"
 #include "plgring.h"
 #include "appletguard.h"
 #include "ledcfg.h"
@@ -218,6 +219,7 @@ typedef struct {
     u16 audioPollUs;    /* audio_poll_us=N (a test, not in the app): the audio thread's period, 500-5000; 0 default */
     s8 o3dsCore;        /* o3ds_core=0 or 1 (a test, not in the app): the Old 3DS converter always on that core; -1 auto */
     s32 axiQos;         /* axi_qos=<hex> (a test, not in the app): GSPGPU SetAxiConfigQoSMode at a recording's start; -1 none */
+    bool old30;         /* old30=off restores the previous scheduler in the trial build */
     bool o3dsDual;      /* o3ds_dual=on (a test, not in the app): both converters at once on an Old 3DS. Off:
                            MK7 29.6 / 28.3 fps on one (the game's core, .cores), 29.4 / 21.9 on both (2026-12-01) */
     u32 sdLimitKb;   /* sd_limit_kb=N (not in the app, a test): the card takes at most N KB/s, as a slow one would */

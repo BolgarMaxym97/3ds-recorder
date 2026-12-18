@@ -71,3 +71,4 @@ tests/host/test_logq
 tools/smooth/node_modules/
 
 tests/host/test_write_check
+tests/host/test_old30

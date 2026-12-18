@@ -58,6 +58,25 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
     /* the record's time in 64 bits: it is not later than now, and less than a wrap earlier */
     const u64 now = TicksToUs64(Ticks() - g_recStartTick);
     const u64 us = now - (u32)((u32)now - h->timeUs);
+    if (g_old30)
+    {
+        if (g_hasFrame[sc] && us > g_storedUs[sc])
+        {
+            const u32 gap = (u32)(us - g_storedUs[sc]);
+            g_gap50[sc] += gap >= 50000;
+            g_gap100[sc] += gap >= 100000;
+            if (gap > g_gapMax[sc])
+                g_gapMax[sc] = gap;
+        }
+        if (sc == SecondScreen())
+        {
+            /* Both full screens need exactly two zero runs in XR32. A
+               literal takes at least six bytes. Never guess by address. */
+            const bool same = h->magic == R3D_MAGIC_YFRAME && h->len == 4 && !(h->screen & R3D_SCREEN_KEY);
+            const u32 n = __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_secondRepeats, old30_repeat_count(n, same), __ATOMIC_RELAXED);
+        }
+    }
     g_storedUs[sc] = us;
     g_hasFrame[sc] = true;
     g_lastFmt[sc] = h->srcFormat;
