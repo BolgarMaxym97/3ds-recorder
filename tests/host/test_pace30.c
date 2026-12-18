@@ -55,10 +55,22 @@ int main(void)
     assert(!pace_game_wins(game,sys));
     TrialStart();
     assert(!g_trialDue && !g_compare);
-    clockUs=1;
+    clockUs=120000000ull; /* already running for two minutes */
     IdleBegin(false,42);
     while (!IdleFinished()) clockUs+=2000;
     assert(g_refHz==60 && !g_idleTest.late);
+    const u64 mk7 = 0x0004000000030700ull;
+    assert(IdleTakeStart(42,mk7) && !g_idleTest.start);
+    assert(!IdleTakeStart(42,mk7));
+    IdleBegin(false,42);
+    clockUs+=8000000;
+    assert(!IdleTakeStart(42,mk7));
+    IdleBegin(false,42);
+    clockUs+=6000000;
+    assert(!IdleTakeStart(43,mk7));
+    IdleBegin(false,42);
+    clockUs+=6000000;
+    assert(!IdleTakeStart(42,0));
     g_old30=true;
     TrialStart();
     assert(g_compare && g_trialDue==17000000);
@@ -86,5 +98,6 @@ int main(void)
     assert(rechecks==1);
     IdleBegin(true,42);
     while (!IdleFinished()) clockUs+=2000;
+    assert(!IdleTakeStart(42,mk7) && !g_idleTest.start);
     puts("test_pace30: ok");
 }

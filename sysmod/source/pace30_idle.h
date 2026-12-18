@@ -45,3 +45,15 @@ static bool IdleFinished(void)
         g_idleTest.stalls[0], g_idleTest.stalls[1], g_idleTest.late, g_idleTest.polls, g_refHz);
     return true;
 }
+
+/* Validate against the original tick before consuming the pending start.
+   A cleared timestamp would turn the elapsed time into console uptime. */
+static bool IdleTakeStart(u32 pid, u64 title)
+{
+    const u64 start = g_idleTest.start;
+    const u64 elapsed = TicksToUs64(Ticks() - start);
+    const bool ok = start && !g_idleTest.after && pid && pid == g_idleTest.pid &&
+                    elapsed >= 6000000ull && elapsed < 8000000ull && title == 0x0004000000030700ull;
+    g_idleTest.start = 0;
+    return ok;
+}

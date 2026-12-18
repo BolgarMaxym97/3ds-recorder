@@ -1160,10 +1160,14 @@ int main(void)
                 svcSleepThread(POLL_REC_US * 1000ull);
                 continue;
             }
-            g_idleTest.start = 0;
-            measured = !g_idleTest.after && g_idleTest.pid && ApplicationPid() == g_idleTest.pid &&
-                       Ticks() - g_idleTest.start < 8ull * SYSCLOCK_ARM11 &&
-                       ApplicationTid() == 0x0004000000030700ull;
+            const bool before = !g_idleTest.after;
+            const u32 pid = before ? ApplicationPid() : 0;
+            measured = IdleTakeStart(pid, before ? ApplicationTid() : 0);
+            if (before && !measured)
+            {
+                Log("pace30 start cancelled: process changed or timeout (pid %lu -> %lu)", g_idleTest.pid, pid);
+                LED_SIGNAL(LED_EV_ERROR);
+            }
             toggle = measured;
         }
         if (toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen && !g_trialComplete &&
@@ -1172,6 +1176,7 @@ int main(void)
             g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && g_convCount == 2 &&
             ApplicationTid() == 0x0004000000030700ull)
         {
+            LED_SIGNAL(LED_EV_READY);
             IdleBegin(false, ApplicationPid());
             continue;
         }
