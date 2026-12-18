@@ -69,3 +69,5 @@ tests/host/test_logq
 
 # Smooth 60: the runtime the Pages workflow installs (tools/smooth/package-lock.json)
 tools/smooth/node_modules/
+
+tests/host/test_write_check

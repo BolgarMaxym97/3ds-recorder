@@ -118,6 +118,7 @@ static void WriteEnd(void)
         return;
     u32 done = 0;
     g_writeRc = FSFILE_Write(g_file, &done, g_written, &end, sizeof(end), FS_WRITE_FLUSH);
+    g_writeRc = checked_write(g_writeRc, done, sizeof(end));
     g_written += done;
 }
 
@@ -558,21 +559,24 @@ static void StopRecording(const char *why, bool releaseFirst)
         FormatName(name, sizeof(name), g_recStartMs + 1000ull * ++later);
     char path[96];
     snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
-    FSFILE_SetSize(g_file, g_written);
-    FSFILE_Close(g_file);
+    const Result trimRc = FSFILE_SetSize(g_file, g_written);
+    const Result closeRc = FSFILE_Close(g_file);
+    if (R_SUCCEEDED(g_writeRc))
+        g_writeRc = R_FAILED(trimRc) ? trimRc : closeRc;
     g_file = 0;
-    rn = FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path));
+    rn = g_written ? FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path))
+                   : (Result)0xE0000006;
     /* the name taken (two recordings in one second, the clock set back): a second later, up to 9
        (the same yyyymmdd_hhmmss.r3d form the app and the joins know), else the next file made over
        NEXT_FS would take this recording with it */
-    for (u32 i = later + 1; R_FAILED(rn) && i < 10 + later; i++)
+    for (u32 i = later + 1; g_written && R_FAILED(rn) && i < 10 + later; i++)
     {
         FormatName(name, sizeof(name), g_recStartMs + 1000ull * i);
         snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
         rn = FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path));
     }
     CloseInfo();   /* saved: nothing to recover */
-    if (R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
+    if (R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
     {
         g_savedOk = true;
         if (g_curRoot[0] && strcmp(g_curRoot, name) != 0)
@@ -593,10 +597,10 @@ static void StopRecording(const char *why, bool releaseFirst)
     C420hBenchEnd(seconds);
     if (g_testVar)
         IdleProbe("recording ends");
-    Log("recording saved: %s, %lu s, %llu KB, frames %lu + %lu, dropped %lu, throttled %lu, ring max %lu KB, "
+    Log("recording %s: %s, %lu s, %llu KB, frames %lu + %lu, dropped %lu, throttled %lu, ring max %lu KB, "
         "file grown %lu times (max %lu ms), audio frames %lu (ring full %lu, queue full %lu, still-writing polls %lu, both-changed %lu, poll gap max %lu us, gaps > 4 ms %lu), "
         "DSP snapshots %lu, DSP off polls %lu, DSP cache rc %08lX, write rc %08lX, rename rc %08lX, reason: %s",
-        name, seconds, g_written / KB, g_shared.framesTop, g_shared.framesBot, g_dropped, g_throttled,
+        g_savedOk ? "saved" : "failed", name, seconds, g_written / KB, g_shared.framesTop, g_shared.framesBot, g_dropped, g_throttled,
         g_ringMax / KB, g_growCount, g_growMaxMs, g_audioFrames, g_audioDropped, g_audioQueueFull, g_audioUnstable, g_audioBoth, g_audioMaxGapUs, g_audioGapsOver4ms,
         g_dspSnaps, g_dspOffPolls, (u32)g_dspCacheRc, (u32)g_writeRc, (u32)rn, why);
     if (g_cfg.audio)
@@ -664,12 +668,14 @@ static void StopRecording(const char *why, bool releaseFirst)
     LogDrops();
     Log("battery %u%% -> %u%% (%lu -> %lu mV%s) in %lu s", g_batStart.pct, batEnd.pct, g_batStart.mv, batEnd.mv,
         g_batStart.charger || batEnd.charger ? ", ON THE CHARGER" : "", seconds);
-    LogMemory("recording stopped");
     CoresFlush();
     CpuBoost(false);
     SetBoost(false, "recording stopped");
-    snprintf((char *)g_shared.lastFile, sizeof(g_shared.lastFile), "%s", name);
-    g_shared.files++;
+    if (g_savedOk)
+    {
+        snprintf((char *)g_shared.lastFile, sizeof(g_shared.lastFile), "%s", name);
+        g_shared.files++;
+    }
     if (R_FAILED(g_writeRc) || R_FAILED(rn))
         g_shared.lastError = R_FAILED(g_writeRc) ? g_writeRc : rn;
 

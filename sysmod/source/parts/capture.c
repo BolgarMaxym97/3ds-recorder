@@ -469,12 +469,13 @@ static void FpsStepDown(u64 nowUs)
         const u64 up = g_fpsUpUs ? g_fpsUpUs : FPS_UP_US;
         g_fpsUpUs = up * 2u < FPS_UP_MAX_US ? up * 2u : FPS_UP_MAX_US;
     }
+    const u32 cutBeforeStep = g_paceCut;
     g_paceCut = 0;
     g_fpsBadSince = 0;
     g_fpsDrops = g_dropped;
     if (logIt)
         Log("fps lowered to %lu (from %lu) at %lu s: the card or the converter was behind (pacer cut %lu, %lu dropped)",
-            g_fpsCap, from, (u32)(nowUs / 1000000u), g_paceCut, g_dropped);
+            g_fpsCap, from, (u32)(nowUs / 1000000u), cutBeforeStep, g_dropped);
 }
 
 static u32 PaceRate(int sc)

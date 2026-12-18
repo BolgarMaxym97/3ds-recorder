@@ -35,6 +35,7 @@
 #include "shared.h"
 #include "autostart.h"
 #include "front.h"
+#include "write_check.h"
 #include "plgring.h"
 #include "appletguard.h"
 #include "ledcfg.h"
@@ -1118,7 +1119,7 @@ int main(void)
             }
             if (why)
                 StopRecording(why, false);
-            if (goOn && !StartRecording()) /* ~1-2 s between the two files */
+            if (goOn && g_savedOk && !StartRecording()) /* ~1-2 s between the two files */
                 LED_SIGNAL(LED_EV_ERROR);
             if (cmd == REC_CMD_EXIT)
                 break;

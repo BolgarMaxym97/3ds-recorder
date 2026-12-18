@@ -3,6 +3,7 @@
 #include "rec_paths.h"
 #include "recorder.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,26 +16,39 @@ static const char DEFAULTS[] = REC_CONFIG_DEFAULTS;
 
 #define MAX_FILE 4096
 
-/* The settings are read and written on the UI thread: a card kept busy by the module (its 1 GB file)
-   held the UI still for seconds (D1 2026-12-11). Slow calls are logged, to see whether these are
-   what still holds it now that app.log goes through a queue. */
+/* The app is the only editor during a session. Keep the complete text, including
+   unknown keys and comments. The settings worker runs with UI input suspended. */
+static char cached[MAX_FILE];
+static size_t cachedLen;
+static bool readFailed;
 #define SLOW_MS 500
 static void NoteSlow(const char *what, u64 t0)
 {
     const u64 ms = osGetTime() - t0;
     if (ms >= SLOW_MS && ms < 600000)
-        app_log("config: %s took %llu ms (UI thread, the card busy)", what, (unsigned long long)ms);
+        app_log("config: %s took %llu ms (SD busy)", what, (unsigned long long)ms);
 }
 
 static size_t ReadAll(char *buf, size_t cap)
 {
+    if (cachedLen && cachedLen < cap) {
+        memcpy(buf, cached, cachedLen + 1);
+        return cachedLen;
+    }
     const u64 t0 = osGetTime();
     FILE *f = fopen(CONFIG_PATH, "r");
-    if (!f)
+    if (!f) {
+        readFailed = errno != ENOENT;
         return 0;
+    }
     size_t n = fread(buf, 1, cap - 1, f);
+    readFailed = (n == cap - 1 && fgetc(f) != EOF) || ferror(f);
     fclose(f);
     buf[n] = 0;
+    if (!readFailed) {
+        memcpy(cached, buf, n + 1);
+        cachedLen = n;
+    }
     NoteSlow("read", t0);
     return n;
 }
@@ -195,6 +209,8 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
 {
     static char in[MAX_FILE], out[MAX_FILE + 512];
     size_t n = ReadAll(in, sizeof(in));
+    if (readFailed)
+        return false;   /* never rewrite a truncated or unreadable config */
     if (!n) {
         mkdir("sdmc:/3ds", 0777);
         mkdir(REC_SDMC(REC_PATH_DIR), 0777);
@@ -233,21 +249,28 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
                 out[o++] = '\n';
             put_kv(out, sizeof(out), &o, keys[i], values[i]);
         }
-    if (o > sizeof(out) - 1)
-        o = sizeof(out) - 1;
+    if (o >= MAX_FILE)
+        return false;
     /* Over the old bytes, then cut to the new length: never "w", which empties the file first. On an
        Old 3DS the system (Process9) crashed twice while LED Studio wrote it a few times a second,
        and left the file empty: every setting gone, and launch on startup with them. */
     const u64 t0 = osGetTime();
     FILE *f = fopen(CONFIG_PATH, "r+");
-    if (!f)
+    if (!f && errno == ENOENT)
         f = fopen(CONFIG_PATH, "w");
     if (!f)
         return false;
     bool ok = fwrite(out, 1, o, f) == o && fflush(f) == 0;
     if (ok)   /* (the file may be longer than what was read: MAX_FILE) */
         ok = ftruncate(fileno(f), (off_t)o) == 0;
-    fclose(f);
+    if (fclose(f))
+        ok = false;
+    cachedLen = 0;
+    if (ok) {
+        memcpy(cached, out, o);
+        cached[o] = 0;
+        cachedLen = o;
+    }
     NoteSlow("write", t0);
     return ok;
 }

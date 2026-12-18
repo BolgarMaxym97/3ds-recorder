@@ -34,7 +34,7 @@ typedef struct {
 } Rect;
 
 /* blocking actions, run by the worker thread (run_pending) */
-enum { ACT_NONE, ACT_START, ACT_STOP, ACT_UNINSTALL };
+enum { ACT_NONE, ACT_START, ACT_STOP, ACT_UNINSTALL, ACT_CONFIG };
 
 #define LED_SAVE_FRAMES 45   /* LED Studio saves this long after the last change (led_flush) */
 
@@ -142,6 +142,7 @@ void draw_firstrun_bottom(App *a);
 /* scr_settings.c */
 u32 replay_need_mb(int sec);
 Rect set_row(int i);
+void save_video_setting(App *a, const char *key, const char *value);
 void apply_setting(App *a, const char *key, const char *value);
 void apply_settings(App *a, const char *const *keys, const char *const *values, int n);
 const char *replay_len_label(int sec, char *buf, size_t cap);

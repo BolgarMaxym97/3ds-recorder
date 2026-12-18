@@ -304,6 +304,7 @@ static bool StartRecordingAs(bool replay)
     if (!replay)
         g_preFile = 0;
     const bool prepared = g_file != 0;
+    u64 initial = 0;
     if (replay)
     {
         if (R_FAILED(FSUSER_OpenFile(&g_file, g_sd, fsMakePath(PATH_ASCII, REPLAY_FS[g_rpCur]), FS_OPEN_WRITE, 0)))
@@ -326,10 +327,21 @@ static bool StartRecordingAs(bool replay)
             Log("start refused: cannot create %s", NEXT_FS);
             return false;
         }
-        FSFILE_SetSize(g_file, FIRST_ALLOC);
+        initial = (u64)first_file_mb(sdFree, MIN_SD_FREE_MB, FIRST_ALLOC / MB) * MB;
+        const Result rc = initial ? FSFILE_SetSize(g_file, initial) : (Result)0xE0000001;
+        if (R_FAILED(rc))
+        {
+            FSFILE_Close(g_file);
+            g_file = 0;
+            FSUSER_DeleteFile(g_sd, p);
+            BigFreeAll();
+            g_shared.lastError = rc;
+            Log("start refused: cannot allocate %lu MB, SD free %lu MB, rc %08lX", (u32)(initial / MB), sdFree, (u32)rc);
+            return false;
+        }
     }
     g_stT[3] = Ticks();
-    g_allocated = replay ? REPLAY_FILE_BYTES : takenSize ? takenSize : prepared ? g_prepReached : FIRST_ALLOC;
+    g_allocated = replay ? REPLAY_FILE_BYTES : takenSize ? takenSize : prepared ? g_prepReached : initial;
     g_replay = replay;
     if (replay)
         g_replaySecNow = g_cfg.replaySec;   /* the files were made for this length (ReplayPrepMain) */
@@ -435,7 +447,6 @@ static bool StartRecordingAs(bool replay)
             g_curRoot[0] = 0;
         g_pauseRoot[0] = 0;
         g_clipRoot[0] = 0;
-        LogMemory("recording started");
     }
     if (g_testVar)
     {

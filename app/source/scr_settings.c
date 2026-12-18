@@ -225,24 +225,24 @@ static void choose(App *a, int row, int opt)
         if (FPS_VALUE[opt] != a->cfg.fps) {
             char v[8];
             snprintf(v, sizeof(v), "%d", FPS_VALUE[opt]);
-            apply_setting(a, "fps", v);
+            save_video_setting(a, "fps", v);
         }
         break;
     case ROW_SCREENS:
         if (opt != a->cfg.screens) {
             static const char *const V[3] = {"both", "top", "bottom"};
-            apply_setting(a, "screens", V[opt]);
+            save_video_setting(a, "screens", V[opt]);
         }
         break;
     case ROW_SHOT_SCREENS:
         if (opt != a->cfg.shotScreens) {
             static const char *const V[3] = {"both", "top", "bottom"};
-            apply_setting(a, "screenshot_screens", V[opt]);
+            save_video_setting(a, "screenshot_screens", V[opt]);
         }
         break;
     case ROW_QUALITY:
         if ((opt == 1) != a->cfg.lossless)
-            apply_setting(a, "quality", opt == 1 ? "lossless" : "auto");
+            save_video_setting(a, "quality", opt == 1 ? "lossless" : "auto");
         break;
     case ROW_LED: {
         static const char *const V[3] = {"pulse", "solid", "off"};
@@ -261,7 +261,7 @@ static void choose(App *a, int row, int opt)
         if (!bottom_fps_on(a))
             say(a, T(S_MSG_MAIN_BOTH));
         else if ((opt == 1) != a->cfg.mainBottom)
-            apply_setting(a, "main_screen", opt == 1 ? "bottom" : "top");
+            save_video_setting(a, "main_screen", opt == 1 ? "bottom" : "top");
         break;
     }
 }
@@ -304,7 +304,7 @@ static void step_bottom_fps(App *a, int dir, bool wrap)
     } while (BOTTOM_FPS[i] && BOTTOM_FPS[i] >= a->cfg.fps);
     char v[8];
     snprintf(v, sizeof(v), "%d", BOTTOM_FPS[i]);
-    apply_setting(a, "bottom_fps", v);
+    save_video_setting(a, "bottom_fps", v);
 }
 
 /* Launch On Startup: the module sets it up when it reads the setting; its answer comes through

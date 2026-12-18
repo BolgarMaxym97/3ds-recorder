@@ -39,8 +39,11 @@ static void WriterMain(void *arg)
             if (!g_replay && g_written + g_block > g_allocated)
             {
                 const u64 t0 = osGetTime();
-                g_allocated += CHUNK_ALLOC;
-                FSFILE_SetSize(g_file, g_allocated);
+                const u64 next = g_allocated + CHUNK_ALLOC;
+                g_writeRc = FSFILE_SetSize(g_file, next);
+                if (R_FAILED(g_writeRc))
+                    continue;   /* no write into space that was never reserved */
+                g_allocated = next;
                 const u32 ms = (u32)(osGetTime() - t0);
                 g_growCount++;
                 if (ms > g_growMaxMs)
@@ -50,6 +53,7 @@ static void WriterMain(void *arg)
             const u32 grow0 = g_growing, growSteps0 = g_growSteps;
             const u64 w0 = Ticks();
             g_writeRc = FSFILE_Write(g_file, &done, FileOffset(g_written), g_ring + (g_r % g_ringSize), g_block, g_writeFlags);
+            g_writeRc = checked_write(g_writeRc, done, g_block);
             g_written += done;
             if (g_cfg.sdLimitKb)
             {
@@ -105,8 +109,7 @@ static void WriterFlushTail(void)
         u32 done = 0;
         g_writeRc = FSFILE_Write(g_file, &done, FileOffset(g_written), g_ring + pos, (u32)n, FS_WRITE_FLUSH);
         g_written += done;
-        if (done != n && R_SUCCEEDED(g_writeRc))
-            g_writeRc = (Result)0xE0000006;   /* a short write: the card is full */
+        g_writeRc = checked_write(g_writeRc, done, (u32)n);
         g_r += n;
     }
     g_r = g_w;
