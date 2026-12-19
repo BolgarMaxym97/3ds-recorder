@@ -125,6 +125,8 @@ static void NoteEnd(u32 us)
 static bool   g_old30;
 #if REC_OLD30 == 2
 #include "pace30.h"
+static bool g_bgrPair;
+static u32 g_noSlotByScreen[2], g_ringByScreen[2], g_maxBusy[2], g_quietCuts;
 static u32 g_dmaPeak[2], g_readyPeak[2], g_readySlow[2], g_stale[2], g_refHeld;
 static volatile u32 g_pairs, g_sdBusyMs, g_dspHoles;
 static u32 g_dspPrevious;
@@ -213,6 +215,12 @@ static void Drop(int kind, int screen, Result rc)
     const u32 nowUs = TicksToUs(Ticks() - g_recStartTick);
     LightLock_Lock(&g_dropLock);
     g_drops[kind]++;
+#if REC_OLD30 == 2
+    if ((unsigned)screen < 2) {
+        g_noSlotByScreen[screen] += kind == DROP_NO_SLOT;
+        g_ringByScreen[screen] += kind == DROP_RING;
+    }
+#endif
     if (kind <= DROP_DMA_ERROR || kind == DROP_DMA_LIMIT)
         g_dropped++;
     DropBurst *b = NULL;

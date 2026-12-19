@@ -338,6 +338,12 @@ static CapResult Capture(int sc, u32 pa, u32 fmt, u32 stride, u32 timeUs, bool i
     slot->packed = 0;
     slot->startTick = Ticks();
     __atomic_store_n(&slot->state, 1, __ATOMIC_RELEASE);
+#if REC_OLD30 == 2
+    if (g_bottomDelta && g_maxBusy[sc] < g_slotCount[sc]) {
+        const u32 occupied = BusySlots(sc);
+        if (occupied > g_maxBusy[sc]) g_maxBusy[sc] = occupied;
+    }
+#endif
     if (running + 1 > g_dmaMaxRunning)
         g_dmaMaxRunning = running + 1;
     LightEvent_Signal(&g_convEvent);
@@ -562,7 +568,13 @@ static void PaceUpdate(u64 nowUs, u32 fill)
         }
     }
 #endif
-    const s32 step = pct > 80u ? 48 : pct > 65u ? 24 : pct > 45u && rising ? 12 : pct < 30u ? -12 : pct < 50u && !rising ? -4 : 0;
+    s32 step = pct > 80u ? 48 : pct > 65u ? 24 : pct > 45u && rising ? 12 : pct < 30u ? -12 : pct < 50u && !rising ? -4 : 0;
+#if REC_OLD30 == 2
+    if (g_bottomDelta && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps) {
+        const u32 wait = (u32)((nowUs - g_cardProgressUs) / 1000u);
+        step = compact_step(pct, rising, wait, g_paceCut);
+    }
+#endif
     const s32 cut = (s32)g_paceCut + step;
     g_paceCut = cut < 0 ? 0u : cut > (s32)PACE_CUT_MAX ? PACE_CUT_MAX : (u32)cut;
     if (g_paceCut > g_paceCutMax)
@@ -592,6 +604,14 @@ static bool PaceTake(int sc)
 {
     u32 rate = PaceRate(sc);
 #if REC_OLD30 == 2
+    /* Only thin exact XR32 repeats under load. A changed frame restores
+       normal cadence; never assume that a reused buffer is unchanged. */
+    if (g_bottomDelta && sc == 1 && sc == SecondScreen() && g_cfg.top && !g_cfg.bottomFps &&
+        g_paceCut && rate > 128 && __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED) >= 20) {
+        if (g_paceAcc[sc] + 128 < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
+            ++g_quietCuts;
+        rate = 128;
+    }
     if (sc == SecondScreen() && g_cardCap < rate) {
         if (g_paceAcc[sc] + g_cardCap < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
             g_cardSkips++;
@@ -847,7 +867,7 @@ static u32 PollScreens(void)
         {
             if (!lowBottom && !PaceTake(sc))
             {
-                if (g_old30)
+                if (g_old30 || g_bottomDelta)
                     g_paceSkips[sc]++;
                 g_throttled++;
                 continue;

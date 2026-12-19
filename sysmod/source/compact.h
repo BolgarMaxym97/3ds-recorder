@@ -2,20 +2,40 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Keep all DMA slots and the mirrored ring. Reserve the bottom reference
-   only if the remaining heap also holds 384 stereo blocks (~1.88 s). */
+/* Default: 384 stereo blocks (~1.88 s). Two bottom BGR8 slots
+   instead of one cost 152 KiB. Allow that trade only on a measured
+   system-core profile, with ~740 ms of audio and the full mirror. */
+#define COMPACT_BGR_QUEUE 152u
 #define COMPACT_QUEUE 384u
 #define COMPACT_REF (320u * 240u * 2u)
-static inline bool compact_fits(uint32_t left, uint32_t item, bool audio, uint32_t ring)
+static inline bool compact_budget(uint32_t left, uint32_t item, bool audio, uint32_t ring, uint32_t queue)
 {
     uint32_t ref = (COMPACT_REF + 4095u) & ~4095u;
     if (left < ring || left - ring < ref) return false;
-    return !audio || (item && COMPACT_QUEUE <= ((left - ring - ref) & ~4095u) / item);
+    return !audio || (item && queue && queue <= ((left - ring - ref) & ~4095u) / item);
+}
+
+static inline bool compact_fits(uint32_t left, uint32_t item, bool audio, uint32_t ring)
+{
+    return compact_budget(left, item, audio, ring, COMPACT_QUEUE);
+}
+
+/* Only repay a throttle after the writer actually drains the queue.
+   Avoid overreacting to the normal sawtooth of 128 KiB block writes. */
+static inline int compact_step(unsigned fill, bool rising, unsigned blocked, unsigned cut)
+{
+    if (fill > 80) return 48;
+    if (fill > 65) return 24;
+    if (fill > 45 && rising && blocked >= 16) return 12;
+    if (fill < 26 && !blocked && cut >= 24) return -24;
+    if (fill < 30) return -12;
+    if (fill < 50 && !rising) return -4;
+    return 0;
 }
 
 /* A C420 frame is independent. XR32 must restart with a key after it.
    Avoid a large new key on a busy card, or for only one quiet frame. */
-typedef struct { uint32_t calm, cooldown, switches, bytes, frames, keys, rejected; } Compact;
+typedef struct { uint32_t calm, quiet, cooldown, switches, bytes, frames, keys, rejected; } Compact;
 static inline bool compact_delta(Compact *c, bool tracking, unsigned change, bool tight, bool busy)
 {
     if (c->cooldown) { c->cooldown--; return false; }
@@ -27,6 +47,17 @@ static inline bool compact_delta(Compact *c, bool tracking, unsigned change, boo
     if (busy || change > 10) { c->calm = 0; return false; }
     if (c->calm < 5) c->calm++;
     return c->calm >= 5;
+}
+
+/* Some BGR8 menus alternate motion with long static displays. Allow
+   an earlier key after three clean samples. Always encode the full
+   pixels: the sample is only a codec hint, never a repeat decision. */
+static inline bool compact_bgr(Compact *c, bool tracking, unsigned change, bool tight, bool busy)
+{
+    if (tracking || change || tight || busy || c->cooldown) c->quiet = 0;
+    else if (c->quiet < 3) ++c->quiet;
+    if (c->quiet == 3) c->calm = 4;
+    return compact_delta(c, tracking, change, tight, busy);
 }
 
 static inline void compact_result(Compact *c, unsigned bytes, bool key)

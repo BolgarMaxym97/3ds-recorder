@@ -350,6 +350,9 @@ static void StopRecording(const char *why, bool releaseFirst)
 {
     ShotTick(releaseFirst || g_shutdownSeen ? SHOT_ABORT : SHOT_FINISH);   /* (going down: the recording's file first) */   /* the slots a screenshot holds are the recording's (HOME: at once) */
     g_savedOk = false;
+#if REC_OLD30 == 2
+    const u32 slotsAtStop[2] = {g_slotCount[0], g_slotCount[1]};
+#endif
     const bool replay = g_replay, saveClip = g_replay && g_saveClip;
     const u64 endUs = TicksToUs64(Ticks() - g_recStartTick);
     g_saveClip = false;
@@ -636,6 +639,10 @@ static void StopRecording(const char *why, bool releaseFirst)
         TicksToUs(afterClose-afterTrim), TicksToUs(afterRename-afterClose), g_io.slow, g_io.worstAt,
         g_io.worstKB, g_io.growAt, g_io.early, (unsigned)g_io.pairSlow);
 #if REC_OLD30 == 2
+    Log("capture218 bgrPair=%u slots=%lu/%lu peakBusy=%lu/%lu noSlot=%lu/%lu ring=%lu/%lu pace=%lu/%lu quiet=%lu",
+        (unsigned)g_bgrPair, slotsAtStop[0], slotsAtStop[1], g_maxBusy[0], g_maxBusy[1],
+        g_noSlotByScreen[0], g_noSlotByScreen[1], g_ringByScreen[0], g_ringByScreen[1],
+        g_paceSkips[0], g_paceSkips[1], g_quietCuts);
     Log("queue217 dmaObservedUs=%lu/%lu readyUs=%lu/%lu ready50=%lu/%lu stale=%lu/%lu heldRef=%lu",
         g_dmaPeak[0], g_dmaPeak[1], g_readyPeak[0], g_readyPeak[1], g_readySlow[0], g_readySlow[1],
         g_stale[0], g_stale[1], g_refHeld);

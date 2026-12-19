@@ -351,6 +351,7 @@ void __ctru_exit(int rc)
 #include "parts/config.c"
 #include "parts/bigmem.c"
 #include "parts/rec_state.c"
+#include "reserve.h"
 #include "parts/files.c"
 #include "parts/writer.c"
 #include "parts/encode.c"
@@ -367,11 +368,16 @@ void __ctru_exit(int rc)
 #include "parts/mic.c"
 #include "parts/recovery.c"
 #include "parts/plugmem.c"
+#if REC_OLD30 == 2
+#include "parts/reserve.c"
+#endif
 #include "parts/record_start.c"
 #include "parts/record_stop.c"
 #include "parts/loop_helpers.c"
 #if REC_OLD30 == 2
 #include "pace30_idle.h"
+static u32 g_liteTrialPid;
+static bool g_litePost;
 #endif
 
 int main(void)
@@ -1139,13 +1145,15 @@ int main(void)
             else if (g_sdStop)
                 why = "SD reserve reached";
 #if REC_OLD30 == 2
-            const bool post = toggle && g_compare && g_trialComplete && !g_cfg.replay && !g_shutdownSeen;
+            const bool post = toggle && ((g_compare && g_trialComplete) || g_litePost) &&
+                              !g_cfg.replay && !g_shutdownSeen;
+            if (why) g_litePost = false;
 #endif
             if (why)
                 StopRecording(why, false);
 #if REC_OLD30 == 2
             if (post && g_savedOk && !lidClosed)
-                IdleBegin(true, ApplicationPid());
+                IdleBegin(true, ApplicationPid(), ApplicationTid());
 #endif
             if (goOn && g_savedOk && !StartRecording()) /* ~1-2 s between the two files */
                 LED_SIGNAL(LED_EV_ERROR);
@@ -1185,12 +1193,17 @@ int main(void)
         if (toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen && !g_trialComplete &&
             old30_enabled(g_cfg.old30, g_isNew3ds || IsNew3ds(), g_cfg.replay, !g_cfg.lossless, g_cfg.fps) &&
             !g_cfg.abTest && !g_cfg.audioDebug && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0 && g_cfg.c420 != 0 &&
-            g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && g_convCount == 2 &&
-            ApplicationTid() == 0x0004000000030700ull)
+            g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && g_convCount == 2)
         {
-            LED_SIGNAL(LED_EV_READY);
-            IdleBegin(false, ApplicationPid());
-            continue;
+            const u64 tid = ApplicationTid();
+            const u32 pid = ApplicationPid();
+            const bool extended = g_plgTid && (u32)tid == g_plgTid && pid && pid != g_liteTrialPid &&
+                (tid == 0x00040000001B5100ull || tid == 0x00040000000EE000ull);
+            if (tid == 0x0004000000030700ull || extended) {
+                LED_SIGNAL(LED_EV_READY);
+                IdleBegin(false, pid, tid);
+                continue;
+            }
         }
         if (!measured) g_refHz = 0;
         g_manualRace = measured;
@@ -1200,6 +1213,8 @@ int main(void)
             if (!StartRecording())
                 LED_SIGNAL(LED_EV_ERROR);
 #if REC_OLD30 == 2
+            g_litePost = measured && g_recording && g_inPlg && !g_replay;
+            if (g_litePost) g_liteTrialPid = g_idleTest.pid;
             g_manualRace = false;
 #endif
             continue;
@@ -1251,7 +1266,7 @@ int main(void)
             const Result closed = FSFILE_Close(h);
             inherited = systemEnd && !g_powerOffSeen && g_order.tid && !g_order.skip &&
                         g_order.done && R_SUCCEEDED(g_order.rc) && R_SUCCEEDED(closed) &&
-                        g_prepReached >= FIRST_ALLOC;
+                        reserve_partial(g_prepReached, REC_OLD30 == 2 && !g_cfg.replay);
         }
     }
     if (!g_recoveryPending) {

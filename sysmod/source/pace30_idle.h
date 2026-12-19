@@ -1,16 +1,17 @@
-/* No DMA, writer or audio started. Only the first manual race in this test
+/* No DMA, writer or audio started. Only the first manual trial per title in this test
    build has a six-second lead-in. Never delay app commands or replay. */
 static struct {
-    u64 start, last, change[2];
+    u64 start, last, change[2], title;
     u32 pid, addr[2], sel[2], swaps[2], stalls[2], polls, late;
     bool after;
 } g_idleTest;
 
-static void IdleBegin(bool after, u32 pid)
+static void IdleBegin(bool after, u32 pid, u64 title)
 {
     memset(&g_idleTest, 0, sizeof(g_idleTest));
     g_idleTest.after = after;
     g_idleTest.pid = pid;
+    g_idleTest.title = title;
     g_idleTest.start = Ticks();
 }
 
@@ -53,7 +54,7 @@ static bool IdleTakeStart(u32 pid, u64 title)
     const u64 start = g_idleTest.start;
     const u64 elapsed = TicksToUs64(Ticks() - start);
     const bool ok = start && !g_idleTest.after && pid && pid == g_idleTest.pid &&
-                    elapsed >= 6000000ull && elapsed < 8000000ull && title == 0x0004000000030700ull;
+                    elapsed >= 6000000ull && elapsed < 8000000ull && title && title == g_idleTest.title;
     g_idleTest.start = 0;
     return ok;
 }

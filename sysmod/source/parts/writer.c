@@ -21,6 +21,7 @@ typedef struct {
     u32 slow, worstAt, worstKB, growAt, early;
     bool pairSlow;
 #if REC_OLD30 == 2
+    bool fixedStall;
     u32 step, fast, slowGrows;
     GrowSample samples[16];
 #endif
@@ -49,7 +50,9 @@ static Result WriterGrow(u64 required)
 #if REC_OLD30 == 2
     const bool small = g_block == 128u * KB;
     if (small) {
-        chunk = g_io.step ? g_io.step : 8;
+        /* On cards with a long fixed allocation stall, issuing
+           repeated 4 MiB requests can be worse than one large request. */
+        chunk = g_io.step ? g_io.step : 16;
         const u64 need = (required - g_allocated - 1) / MB + 1;
         if (need > UINT32_MAX) return (Result)0xE0000001;
         if (chunk < need) chunk = (u32)need;
@@ -69,7 +72,10 @@ static Result WriterGrow(u64 required)
     const u32 ms = TicksToUs(Ticks() - t0) / 1000u;
     g_growCount++;
 #if REC_OLD30 == 2
-    if (small) g_io.step = next_extent_mb(g_io.step ? g_io.step : 8, ms, &g_io.fast);
+    if (small) {
+        if (ms >= 350) g_io.fixedStall = true;
+        g_io.step = g_io.fixedStall ? 32u : next_extent_mb(g_io.step ? g_io.step : 16, ms, &g_io.fast);
+    }
     if (ms >= 65 && g_io.slowGrows++ < 16)
         g_io.samples[g_io.slowGrows - 1] = (GrowSample){
             (u32)(TicksToUs64(t0 - g_recStartTick) / 1000u), ms, add, kb };

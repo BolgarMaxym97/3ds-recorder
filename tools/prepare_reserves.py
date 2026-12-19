@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Prepare optional one-use Old 3DS recording reserves on a mounted SD.
+
+Write every byte on the host. Publish the header last, so a disconnected
+card cannot leave a partial file looking ready. Never replace a recording.
+"""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import struct
+
+MIB = 1 << 20
+PLAN = ((0xEE000, 0, 384), (0xEE000, 1, 128), (0x1B5100, 0, 384))
+
+
+def prepare(root, plan=PLAN):
+    directory = root / '3ds' / 'recorder' / 'recordings'
+    if not directory.is_dir() or directory.resolve() != root.resolve() / '3ds/recorder/recordings':
+        raise ValueError('Expected the recorder directory on the SD')
+    todo = []
+    for title, slot, mb in plan:
+        path = directory / f'.reserve218-{title:08X}-{slot}.tmp'
+        tag = struct.pack('<8sIIII', b'R3DPOOL1', title, slot, mb, mb ^ 0xffffffff)
+        if path.is_symlink():
+            raise ValueError(path)
+        if path.exists():
+            with path.open('rb') as stream:
+                if path.stat().st_size != mb * MIB or stream.read(len(tag)) != tag:
+                    raise FileExistsError(path)
+                stream.seek(-len(tag), 2)
+                if stream.read() != tag:
+                    raise ValueError(path)
+        else:
+            todo.append((path, mb, tag))
+    if shutil.disk_usage(directory).free < (1024 + sum(mb for _, mb, _ in todo)) * MIB:
+        raise OSError('Keep at least 1 GiB free after preparation')
+    block = bytes(MIB)
+    for path, mb, tag in todo:
+        with path.open('xb', buffering=0) as stream:
+            for _ in range(mb):
+                if stream.write(block) != MIB:
+                    raise OSError('short reserve write')
+            stream.seek(-len(tag), 2)
+            if stream.write(tag) != len(tag):
+                raise OSError('short footer')
+            os.fsync(stream.fileno())
+            stream.seek(0)
+            if stream.write(tag) != len(tag):
+                raise OSError('short header')
+            os.fsync(stream.fileno())
+        print(path.name, mb, 'MiB', flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sd', type=Path)
+    prepare(parser.parse_args().sd)

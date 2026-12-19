@@ -76,3 +76,4 @@ tests/host/test_recovery
 tests/host/test_compact
 tests/host/test_old30
 tests/host/test_pace30
+tests/host/test_reserve

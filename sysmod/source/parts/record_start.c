@@ -177,7 +177,16 @@ static bool StartRecordingAs(bool replay)
     const u32 both = ARENA_CAP_PLG_C420[0] + ARENA_CAP_PLG_C420[1] + 4096u;
     const bool extra = hybrid && g_cfg.top && g_plgSize - g_plgTop >= both &&
         compact_fits(g_plgSize - g_plgTop - both, sizeof(AudioItem), g_cfg.audio, PLG_RING_BYTES);
-    g_refHeld = 0;
+    const u32 botPair = 2u * PAGE_UP(320u * 240u * 3u);
+    const u32 pairBytes = both - ARENA_CAP_PLG_C420[1] + botPair;
+    g_bgrPair = extra && !isN3ds && !g_isNew3ds && g_plgTid == 0x001B5100u &&
+        !g_cfg.mainBottom && !g_cfg.bottomFps && g_cfg.fps == 30 && g_cfg.o3dsCore < 0 &&
+        g_convCores[g_convActive] == 1 && (REG32(PDC_VA(1) + 0x70) & 7u) == FB_BGR8 &&
+        REG32(PDC_VA(1) + 0x90) == 720u && g_plgSize - g_plgTop >= pairBytes &&
+        compact_budget(g_plgSize - g_plgTop - pairBytes, sizeof(AudioItem), g_cfg.audio,
+                       PLG_RING_BYTES, COMPACT_BGR_QUEUE);
+    const u32 compactQueue = g_bgrPair ? COMPACT_BGR_QUEUE : COMPACT_QUEUE;
+    g_quietCuts = g_refHeld = 0;
 #endif
     for (int sc = 0; sc < 2; sc++)
     {
@@ -185,6 +194,8 @@ static bool StartRecordingAs(bool replay)
                                                sc, g_cfg.top, g_cfg.bottom)
                                  : lite ? ARENA_CAP_LITE[sc] : ARENA_CAP[sc];
 #if REC_OLD30 == 2
+        if (g_bgrPair && sc) g_arenaCap[sc] = botPair;
+        g_noSlotByScreen[sc] = g_ringByScreen[sc] = g_maxBusy[sc] = 0;
         if (extra && !sc) g_arenaCap[sc] += 4096u;
         g_dmaPeak[sc] = g_readyPeak[sc] = g_readySlow[sc] = g_stale[sc] = 0;
 #endif
@@ -201,10 +212,10 @@ static bool StartRecordingAs(bool replay)
     /* No increase in the game's heap or SYSTEM allocation. A missing mirror,
        Replay, explicit codec choices and small heaps keep the original plan. */
     if (hybrid && g_arena[0] && g_arena[1] &&
-        compact_fits(g_plgSize - g_plgTop, sizeof(AudioItem), g_cfg.audio, PLG_RING_BYTES)) {
+        compact_budget(g_plgSize - g_plgTop, sizeof(AudioItem), g_cfg.audio, PLG_RING_BYTES, compactQueue)) {
         g_prev[1] = BigAlloc(COMPACT_REF);
         g_bottomDelta = g_prev[1] != NULL;
-        if (g_bottomDelta && g_cfg.audio) g_aqCap = COMPACT_QUEUE;
+        if (g_bottomDelta && g_cfg.audio) g_aqCap = compactQueue;
     }
     g_flowN = g_flowPeak = 0;
     g_cardRead = g_cardProgressUs = 0;
@@ -280,8 +291,8 @@ static bool StartRecordingAs(bool replay)
        little was (Mario Kart 7 with a CTRPF plugin, 5 MB less SYSTEM memory: the replay buffer's extra
        buffers left none, "audio off (no memory)", O3DS 2026-11-22) */
     void *aqFirst = !g_inPlg && g_cfg.audio && g_arena[0] && g_arena[1] && prevOk ? BigAlloc(g_aqCap * sizeof(AudioItem)) : NULL;
-    static const u32 bigRings[] = { 24u * MB, 16u * MB };
-    for (u32 i = 0; i < 2 && isN3ds && !lite && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
+    static const u32 bigRings[] = { 24u * MB, 16u * MB, 12u * MB };
+    for (u32 i = 0; i < (REC_OLD30 == 2 && !replay && g_cfg.fps > 30 ? 3u : 2u) && isN3ds && !lite && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
         if ((g_ring = BigAllocChunked(bigRings[i] + over, 24u * MB)) != NULL)
             g_ringSize = bigRings[i];
     for (u32 i = 0; !g_inPlg && i < sizeof(ringSizes) / sizeof(ringSizes[0]) && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
@@ -308,7 +319,7 @@ static bool StartRecordingAs(bool replay)
        game core. Ignore only that verdict, without touching .cores.
        Other games keep their choice until real starvation is observed. */
     if (g_bottomDelta && !isN3ds && g_cfg.o3dsCore < 0 && g_convCount == 2 &&
-        ApplicationTid() == 0x00040000000EE000ull) {
+        (g_bgrPair || ApplicationTid() == 0x00040000000EE000ull)) {
         g_probeStep = 0;
         ConvUse(g_convCores[0] == 1 ? 0u : 1u, "compact217 system core");
     }
@@ -386,6 +397,11 @@ static bool StartRecordingAs(bool replay)
         g_preFile = 0;
     if (!replay && !g_file && extMem && (g_file = TakeLeftFile(&takenSize)))
         fileHow = " inherited";
+#if REC_OLD30 == 2
+    if (g_inPlg && !replay && !g_cfg.replay && !isN3ds && !g_isNew3ds && !g_cfg.abTest &&
+        g_plgTid && (u32)ApplicationTid() == g_plgTid)
+        g_file = TakeReserve(g_file, &takenSize, &fileHow, g_plgTid);
+#endif
     const bool prepared = g_file != 0;
     u64 deleted = 0, opened = 0, allocated = 0;
     u64 initial = 0;

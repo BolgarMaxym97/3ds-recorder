@@ -13,6 +13,13 @@ static uint8_t out[N * 3];
 
 int main(void)
 {
+    const uint32_t dual = (2044u-568u-456u)*1024u;
+    assert(compact_budget(dual,656,true,PLG_RING_BYTES,COMPACT_BGR_QUEUE));
+    assert(!compact_budget(dual-4096,656,true,PLG_RING_BYTES,COMPACT_BGR_QUEUE));
+    assert(!compact_fits(dual,656,true,PLG_RING_BYTES));
+    assert(compact_step(49,true,0,0)==0 && compact_step(49,true,20,0)==12);
+    assert(compact_step(20,false,0,24)==-24 && compact_step(20,false,10,24)==-12);
+    assert(compact_step(90,false,0,0)==48 && compact_step(66,false,0,0)==24);
     const uint32_t left = (2044u - 564u - 304u) * 1024u;
     assert(2u*((400u*720u+4095u)&~4095u)==568u*1024u);
     assert(compact_fits(left-4096u,656,true,PLG_RING_BYTES));
@@ -30,6 +37,14 @@ int main(void)
     assert(stream_end(2000,1000,800,1999)==2000);
     assert(stream_end(2000,1000,800,2010)==2010);
     assert(stream_end(2000,2011,2012,2010)==2012);
+    Compact menu = {0};
+    assert(!compact_bgr(&menu,false,0,false,false));
+    assert(!compact_bgr(&menu,false,0,false,false));
+    assert(!compact_bgr(&menu,false,0,true,false));
+    assert(!compact_bgr(&menu,false,0,false,false));
+    assert(!compact_bgr(&menu,false,0,false,false));
+    assert(compact_bgr(&menu,false,0,false,false));
+    assert(!compact_bgr(&menu,true,90,false,false));
     Compact c = {0};
     unsigned run = 0;
     for (unsigned i=0; i<240; i++) {

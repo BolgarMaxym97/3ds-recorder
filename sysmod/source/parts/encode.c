@@ -77,7 +77,7 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
             if (gap > g_gapMax[sc])
                 g_gapMax[sc] = gap;
         }
-        if (g_old30 && sc == SecondScreen())
+        if ((g_old30 || g_bottomDelta) && sc == SecondScreen())
         {
             /* Both full screens need exactly two zero runs in XR32. A
                literal takes at least six bytes. Never guess by address. */
@@ -317,8 +317,11 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
             const bool tracking = g_codecFrames[sc] != 0;
             const bool tight = cap < codec_xr32_max_size(words) ||
                                (!tracking && RingFill() > g_ringSize / 3u);
-            const bool delta = (f == FB_RGB565 || f == FB_BGR8) && !(fmt & WIDE_FMT) && known &&
-                               compact_delta(&g_compact, tracking, pct, tight, busy);
+            const bool bgr = f == FB_BGR8 && !(fmt & WIDE_FMT) && known;
+            if (!bgr) g_compact.quiet = 0;
+            const bool delta = bgr ? compact_bgr(&g_compact, tracking, pct, tight, busy)
+                : f == FB_RGB565 && !(fmt & WIDE_FMT) && known &&
+                  compact_delta(&g_compact, tracking, pct, tight, busy);
             if (delta != tracking) g_compact.switches++;
             g_c420Mode[sc] = !delta;
         }

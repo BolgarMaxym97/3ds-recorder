@@ -112,7 +112,12 @@ static void PrepMain(void *arg)
                 break;
             if (CardQuiet())
                 continue;
-            const u64 step = (u64)prep_step_mb(st.maxMs) * MB;
+            /* A 4 MiB request cost as much as 16 MiB on the test SD.
+               Keep the original ceiling for idle prep. No extra work
+               after a stop request or while a capture needs the card. */
+            const bool fixed = REC_OLD30 == 2 && !g_isNew3ds && st.maxMs >= 350 &&
+                               !g_recording && !g_cfg.replay;
+            const u64 step = (u64)(fixed ? 16u : prep_step_mb(st.maxMs)) * MB;
             const u64 next = g_prepReached + step < g_prepSize ? g_prepReached + step : g_prepSize;
             if (R_FAILED(GrowStep(h, next, GROW_NEXT, &st)))
                 break;
@@ -318,7 +323,12 @@ static void PrepareNextNow(void)
         return;   /* nearly full card: do not reserve space in advance */
     u64 size = ((u64)(freeMb - keep) * MB) & ~(32ull * MB - 1);   /* leave 256 MB free */
     /* On nearly full cards avoid consuming the last GiB in idle time. */
-    const u64 target = freeMb < keep + 1536u ? PREP_ALLOC / 2 : PREP_ALLOC;
+    u64 target = freeMb < keep + 1536u ? PREP_ALLOC / 2 : PREP_ALLOC;
+#if REC_OLD30 == 2
+    if (!g_isNew3ds && !g_cfg.replay && OS_KernelConfig->app_memtype > 0 &&
+        OS_KernelConfig->app_memtype < 6 && target > 384ull * MB)
+        target = 384ull * MB;
+#endif
     g_prepSize = size < target ? size : target;
     g_prepDone = false;
     g_prepStop = false;
@@ -397,7 +407,7 @@ static Handle TakeLeftFile(u64 *size)
     if (R_FAILED(FSUSER_OpenFile(&h, g_sd, fsMakePath(PATH_ASCII, NEXT_FS), FS_OPEN_WRITE, 0)))
         return 0;
     FSFILE_GetSize(h, &got);
-    if (got < FIRST_ALLOC)
+    if (!reserve_partial(got, REC_OLD30 == 2 && !g_cfg.replay))
     {
         FSFILE_Close(h);   /* too small: StartRecordingAs makes one */
         return 0;
