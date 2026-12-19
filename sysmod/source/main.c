@@ -552,7 +552,16 @@ int main(void)
         ReplayRemoveFiles();
     g_shared.state = REC_STATE_IDLE;
     LED_SIGNAL(LED_EV_READY);
-    PrepareNext();
+    if (g_plgTid && !g_recoveryPending && g_sd) {
+        u64 bytes = 0;
+        g_prepFile = TakeLeftFile(&bytes);
+        if (g_prepFile) {
+            g_prepReached = bytes;
+            Log("inherited prepared recording file %llu MB", bytes / MB);
+        }
+    }
+    if (!g_prepFile)
+        PrepareNext();
 
     /* Power-off and reboot (leaving System Settings reboots the console, O3DS 2026-11-07): ptm
        announces it (0x108), then pm asks every process to end (0x100) and kills it a moment later.
@@ -1234,14 +1243,20 @@ int main(void)
     }
     BootTryDone(NULL);
     /* exit (uninstall / update from the app): nothing may stay behind */
+    bool inherited = false;
     if (g_prepThread || g_prepFile)
     {
         const Handle h = TakePrepared();
-        if (h)
-            FSFILE_Close(h);
+        if (h) {
+            const Result closed = FSFILE_Close(h);
+            inherited = systemEnd && !g_powerOffSeen && g_order.tid && !g_order.skip &&
+                        g_order.done && R_SUCCEEDED(g_order.rc) && R_SUCCEEDED(closed) &&
+                        g_prepReached >= FIRST_ALLOC;
+        }
     }
     if (!g_recoveryPending) {
-        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));
+        if (!inherited)
+            FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));
         FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, INFO_FS));
     }
     if (!systemEnd)   /* a power-off keeps them for the next start; an uninstall or update does not */

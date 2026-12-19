@@ -350,6 +350,8 @@ typedef struct {
     u64 lastRealUs;             /* last frame actually captured */
     u64 modeUs;                 /* screenshots always wait for the initial format too */
     u64 settleUntil;            /* only real mode transitions need a settling interval */
+    bool initialGuard;
+    u32 firstA, firstB;
     bool vram;
     bool hasCap;
     u8 throttleN;               /* capture slots while throttled */
@@ -365,6 +367,12 @@ typedef struct {
     u64 nextDueUs;              /* above 30 fps (New 3DS): the next capture's time on its own grid */
 } Track;
 static Track g_track[2];
+#if REC_OLD30 == 2
+/* Cumulative samples: no filesystem work on the capture path. */
+typedef struct { u32 ms, swaps[2], frames[2], kb, drops, skipped, peak; } FlowSample;
+static FlowSample g_flow[8];
+static u32 g_flowN, g_flowPeak;
+#endif
 
 static bool IsVram(u32 pa) { return pa >= VRAM_PA && pa < VRAM_PA + VRAM_SIZE; }
 #define THROTTLE_HARD_PCT 85u        /* ring this full: the bottom screen pauses */
@@ -536,6 +544,24 @@ static void PaceUpdate(u64 nowUs, u32 fill)
         }
         g_paceWaiting = waiting;
     }
+#if REC_OLD30 == 2
+    if (g_lite && !g_replay && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps) {
+        const u64 read = __atomic_load_n(&g_r, __ATOMIC_ACQUIRE);
+        if (read != g_cardRead || fill < g_block || !g_cardProgressUs) {
+            g_cardRead = read;
+            g_cardProgressUs = nowUs;
+        }
+        const u32 blocked = (u32)((nowUs - g_cardProgressUs) / 1000u);
+        if (blocked > g_cardWorst) g_cardWorst = blocked;
+        const u32 cap = compact_cap(pct, blocked);
+        if (cap < g_cardCap) g_cardCap = cap;
+        else if (cap > g_cardCap && (pct < 35u || (pct < 48u && !blocked))) {
+            g_cardCap += 32;
+            if (g_cardCap > 256u) g_cardCap = 256u;
+            g_cardRelief++;
+        }
+    }
+#endif
     const s32 step = pct > 80u ? 48 : pct > 65u ? 24 : pct > 45u && rising ? 12 : pct < 30u ? -12 : pct < 50u && !rising ? -4 : 0;
     const s32 cut = (s32)g_paceCut + step;
     g_paceCut = cut < 0 ? 0u : cut > (s32)PACE_CUT_MAX ? PACE_CUT_MAX : (u32)cut;
@@ -565,6 +591,13 @@ static void PaceUpdate(u64 nowUs, u32 fill)
 static bool PaceTake(int sc)
 {
     u32 rate = PaceRate(sc);
+#if REC_OLD30 == 2
+    if (sc == SecondScreen() && g_cardCap < rate) {
+        if (g_paceAcc[sc] + g_cardCap < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
+            g_cardSkips++;
+        rate = g_cardCap;
+    }
+#endif
     /* A quiet second screen at the default rate: probe at 15 fps under
        pressure, and return to normal on the first changed frame. */
 #if REC_OLD30 == 2
@@ -655,6 +688,16 @@ static u32 PollScreens(void)
             g_pollAtMax = (u32)(nowUs / 1000);
         }
     }
+    if (g_timingMetrics && (g_lite || g_isNew3ds) && g_flowN < 8) {
+        const u32 live = RingFill();
+        if (live > g_flowPeak) g_flowPeak = live;
+        if (nowUs >= (g_flowN + 1u) * 10000000ull) {
+            g_flow[g_flowN++] = (FlowSample){(u32)(nowUs / 1000), {g_track[0].swaps, g_track[1].swaps},
+                {g_shared.framesTop, g_shared.framesBot}, (u32)(__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) / KB),
+                g_dropped, g_throttled, g_flowPeak / KB};
+            g_flowPeak = 0;
+        }
+    }
     if (g_compare && nowUs - g_speedAt >= 1000000ull) PaceSpeed(nowUs);
 #endif
     if (g_trialDue && nowUs >= g_trialDue)
@@ -686,6 +729,12 @@ static u32 PollScreens(void)
         const bool modeChanged = fmt != t->lastFmt || stride != t->lastStride || IsVram(cur) != t->vram;
         if (modeChanged)   /* a mode change (800 px, 3D, a program's own) */
         {
+            /* Only shorten the first guard for a stable pair of addresses.
+               A real mode transition always takes the full guard. */
+            t->initialGuard = g_inPlg && !g_replay && !t->hasCap && !t->lastStride &&
+                              a && b && a != b && !unsettled && !FrontQuiet();
+            t->firstA = a;
+            t->firstB = b;
             t->lastFmt = fmt;
             t->lastStride = stride;
             t->vram = IsVram(cur);
@@ -753,6 +802,14 @@ static u32 PollScreens(void)
                           phase >= LATE_AFTER_US && phase <= VBLANK_US - LATE_BEFORE_US;
         if (!(due && capture_trigger(isNew, isStatic, late, t->pend, nowUs - t->lastNewUs, STATIC_GAP_US)))
             continue;
+        if (t->initialGuard) {
+            if (a != t->firstA || b != t->firstB || unsettled || FrontQuiet())
+                t->initialGuard = false;
+            else if (compact_settled(nowUs - t->modeUs, t->swaps, unsettled, hold)) {
+                t->initialGuard = false;
+                t->settleUntil = 0;
+            }
+        }
         if (t->hasCap && nowUs < t->settleUntil)
             continue;   /* the screen's mode just changed: let it settle */
         /* not taken, still due: the first capture after them is at once (no lastCapUs, no pend change) */

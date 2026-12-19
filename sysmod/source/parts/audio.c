@@ -129,7 +129,7 @@ static void PollAudio(void)
     {
         const u32 gap = TicksToUs(tick - g_audioLastPollTick);
 #if REC_OLD30 == 2
-        if (g_compareAudio) g_audioRecover = gap > 4200;
+        if (g_compareAudio) g_audioRecover = gap > 4000 && gap < 20000;
 #endif
         if (gap > g_audioMaxGapUs)
             g_audioMaxGapUs = gap;
@@ -205,11 +205,16 @@ static void PollAudio(void)
         g_audioActive[r] = false;
         memcpy(g_audioLast[r], g_audioCur[r], AUDIO_BYTES);
         const u32 head = g_aqHead;
-        if (head - __atomic_load_n(&g_aqTail, __ATOMIC_ACQUIRE) >= g_aqCap)
+        const u32 queued = head - __atomic_load_n(&g_aqTail, __ATOMIC_ACQUIRE);
+        if (queued >= g_aqCap)
         {
             g_audioQueueFull++;
             continue;
         }
+#if REC_OLD30 == 2
+        const u32 depth = queued + 1u;
+        if (depth > g_audioPeak) g_audioPeak = depth;
+#endif
         AudioItem *it = &g_aq[head % g_aqCap];
         it->timeUs = TicksToUs(g_audioStartTick[r] - g_recStartTick);
         it->region = r;
@@ -275,9 +280,9 @@ static u32 AudioPollUs(void)
     if (g_isNew3ds || g_audioActive[0] || g_audioActive[1])
         return AUDIO_POLL_US;
 #if REC_OLD30 == 2
-    /* A late wake-up in the experimental race: take just the next
+    /* A late wake-up on Old: take just the next
        reading sooner. Never enter the permanent 1 ms mode on Old. */
-    if (g_old30 && g_compareAudio && g_audioLastPollTick && g_audioRecover)
+    if (g_compareAudio && g_audioLastPollTick && g_audioRecover)
     {
         g_audioRecover = false;
         g_audioCatchups++;
@@ -306,8 +311,9 @@ static void AudioMain(void *arg)
                 PollAudio();
         }
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        const u64 sleepNs = !active ? 20ull * 1000 * 1000 : g_cfg.audioDebug ? 250ull * 1000 : AudioPollUs() * 1000ull;
         g_audioInPoll = false;
-        svcSleepThread(!active ? 20ull * 1000 * 1000 : g_cfg.audioDebug ? 250ull * 1000 : AudioPollUs() * 1000ull);
+        svcSleepThread(sleepNs);
     }
 }
 
@@ -363,6 +369,7 @@ static void DrainAudioImpl(void)
             h->screen = R3D_STREAM_AUDIO;
             h->srcFormat = (u8)it->region;
             h->cols = AUDIO_FRAME;
+            NoteEnd(it->timeUs + (u32)((AUDIO_FRAME * 1000000000ull + R3D_AUDIO_RATE_MHZ - 1) / R3D_AUDIO_RATE_MHZ));
             RingCommit(adv);
 #if REC_OLD30 == 2
             /* Timestamp discontinuities, including silence. Not a count of audible losses. */

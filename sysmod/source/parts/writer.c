@@ -16,6 +16,8 @@ static u64 FileOffset(u64 at)
 /* The writer owns the free-space snapshot. No synchronous filesystem
    calls from the capture loop. Space inside an allocated file is already
    paid for; query near its end and always before another allocation. */
+typedef struct { u32 slow, worstAt, worstKB, growAt, early; bool pairSlow; } WriterTiming;
+static WriterTiming g_io;
 static volatile bool g_sdStop;
 static bool g_noGrowth;
 static u32 g_freeChecks, g_freeMaxUs, g_infoMaxUs, g_infoFailures, g_logMaxUs;
@@ -47,7 +49,10 @@ static Result WriterGrow(u64 required)
     if (mb - add < MIN_SD_FREE_MB + 16u) g_noGrowth = true;
     const u32 ms = TicksToUs(Ticks() - t0) / 1000u;
     g_growCount++;
-    if (ms > g_growMaxMs) g_growMaxMs = ms;
+    if (ms > g_growMaxMs) {
+        g_growMaxMs = ms;
+        g_io.growAt = (u32)(TicksToUs64(t0 - g_recStartTick) / 1000u);
+    }
     return 0;
 }
 
@@ -74,7 +79,8 @@ static void WriterMain(void *arg)
         }
         u32 batch = g_block;
 #if REC_OLD30 == 2
-        if (g_old30 && g_pairOn && !g_replay && !g_cfg.sdLimitKb && g_allocated >= g_written &&
+        const bool newPair = g_fastPair && !g_io.pairSlow && avail >= 3ull * batch && g_ringSize >= 8u * MB;
+        if (((g_old30 && g_pairOn) || newPair) && !g_replay && !g_cfg.sdLimitKb && g_allocated >= g_written &&
             pace_pair(batch, avail, g_ringSize - (u32)(g_r % g_ringSize), g_allocated - g_written))
         {
             batch *= 2;
@@ -122,14 +128,22 @@ static void WriterMain(void *arg)
                 g_writeGrowBlocks++;
                 g_writeGrowMs += wms;
             }
+            if (wms >= 80) g_io.slow++;
+            if (batch > g_block && wms >= 250) g_io.pairSlow = true;
             if (wms > g_writeMaxMs)
             {
                 g_writeMaxMs = wms;
                 g_writeMaxGrow = grow;
+                g_io.worstAt = (u32)(TicksToUs64(w0 - g_recStartTick) / 1000u);
+                g_io.worstKB = batch / KB;
             }
+            /* The DMA source is no longer in use. Return this block before
+               metadata I/O, especially on a six-block plugin ring. Stop still
+               waits for g_writerBusy through both operations. */
+            __atomic_store_n(&g_r, g_r + batch, __ATOMIC_RELEASE);
             /* Recovery takes priority. Never stack a log flush on the same
                block. Do not postpone the recovery checkpoint under load. */
-            if (g_recording && g_infoFile && !g_powerOffQuiet &&
+            if (R_SUCCEEDED(g_writeRc) && g_recording && g_infoFile && !g_powerOffQuiet &&
                 now - g_lastInfoTick > (u64)INFO_EVERY_US * (SYSCLOCK_ARM11 / 1000000u))
             {
                 g_lastInfoTick = now;
@@ -137,8 +151,22 @@ static void WriterMain(void *arg)
                 const u32 us = TicksToUs(Ticks() - now);
                 if (us > g_infoMaxUs) g_infoMaxUs = us;
             }
-            else if (g_recording && !g_powerOffQuiet && g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11 &&
-                     (avail <= g_ringSize / 3u || g_logLen >= LOG_BUF / 2u))
+            /* A small ring cannot absorb a long allocation plus a queued block.
+               Grow just after draining it, at most 1 MiB early. A failed
+               speculative extension leaves the existing extent writable. */
+            else if (g_block == 128u * KB && g_recording && !g_replay && !g_powerOffQuiet &&
+                     R_SUCCEEDED(g_writeRc) && !g_noGrowth && g_allocated >= g_written &&
+                     g_allocated - g_written <= MB &&
+                     __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r < g_block / 2u)
+            {
+                if (R_FAILED(WriterGrow(g_allocated + 1u))) {
+                    g_noGrowth = true;
+                    g_sdStop = true;
+                } else g_io.early++;
+            }
+            else if (R_SUCCEEDED(g_writeRc) && g_recording && !g_powerOffQuiet && g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11 &&
+                     (__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r <= g_ringSize / 4u ||
+                      g_logLen >= LOG_BUF * 3u / 4u))
             {
                 lastLog = now;
                 LogFlush();
@@ -146,7 +174,8 @@ static void WriterMain(void *arg)
                 if (us > g_logMaxUs) g_logMaxUs = us;
             }
         }
-        __atomic_store_n(&g_r, g_r + batch, __ATOMIC_RELEASE);
+        else
+            __atomic_store_n(&g_r, g_r + batch, __ATOMIC_RELEASE);
         g_writerBusy = false;
     }
 }

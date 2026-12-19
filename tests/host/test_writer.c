@@ -23,12 +23,15 @@ typedef int32_t Result;
 #define REC_OLD30 2
 #define R_FAILED(x) ((x)<0)
 #define R_SUCCEEDED(x) ((x)>=0)
+static bool g_fastPair;
+static u64 g_recStartTick;
+#define TicksToUs64(t) (t)
 static bool g_recording=true,g_replay,g_writerBusy,g_writerActive=true,g_old30=true,g_pairOn,g_powerOffQuiet;
 static u64 g_allocated,g_written,g_w,g_r,g_writeTicks,clockUs;
 static u32 g_block=MB/2,g_ringSize=4*MB,g_pairs,g_sdBusyMs,g_growCount,g_growMaxMs;
 static u32 g_growing,g_growSteps,g_growLast,g_writeGrowBlocks,g_writeGrowMs,g_writeMaxMs,g_writeMaxGrow;
 static u32 g_file=1,g_infoFile=2,g_writeFlags=1,g_logLen,freeMb=2048,checks,writes,infos,flushes;
-static unsigned char g_ring[4*MB];
+static unsigned char g_ring[8*MB];
 static struct {u32 sdLimitKb;} g_cfg;
 static struct {u32 sdFreeMb;} g_shared;
 static Result g_writeRc,growRc;
@@ -53,7 +56,7 @@ static Result FSFILE_Write(u32 h,u32 *done,u64 at,const unsigned char *src,u32 n
     return 0;
 }
 static void LogFlush(void) { flushes++; g_logLen=0; }
-static void WriteInfo(void) { infos++; }
+static void WriteInfo(void) { assert(g_r==g_written); infos++; }
 static void svcSleepThread(s64 ns) { assert(ns==4000000); longjmp(idle,1); }
 #include "../../sysmod/source/parts/writer.c"
 
@@ -111,6 +114,31 @@ int main(void)
     g_noGrowth=false;
     freeMb=MIN_SD_FREE_MB+33;
     assert(!WriterGrow(g_allocated+1) && g_noGrowth && g_shared.sdFreeMb==65);
+    g_old30=false;
+    g_fastPair=true;
+    g_ringSize=8*MB;
+    g_r=g_w=g_written=0;
+    g_noGrowth=false;
+    g_allocated=128ull*MB;
+    u32 prevPairs=g_pairs;
+    drain(3*g_block);
+    assert(g_pairs==prevPairs+1 && g_io.slow && g_io.worstKB==512);
+    g_fastPair=false;
+    g_block=128*KB;
+    g_ringSize=768*KB;
+    g_w=g_r=g_written=15*MB;
+    g_allocated=16*MB;
+    g_checkedExtent=g_allocated;
+    g_lastInfoTick=Ticks();
+    freeMb=1024;
+    drain(g_block);
+    assert(g_io.early==1 && g_allocated==48*MB);
+    g_w=g_r=g_written=47*MB;
+    g_sdStop=false;
+    growRc=-1;
+    drain(g_block);
+    assert(g_sdStop && g_noGrowth && !g_writeRc && g_allocated==48*MB);
+    growRc=0;
     g_replay=true;
     assert(WriterGrow(g_allocated+1)==0);
     g_written=REPLAY_BYTES-10;

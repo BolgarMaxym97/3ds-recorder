@@ -86,7 +86,7 @@ static const char *const AB_NAMES[AB_VARIANTS] = { "default", "lossless", "throt
 #define C420_LEAVE_PCT   25u
 #define C420_CALM_FRAMES 8u
 static bool   g_c420On;
-static bool   g_c420Always;              /* every frame C420, no reference frames (g_prev is NULL) */
+static bool   g_c420Always;              /* plugin C420 profile, optional bottom reference */
 static bool   g_c420Mode[2];             /* this screen's frames go out as C420 now */
 static u32    g_c420Hot[2], g_c420Calm[2];
 static bool   g_sampled[2];              /* g_samples holds the last frame's sample */
@@ -111,6 +111,14 @@ static u32    g_lastCodec;               /* the codec of the frame EncodeFrame j
 static u64    g_waitUs[2];               /* capture start to encode start, summed: the converter's lag */
 static u32    g_waitN[2];                /* frames in g_waitUs */
 static u32    g_waitMaxUs[2];
+#include "compact.h"
+static Compact g_compact;
+static bool g_bottomDelta;
+static u32 g_otherEndUs; /* single ring producer, read only after drain */
+static void NoteEnd(u32 us)
+{
+    if (us > g_otherEndUs) g_otherEndUs = us;
+}
 static bool   g_old30;
 #if REC_OLD30 == 2
 #include "pace30.h"
@@ -119,6 +127,8 @@ static u32 g_dspPrevious;
 static volatile bool g_pairOn;
 static bool g_manualRace, g_timingMetrics, g_fastPair, g_compareAudio, g_audioRecover;
 static u32 g_pressureTicks, g_lend, g_lendTicks, g_maxPollUs, g_late50, g_gapNear5[2];
+static u64 g_cardProgressUs, g_cardRead;
+static u32 g_cardCap, g_cardSkips, g_cardWorst, g_cardRelief, g_audioPeak;
 static u32 g_earlyGap[2], g_pollAtMax, g_audioCatchups;
 #endif
 static u32    g_secondRepeats;   /* published by VideoStored, sampled by PollScreens */

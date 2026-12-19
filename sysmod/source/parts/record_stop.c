@@ -105,13 +105,13 @@ static void LogDrops(void)
 }
 
 /* The R3DE record: the gallery reads length, frames and drops from the file's last 32 bytes. */
-static void WriteEnd(void)
+static void WriteEnd(u32 duration)
 {
     struct {
         R3dRecHeader h;
         R3dEndInfo e;
     } end = {
-        {R3D_MAGIC_END, sizeof(R3dEndInfo), (u32)TicksToUs(Ticks() - g_recStartTick), 0, 0, 0},
+        {R3D_MAGIC_END, sizeof(R3dEndInfo), duration, 0, 0, 0},
         {g_shared.framesTop, g_shared.framesBot, g_dropped, 0},
     };
     if (R_FAILED(g_writeRc))
@@ -556,7 +556,12 @@ static void StopRecording(const char *why, bool releaseFirst)
        instead of opening and flushing recorder.log for each line. */
     const bool holdWas = g_logHold;
     g_logHold = true;
-    WriteEnd();
+    /* Finish at the stop request or the last media timestamp, never at
+       the time the SD finally finished draining. */
+    const u32 duration = stream_end((u32)endUs, (u32)g_storedUs[0], (u32)g_storedUs[1], g_otherEndUs);
+    const u64 beforeEnd = Ticks();
+    WriteEnd(duration);
+    const u64 afterEnd = Ticks();
 
     /* a recording going on from its replay clip never takes the clip's name (the clip is still an
        .rpl the app has not made a recording of: a buffer started under a second before the press) */
@@ -566,8 +571,11 @@ static void StopRecording(const char *why, bool releaseFirst)
         FormatName(name, sizeof(name), g_recStartMs + 1000ull * ++later);
     char path[96];
     snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
+    const u64 beforeTrim = Ticks();
     const Result trimRc = FSFILE_SetSize(g_file, g_written);
+    const u64 afterTrim = Ticks();
     const Result closeRc = FSFILE_Close(g_file);
+    const u64 afterClose = Ticks();
     if (R_SUCCEEDED(g_writeRc))
         g_writeRc = R_FAILED(trimRc) ? trimRc : closeRc;
     g_file = 0;
@@ -582,6 +590,7 @@ static void StopRecording(const char *why, bool releaseFirst)
         snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
         rn = FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path));
     }
+    const u64 afterRename = Ticks();
     if (g_written && R_FAILED(rn)) {
         g_recoveryPending = true;
         if (g_infoFile) FSFILE_Close(g_infoFile);
@@ -622,6 +631,20 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_earlyGap[0], g_earlyGap[1], g_gapNear5[0], g_gapNear5[1], g_maxPollUs, g_pollAtMax, g_late50,
             g_lendTicks, g_audioCatchups);
 #endif
+    Log("stop216 stopUs=%lu endUs=%lu drainMs=%lu footerUs=%lu trimUs=%lu closeUs=%lu renameUs=%lu slow80=%lu worstAtMs=%lu worstKB=%lu growAtMs=%lu early=%lu pairSlow=%u",
+        (u32)endUs, duration, g_hoTailMs, TicksToUs(afterEnd-beforeEnd), TicksToUs(afterTrim-beforeTrim),
+        TicksToUs(afterClose-afterTrim), TicksToUs(afterRename-afterClose), g_io.slow, g_io.worstAt,
+        g_io.worstKB, g_io.growAt, g_io.early, (unsigned)g_io.pairSlow);
+#if REC_OLD30 == 2
+    Log("compact216 bottom=%u xr=%lu keys=%lu bytes=%lu switches=%lu misses=%lu cardSkips=%lu relief=%lu blockedMs=%lu audioPeak=%lu/%lu",
+        (unsigned)g_bottomDelta, g_compact.frames, g_compact.keys, (u32)g_compact.bytes, g_compact.switches,
+        g_compact.rejected, g_cardSkips, g_cardRelief, g_cardWorst, g_audioPeak, aq ? g_aqCap : 0ul);
+    for (u32 j = 0; j < g_flowN; ++j) {
+        const FlowSample *v = &g_flow[j];
+        Log("flow216 ms=%lu swaps=%lu/%lu frames=%lu/%lu KB=%lu drops=%lu skipped=%lu peakKB=%lu",
+            v->ms, v->swaps[0], v->swaps[1], v->frames[0], v->frames[1], v->kb, v->drops, v->skipped, v->peak);
+    }
+#endif
     Log("IO: spaceQueries=%lu spaceMaxUs=%lu recoveryMaxUs=%lu recoveryErrors=%lu logMaxUs=%lu reservedMB=%lu lowSpace=%u",
         g_freeChecks, g_freeMaxUs, g_infoMaxUs, g_infoFailures, g_logMaxUs, (u32)(g_allocated / MB), (unsigned)g_sdStop);
     C420hBenchEnd(seconds);
@@ -637,7 +660,8 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("audio: DSP counters %04X/%04X -> %04X/%04X, changed in %lu polls; no new frame for 1 s (silence or a stall) %lu times, the last "
             "frame %lu ms before the end; DSP state while off: last %02X, any %02X",
             g_dspCntFirst[0], g_dspCntFirst[1], g_dspCntPrev[0], g_dspCntPrev[1], g_dspCntChanges, g_audioStalls,
-            g_audioLastFrameTick ? (u32)(TicksToUs64(Ticks() - g_audioLastFrameTick) / 1000u) : 0, g_dspOffLast, g_dspOffOr);
+            g_audioLastFrameTick && TicksToUs64(g_audioLastFrameTick - g_recStartTick) < endUs ?
+                (u32)((endUs - TicksToUs64(g_audioLastFrameTick - g_recStartTick)) / 1000u) : 0, g_dspOffLast, g_dspOffOr);
     {
         /* the card's speed while it wrote (throttling means it was slower than the video) */
         const u64 us = g_writeTicks / (SYSCLOCK_ARM11 / 1000000u);

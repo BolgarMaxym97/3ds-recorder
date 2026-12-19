@@ -416,6 +416,7 @@ static void DrainInputs(void)
             h->magic = R3D_MAGIC_INPUT;
             h->len = stored;
             h->timeUs = first;
+            NoteEnd(g_inQ[(tail + n - 1u) % INPUT_Q].us);
             h->screen = R3D_STREAM_INPUT;
             h->srcFormat = 0;
             h->cols = (u16)n;

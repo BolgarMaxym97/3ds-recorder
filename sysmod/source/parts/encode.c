@@ -310,9 +310,19 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
         const u32 f = fmt & 7u, bpp = f == FB_RGBA8 ? 4u : f == FB_BGR8 ? 3u : 2u;
         const u32 colStride = fmt & WIDE_FMT ? 2u * stride : stride;
         const bool known = sameSize && g_sampled[sc];
-        const u32 pct = g_c420Always ? 100u : codec_sample_changed(g_samples[sc], src, cols, rows, colStride, bpp, !known);
+        const bool hybrid = g_bottomDelta && sc == 1;
+        const u32 pct = g_c420Always && !hybrid ? 100u : codec_sample_changed(g_samples[sc], src, cols, rows, colStride, bpp, !known);
         g_sampled[sc] = true;
-        if (g_c420Always)
+        if (hybrid) {
+            const bool tracking = g_codecFrames[sc] != 0;
+            const bool tight = cap < codec_xr32_max_size(words) ||
+                               (!tracking && RingFill() > g_ringSize / 3u);
+            const bool delta = f == FB_RGB565 && !(fmt & WIDE_FMT) && known &&
+                               compact_delta(&g_compact, tracking, pct, tight, busy);
+            if (delta != tracking) g_compact.switches++;
+            g_c420Mode[sc] = !delta;
+        }
+        else if (g_c420Always)
             g_c420Mode[sc] = true;
         else if (!known)
         {
@@ -362,7 +372,7 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
             }
         }
     }
-    if (!g_prev[sc])
+    if (!g_prev[sc] || (g_bottomDelta && sc == 1 && cap < codec_xr32_max_size(words)))
     {
         /* no reference frame (g_c420Always) and C420 could not take this frame: an empty record,
            which readers skip as damaged */
@@ -389,6 +399,7 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
             __atomic_fetch_add(&g_colArmFrames, 1u, __ATOMIC_RELAXED);   /* two converters on an Old 3DS */
         len = (u32)codec_xr32_encode_conv(g_prev[sc], src, cols, rows, stride, fmt, ColumnToRgb565, *key, dst);
     }
+    if (g_bottomDelta && sc == 1) compact_result(&g_compact, len, *key);
     g_codecFrames[sc]++;
     g_codecWords[sc] = words;
     *magic = R3D_MAGIC_YFRAME;
@@ -403,7 +414,12 @@ static void EncodeSlot(Slot *s, bool busy)
     const u32 cols = sc == 0 ? 400 : 320, rows = 240, words = cols * rows;
     /* no reference frame (g_c420Always, the launcher plugin's memory): every frame is C420 or an
        empty record, so no room for XR32's worst case (~192 KB against 96 KB) is held back */
-    const u32 maxLen = g_prev[sc] ? ((u32)codec_xr32_max_size(words) + 15u) & ~15u
+    /* When a full XR32 key cannot fit, emit an independent C420 frame
+       instead. Never let the unbounded XR32 writer see the smaller cap. */
+    const bool shortCap = g_bottomDelta && sc == 1 &&
+                          RingFree() < (u32)codec_xr32_max_size(words) + 32u +
+                                       (g_audioReserve ? g_audioReserveBytes : 0u);
+    const u32 maxLen = g_prev[sc] && !shortCap ? ((u32)codec_xr32_max_size(words) + 15u) & ~15u
                                   : ((u32)codec_c420_size(cols, rows) + 15u) & ~15u;
     const u32 need = sizeof(R3dRecHeader) + maxLen;
     const u32 audio = g_audioReserve ? g_audioReserveBytes : 0u;

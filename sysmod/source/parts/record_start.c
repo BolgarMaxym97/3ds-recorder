@@ -92,8 +92,8 @@ static bool StartRecordingAs(bool replay)
        processor for the exact codecs (Q565), so it stays as it was until measured there. */
     g_c420On = !g_cfg.lossless && ab != AB_LOSSLESS && ab != AB_LOSSLESS_STEPS && (g_cfg.c420 >= 0 ? g_cfg.c420 != 0 : !isN3ds);
     g_intraOn = (g_cfg.intra || isN3ds) && !g_c420On;   /* New 3DS: the processor has the time (804 MHz, L2: CpuBoost) */
-    /* In the launcher plugin's 2 MB every frame is C420: no reference frames (346 KB), which go to
-       a third top-screen frame and a longer audio queue (ARENA_CAP_PLG_C420, AUDIO_QUEUE_PLG_C420). */
+    /* Plugin C420 normally omits both references. A bottom reference is optional
+       after allocating the three top and two bottom DMA slots. */
     /* New 3DS test: this recording's variant decides the codecs and the cores */
     g_testVar = NULL;
     if (g_cfg.n3dsTest && isN3ds)
@@ -181,6 +181,25 @@ static bool StartRecordingAs(bool replay)
         g_codecFrames[sc] = 0;
         g_codecWords[sc] = 0;
     }
+    g_compact = (Compact){0};
+    g_bottomDelta = false;
+#if REC_OLD30 == 2
+    /* No increase in the game's heap or SYSTEM allocation. A missing mirror,
+       Replay, explicit codec choices and small heaps keep the original plan. */
+    if (g_c420Always && !replay && g_cfg.bottom && !g_cfg.audioDebug && !g_cfg.abTest &&
+        g_cfg.c420 < 0 && !g_cfg.lossless && !g_intraOn && g_mirrorSize &&
+        g_arena[0] && g_arena[1] &&
+        compact_fits(g_plgSize - g_plgTop, sizeof(AudioItem), g_cfg.audio, PLG_RING_BYTES)) {
+        g_prev[1] = BigAlloc(COMPACT_REF);
+        g_bottomDelta = g_prev[1] != NULL;
+        if (g_bottomDelta && g_cfg.audio) g_aqCap = COMPACT_QUEUE;
+    }
+    g_flowN = g_flowPeak = 0;
+    g_cardRead = g_cardProgressUs = 0;
+    g_cardCap = 256;
+    g_cardSkips = g_cardWorst = g_cardRelief = g_audioPeak = 0;
+#endif
+    g_otherEndUs = 0;
     g_againBuf = replay && !g_c420Always ? BigAlloc(400u * 240u * 2u) : NULL;   /* C420 only: StoreAgain copies g_c420Keep */
     const bool prevOk = g_c420Always || (g_prev[0] && g_prev[1]);
     /* before the ring: given back with the encoder's memory (ReleaseEncoderMemory) */
@@ -268,6 +287,10 @@ static bool StartRecordingAs(bool replay)
             if (ringSizes[i] <= ringMax && (g_ring = BigAlloc(ringSizes[i] + over)) != NULL)
                 g_ringSize = ringSizes[i];
     }
+    if (g_bottomDelta && !g_ringMirror) {
+        g_bottomDelta = false;
+        g_prev[1] = NULL;
+    }
     g_ringOver = !g_ring ? 0u : g_ringMirror ? over : !g_inPlg ? over : 0u;
     if (!g_ring)
     {
@@ -307,7 +330,7 @@ static bool StartRecordingAs(bool replay)
 #endif
     TrialStart();
 #if REC_OLD30 == 2
-    g_compareAudio = g_compare;
+    g_compareAudio = g_timingMetrics && !g_isNew3ds && !g_cfg.abTest && !g_cfg.audioPollUs;
     g_audioRecover = false;
 #endif
     g_oldPolls = g_extraPolls = g_stillSkips = g_secondRepeats = 0;
@@ -332,14 +355,17 @@ static bool StartRecordingAs(bool replay)
     g_audioActive[0] = g_audioActive[1] = false;
     g_audioQueueFull = 0;
     g_audioUnstable = g_audioBoth = g_audioMaxGapUs = g_audioGapsOver4ms = g_audioGapSinceFrame = 0;
-    g_audioLastPollTick = 0;
+    g_audioLastFrameTick = g_audioLastPollTick = 0;
 
-    const u64 takenSize = !replay && g_preFile ? g_preSize : 0;
+    u64 takenSize = !replay && g_preFile ? g_preSize : 0;
     const char *fileHow = !replay && g_preFile ? g_preHow : " prepared";
     g_file = replay ? 0 : g_preFile ? g_preFile : TakePrepared();
     if (!replay)
         g_preFile = 0;
+    if (!replay && !g_file && extMem && (g_file = TakeLeftFile(&takenSize)))
+        fileHow = " inherited";
     const bool prepared = g_file != 0;
+    u64 deleted = 0, opened = 0, allocated = 0;
     u64 initial = 0;
     if (replay)
     {
@@ -354,7 +380,10 @@ static bool StartRecordingAs(bool replay)
     else if (!g_file)
     {
         const FS_Path p = fsMakePath(PATH_ASCII, NEXT_FS);
+        const u64 beforeDelete = Ticks();
         FSUSER_DeleteFile(g_sd, p);
+        deleted = Ticks() - beforeDelete;
+        const u64 beforeOpen = Ticks();
         if (R_FAILED(FSUSER_OpenFile(&g_file, g_sd, p, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
         {
             g_file = 0;
@@ -363,8 +392,11 @@ static bool StartRecordingAs(bool replay)
             Log("start refused: cannot create %s", NEXT_FS);
             return false;
         }
-        initial = (u64)first_file_mb(sdFree, MIN_SD_FREE_MB, FIRST_ALLOC / MB) * MB;
+        opened = Ticks() - beforeOpen;
+        const u64 beforeAlloc = Ticks();
+        initial = (u64)first_file_mb(sdFree, MIN_SD_FREE_MB, lite ? 16u : FIRST_ALLOC / MB) * MB;
         const Result rc = initial ? FSFILE_SetSize(g_file, initial) : (Result)0xE0000001;
+        allocated = Ticks() - beforeAlloc;
         if (R_FAILED(rc))
         {
             FSFILE_Close(g_file);
@@ -389,7 +421,10 @@ static bool StartRecordingAs(bool replay)
     }
     g_sdStop = g_noGrowth = false;
     g_shared.sdFreeMb = sdFree >= initial / MB ? sdFree - (u32)(initial / MB) : 0;
-    g_checkedExtent = 0;
+    /* A fresh small file already has a free-space snapshot. */
+    g_checkedExtent = initial && initial <= CHUNK_ALLOC ? initial : 0;
+    g_noGrowth = initial && g_shared.sdFreeMb < MIN_SD_FREE_MB + 16u;
+    g_io = (WriterTiming){0};
     g_freeChecks = g_freeMaxUs = g_infoMaxUs = g_infoFailures = g_logMaxUs = 0;
     g_growCount = g_growMaxMs = 0;
     g_writeTicks = 0;
@@ -472,6 +507,11 @@ static bool StartRecordingAs(bool replay)
     {
         /* its own file work waits for a step of a file being made (1.7 s instead of 0.2, O3DS 2026-11-15) */
         const u32 ms = TicksToUs(Ticks() - startTick) / 1000u;
+        if (!replay)
+            Log("start216 totalMs=%lu freeUs=%lu setupUs=%lu memoryUs=%lu fileUs=%lu deleteUs=%lu openUs=%lu allocUs=%lu infoUs=%lu delta=%u",
+                ms, TicksToUs(g_stT[0]-startTick), TicksToUs(g_stT[1]-g_stT[0]), TicksToUs(g_stT[2]-g_stT[1]),
+                TicksToUs(g_stT[3]-g_stT[2]), TicksToUs(deleted), TicksToUs(opened), TicksToUs(allocated),
+                TicksToUs(g_stT[4]-g_stT[3]), (unsigned)g_bottomDelta);
         if (ms >= 400u)
             Log("the start took %lu ms; %s", ms,
                 GROW_NAMES[grow0 ? grow0 : g_growing ? g_growing : g_growSteps != growSteps0 ? g_growLast : 0u]);

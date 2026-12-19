@@ -1,0 +1,58 @@
+/* Reproduce the plugin's page budget and transitions with real RGB565 frames. */
+#include "../../sysmod/source/compact.h"
+#include "../../sysmod/source/plgring.h"
+#include "codec.h"
+#include <stdio.h>
+#include <assert.h>
+#include <string.h>
+
+enum { W = 320, H = 240, N = W * H };
+static uint16_t pixels[N], prev[N], decoded[N];
+static uint32_t samples[CODEC_SAMPLES(W, H)];
+static uint8_t out[N * 3];
+
+int main(void)
+{
+    const uint32_t left = (2044u - 564u - 304u) * 1024u;
+    assert(compact_fits(left, 656, true, PLG_RING_BYTES));
+    assert(!compact_fits(left - 12u * 1024u, 656, true, PLG_RING_BYTES));
+    assert(!compact_fits(0, 656, false, PLG_RING_BYTES));
+    assert(compact_fits(left - 152u * 1024u, 656, false, PLG_RING_BYTES));
+    assert(compact_cap(31, 200)==256 && compact_cap(32,36)==192);
+    assert(compact_cap(40, 48)==128 && compact_cap(52,60)==64);
+    assert(!compact_settled(30000,2,true,false));
+    assert(!compact_settled(30000,2,false,true));
+    assert(!compact_settled(50000,1,false,false));
+    assert(compact_settled(35000,2,false,false));
+    assert(stream_end(2000,1000,800,1999)==2000);
+    assert(stream_end(2000,1000,800,2010)==2010);
+    assert(stream_end(2000,2011,2012,2010)==2012);
+    Compact c = {0};
+    unsigned run = 0;
+    for (unsigned i=0; i<240; i++) {
+        if (i==38) memset(pixels, 0xff, sizeof(pixels));
+        pixels[(i*857)%N] ^= 0xffff;
+        unsigned change = codec_sample_changed(samples,(uint8_t*)pixels,W,H,480,2,!i);
+        bool delta = i && compact_delta(&c,run!=0,change,i==88,i==1);
+        if (i==38 || i==88 || i==1) assert(!delta);
+        if (delta) {
+            bool key = run % 60 == 0;
+            size_t len = codec_xr32_encode_strided_v(prev,(uint8_t*)pixels,W,H,480,1,key,1,out);
+            assert(len && len<=codec_xr32_max_size(N));
+            if (!run) memset(decoded,0x55,sizeof(decoded));
+            assert(!codec_xr32_decode(out,len,decoded,N,key));
+            assert(!memcmp(pixels,decoded,sizeof(pixels)));
+            compact_result(&c,(unsigned)len,key);
+            run++;
+        } else {
+            assert(codec_c420_encode((uint8_t*)pixels,W,H,480,out)==N);
+            assert(!codec_c420_decode(out,N,decoded,W,H));
+            run=0;
+        }
+    }
+    assert(c.keys>=4 && c.frames>210 && c.bytes < N*20);
+    compact_result(&c,N,false);
+    assert(c.rejected==1);
+    for (int i=0;i<30;i++) assert(!compact_delta(&c,false,0,false,false));
+    puts("test_compact: ok");
+}
