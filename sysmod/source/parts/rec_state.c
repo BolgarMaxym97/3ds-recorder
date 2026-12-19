@@ -12,6 +12,9 @@ typedef struct {
     u8 screen, isStatic, wide;   /* wide: the top screen's 800 px mode, 800 columns DMA'd */
     u32 fmt, stride, size, timeUs;
     u64 startTick;
+#if REC_OLD30 == 2
+    u64 readyTick;
+#endif
     u32 pa;               /* the framebuffer it was read from (a game's new frame is usually in the other one) */
     u8 packed;            /* EncodeSlot packed it to RGB565 in place (Q565): what a screenshot then reads (ShotKeep) */
     volatile u8 claimed;  /* two converters (g_dual): one of them encodes it */
@@ -122,6 +125,7 @@ static void NoteEnd(u32 us)
 static bool   g_old30;
 #if REC_OLD30 == 2
 #include "pace30.h"
+static u32 g_dmaPeak[2], g_readyPeak[2], g_readySlow[2], g_stale[2], g_refHeld;
 static volatile u32 g_pairs, g_sdBusyMs, g_dspHoles;
 static u32 g_dspPrevious;
 static volatile bool g_pairOn;

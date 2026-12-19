@@ -40,10 +40,11 @@ static jmp_buf idle;
 static u64 Ticks(void) { return clockUs; }
 static u32 TicksToUs(u64 t) { return (u32)t; }
 static u32 SdFreeMb(void) { checks++; clockUs+=85000; return freeMb; }
+static u32 growUs=50000;
 static Result FSFILE_SetSize(u32 h,u64 size)
 {
     assert(h==1 && size>g_allocated && size<=g_allocated+CHUNK_ALLOC);
-    clockUs+=50000;
+    clockUs+=growUs;
     return growRc;
 }
 static Result FSFILE_Write(u32 h,u32 *done,u64 at,const unsigned char *src,u32 n,u32 flags)
@@ -124,20 +125,35 @@ int main(void)
     drain(3*g_block);
     assert(g_pairs==prevPairs+1 && g_io.slow && g_io.worstKB==512);
     g_fastPair=false;
+    u32 fast=0;
+    assert(next_extent_mb(8,610,&fast)==4 && next_extent_mb(4,65,&fast)==4);
+    for (u32 n=4;n<=32;n*=2) {
+        assert(next_extent_mb(n,18,&fast)==n && next_extent_mb(n,24,&fast)==n);
+        assert(next_extent_mb(n,25,&fast)==n && !fast);
+        for (int i=0;i<2;i++) assert(next_extent_mb(n,1,&fast)==n);
+        assert(next_extent_mb(n,1,&fast)==(n==32?32:n*2));
+    }
     g_block=128*KB;
     g_ringSize=768*KB;
-    g_w=g_r=g_written=15*MB;
+    growUs=610000;
+    g_io=(WriterTiming){0};
+    g_w=g_r=g_written=14*MB;
     g_allocated=16*MB;
     g_checkedExtent=g_allocated;
     g_lastInfoTick=Ticks();
     freeMb=1024;
     drain(g_block);
-    assert(g_io.early==1 && g_allocated==48*MB);
-    g_w=g_r=g_written=47*MB;
+    assert(g_io.early==1 && g_allocated==24*MB);
+    g_w=g_r=g_written=23*MB;
+    assert(g_io.slowGrows==1 && g_io.samples[0].ms==610 && g_io.samples[0].mb==8);
+    assert(g_io.samples[0].kb==0 && g_io.step==4);
+    drain(g_block);
+    assert(g_allocated==28*MB && g_io.samples[1].mb==4);
+    g_w=g_r=g_written=27*MB;
     g_sdStop=false;
     growRc=-1;
     drain(g_block);
-    assert(g_sdStop && g_noGrowth && !g_writeRc && g_allocated==48*MB);
+    assert(g_sdStop && g_noGrowth && !g_writeRc && g_allocated==28*MB);
     growRc=0;
     g_replay=true;
     assert(WriterGrow(g_allocated+1)==0);

@@ -317,7 +317,7 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
             const bool tracking = g_codecFrames[sc] != 0;
             const bool tight = cap < codec_xr32_max_size(words) ||
                                (!tracking && RingFill() > g_ringSize / 3u);
-            const bool delta = f == FB_RGB565 && !(fmt & WIDE_FMT) && known &&
+            const bool delta = (f == FB_RGB565 || f == FB_BGR8) && !(fmt & WIDE_FMT) && known &&
                                compact_delta(&g_compact, tracking, pct, tight, busy);
             if (delta != tracking) g_compact.switches++;
             g_c420Mode[sc] = !delta;
@@ -419,6 +419,15 @@ static void EncodeSlot(Slot *s, bool busy)
     const bool shortCap = g_bottomDelta && sc == 1 &&
                           RingFree() < (u32)codec_xr32_max_size(words) + 32u +
                                        (g_audioReserve ? g_audioReserveBytes : 0u);
+#if REC_OLD30 == 2
+    /* Preserve an active delta chain instead of adding a full C420 frame
+       to a congested ring. No sample or reference has been mutated yet. */
+    if (shortCap && g_codecFrames[sc] && sc == SecondScreen()) {
+        ++g_refHeld;
+        Drop(DROP_RING, sc, 0);
+        return;
+    }
+#endif
     const u32 maxLen = g_prev[sc] && !shortCap ? ((u32)codec_xr32_max_size(words) + 15u) & ~15u
                                   : ((u32)codec_c420_size(cols, rows) + 15u) & ~15u;
     const u32 need = sizeof(R3dRecHeader) + maxLen;

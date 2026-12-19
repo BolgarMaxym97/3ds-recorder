@@ -149,12 +149,15 @@ static u32 ConvProbeBegin(void)
 #if REC_OLD30 == 2
 static PaceScore g_scoreStart, g_scoreFirst;
 static u64 g_healthDue, g_probeCooldown;
+static u32 g_healthLate, g_health50, g_healthBacklog, g_probe50;
+static u64 g_firstCheck;
 static u32 g_healthFrames[2], g_healthSwaps[2], g_poorWindows;
 static void PaceWatchBegin(void)
 {
     g_probeStart = g_recStartTick;
     g_healthDue = g_probeStart + 3ull * SYSCLOCK_ARM11;
     g_probeCooldown = g_probeStart + 9ull * SYSCLOCK_ARM11;
+    g_healthLate = g_health50 = g_healthBacklog = 0;
     g_poorWindows = 0;
     for (int i = 0; i < 2; ++i)
         g_healthFrames[i] = g_healthSwaps[i] = 0;
@@ -176,7 +179,12 @@ static void PaceWatch(u64 now)
         g_healthSwaps[i] = swaps;
         g_healthFrames[i] = frames;
     }
-    if (g_probeStep != 1 || !slow || RingFill() >= g_ringSize / 3)
+    const bool review = pace_review(slow, g_compare && !g_trialComplete, g_pollLate - g_healthLate,
+                                    g_late50 - g_health50, g_paceByBacklog - g_healthBacklog);
+    g_healthLate = g_pollLate;
+    g_health50 = g_late50;
+    g_healthBacklog = g_paceByBacklog;
+    if (g_probeStep != 1 || !review || RingFill() >= g_ringSize / 3)
         g_poorWindows = 0;
     else if (++g_poorWindows >= 2 && now >= g_probeCooldown && now < g_probeAt)
     {
@@ -208,7 +216,41 @@ static void ConvProbeStep(void)
     if (!g_probeStep || g_isNew3ds) return;
     const u64 now = Ticks();
 #if REC_OLD30 == 2
-    if (g_old30) PaceWatch(now);
+    /* A DSP backlog of ~156 ms with a mostly empty ring points to
+       converter starvation. The owner finishes its current frame before
+       the new worker can run. No persistent cache update or return probe. */
+    if (g_bottomDelta && g_convOnGameCore && g_convCount == 2 && g_cfg.o3dsCore < 0 &&
+        g_aq && RingFill() < g_ringSize / 3u) {
+        const u32 tail = __atomic_load_n(&g_aqTail, __ATOMIC_ACQUIRE);
+        const u32 queued = __atomic_load_n(&g_aqHead, __ATOMIC_ACQUIRE) - tail;
+        if (queued >= 32u && queued <= g_aqCap) {
+            g_probeStep = 0;
+            ConvUse(g_convActive ^ 1u, "compact217 DSP backlog");
+            LightEvent_Signal(&g_convEvent);
+            return;
+        }
+    }
+    if (g_old30) {
+        PaceWatch(now);
+        if (g_probeStep >= 2) {
+            bool abortProbe = g_pollLate - g_scoreStart.late > 4 || g_late50 != g_probe50;
+            if (g_probeStep == 4 && now >= g_firstCheck && now < g_probeAt) {
+                g_firstCheck = U64_MAX;
+                abortProbe |= pace_abort(g_probeA, g_shared.framesTop + g_shared.framesBot - g_probeFrames,
+                                         ProbeScore().lost - g_scoreStart.lost);
+            }
+            if (abortProbe) {
+                if (g_probeStep >= 3) {
+                    ConvUse(g_probeFrom, NULL);
+                    g_paceCut = g_probePace;
+                }
+                g_probeStep = 1;
+                g_probeAt = U64_MAX;
+                Log("probe217 interrupted step, keeping core %ld", g_convCores[g_convActive]);
+                return;
+            }
+        }
+    }
 #endif
     if (now < g_probeAt) return;
     const u64 window = PROBE_US * (SYSCLOCK_ARM11 / 1000000u);
@@ -220,6 +262,7 @@ static void ConvProbeStep(void)
 #if REC_OLD30 == 2
         if (g_old30)
         {
+            g_probe50 = g_late50;
             g_scoreStart = ProbeScore();
             g_probeCooldown = now + 45ull * SYSCLOCK_ARM11;
         }
@@ -248,7 +291,10 @@ static void ConvProbeStep(void)
     {
         g_probeFrames = frames;
 #if REC_OLD30 == 2
-        if (g_old30) g_scoreStart = ProbeScore();
+        if (g_old30) {
+            g_scoreStart = ProbeScore();
+            g_firstCheck = now + SYSCLOCK_ARM11;
+        }
 #endif
         g_probeStep = 4;
         g_probeAt = now + window;
@@ -275,7 +321,8 @@ static void ConvProbeStep(void)
         if (a.swaps < 45 || bsys.swaps < 45 || a.late > 4 || bsys.late > 4)
         {
             ConvUse(g_probeFrom, "pace30 inconclusive, keeping original core");
-            g_probeAt = now + 90ull * SYSCLOCK_ARM11;
+            g_paceCut = g_probePace;
+            g_probeAt = U64_MAX;
             return;
         }
         if (best == gameIdx && !pace_game_wins(a, bsys))

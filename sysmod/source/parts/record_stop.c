@@ -636,6 +636,14 @@ static void StopRecording(const char *why, bool releaseFirst)
         TicksToUs(afterClose-afterTrim), TicksToUs(afterRename-afterClose), g_io.slow, g_io.worstAt,
         g_io.worstKB, g_io.growAt, g_io.early, (unsigned)g_io.pairSlow);
 #if REC_OLD30 == 2
+    Log("queue217 dmaObservedUs=%lu/%lu readyUs=%lu/%lu ready50=%lu/%lu stale=%lu/%lu heldRef=%lu",
+        g_dmaPeak[0], g_dmaPeak[1], g_readyPeak[0], g_readyPeak[1], g_readySlow[0], g_readySlow[1],
+        g_stale[0], g_stale[1], g_refHeld);
+    Log("extent217 slow65=%lu nextMB=%lu", g_io.slowGrows, g_io.step);
+    for (u32 j = 0; j < g_io.slowGrows && j < 16; j++) {
+        const GrowSample *s = &g_io.samples[j];
+        Log("grow217 atMs=%lu ms=%lu addMB=%lu fillKB=%lu", s->at, s->ms, s->mb, s->kb);
+    }
     Log("compact216 bottom=%u xr=%lu keys=%lu bytes=%lu switches=%lu misses=%lu cardSkips=%lu relief=%lu blockedMs=%lu audioPeak=%lu/%lu",
         (unsigned)g_bottomDelta, g_compact.frames, g_compact.keys, (u32)g_compact.bytes, g_compact.switches,
         g_compact.rejected, g_cardSkips, g_cardRelief, g_cardWorst, g_audioPeak, aq ? g_aqCap : 0ul);

@@ -14,6 +14,9 @@ static uint8_t out[N * 3];
 int main(void)
 {
     const uint32_t left = (2044u - 564u - 304u) * 1024u;
+    assert(2u*((400u*720u+4095u)&~4095u)==568u*1024u);
+    assert(compact_fits(left-4096u,656,true,PLG_RING_BYTES));
+    assert(!compact_fits(left-4096u,656,true,PLG_RING_BYTES+128u*1024u));
     assert(compact_fits(left, 656, true, PLG_RING_BYTES));
     assert(!compact_fits(left - 12u * 1024u, 656, true, PLG_RING_BYTES));
     assert(!compact_fits(0, 656, false, PLG_RING_BYTES));

@@ -16,7 +16,15 @@ static u64 FileOffset(u64 at)
 /* The writer owns the free-space snapshot. No synchronous filesystem
    calls from the capture loop. Space inside an allocated file is already
    paid for; query near its end and always before another allocation. */
-typedef struct { u32 slow, worstAt, worstKB, growAt, early; bool pairSlow; } WriterTiming;
+typedef struct { u32 at, ms, mb, kb; } GrowSample;
+typedef struct {
+    u32 slow, worstAt, worstKB, growAt, early;
+    bool pairSlow;
+#if REC_OLD30 == 2
+    u32 step, fast, slowGrows;
+    GrowSample samples[16];
+#endif
+} WriterTiming;
 static WriterTiming g_io;
 static volatile bool g_sdStop;
 static bool g_noGrowth;
@@ -37,7 +45,18 @@ static Result WriterGrow(u64 required)
 {
     if (g_replay || required <= g_allocated) return 0;
     const u32 mb = WriterSpace();
-    const u32 add = growth_mb(mb, MIN_SD_FREE_MB, CHUNK_ALLOC / MB);
+    u32 chunk = CHUNK_ALLOC / MB;
+#if REC_OLD30 == 2
+    const bool small = g_block == 128u * KB;
+    if (small) {
+        chunk = g_io.step ? g_io.step : 8;
+        const u64 need = (required - g_allocated - 1) / MB + 1;
+        if (need > UINT32_MAX) return (Result)0xE0000001;
+        if (chunk < need) chunk = (u32)need;
+    }
+    const u32 kb = (u32)((__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r) / KB);
+#endif
+    const u32 add = growth_mb(mb, MIN_SD_FREE_MB, chunk);
     const u64 next = g_allocated + (u64)add * MB;
     if (required > next) return (Result)0xE0000001;
     const u64 t0 = Ticks();
@@ -49,6 +68,12 @@ static Result WriterGrow(u64 required)
     if (mb - add < MIN_SD_FREE_MB + 16u) g_noGrowth = true;
     const u32 ms = TicksToUs(Ticks() - t0) / 1000u;
     g_growCount++;
+#if REC_OLD30 == 2
+    if (small) g_io.step = next_extent_mb(g_io.step ? g_io.step : 8, ms, &g_io.fast);
+    if (ms >= 65 && g_io.slowGrows++ < 16)
+        g_io.samples[g_io.slowGrows - 1] = (GrowSample){
+            (u32)(TicksToUs64(t0 - g_recStartTick) / 1000u), ms, add, kb };
+#endif
     if (ms > g_growMaxMs) {
         g_growMaxMs = ms;
         g_io.growAt = (u32)(TicksToUs64(t0 - g_recStartTick) / 1000u);
@@ -152,11 +177,11 @@ static void WriterMain(void *arg)
                 if (us > g_infoMaxUs) g_infoMaxUs = us;
             }
             /* A small ring cannot absorb a long allocation plus a queued block.
-               Grow just after draining it, at most 1 MiB early. A failed
+               Grow just after draining it, up to 2 MiB early. A failed
                speculative extension leaves the existing extent writable. */
             else if (g_block == 128u * KB && g_recording && !g_replay && !g_powerOffQuiet &&
                      R_SUCCEEDED(g_writeRc) && !g_noGrowth && g_allocated >= g_written &&
-                     g_allocated - g_written <= MB &&
+                     g_allocated - g_written <= (REC_OLD30 == 2 ? 2u : 1u) * MB &&
                      __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r < g_block / 2u)
             {
                 if (R_FAILED(WriterGrow(g_allocated + 1u))) {

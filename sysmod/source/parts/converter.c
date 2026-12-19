@@ -38,6 +38,11 @@ static void ReapDmas(void)
         {
             svcCloseHandle(s->dma);
             s->dma = 0;
+#if REC_OLD30 == 2
+            s->readyTick = Ticks();
+            const u32 dma = TicksToUs(s->readyTick - s->startTick);
+            if (dma > g_dmaPeak[s->screen]) g_dmaPeak[s->screen] = dma;
+#endif
             __atomic_store_n(&s->state, 2, __ATOMIC_RELEASE);
             LightEvent_Signal(&g_convEvent);
         }
@@ -83,7 +88,7 @@ static void ConverterStep(void)
            time, so the console's player took them for late and never showed them, and in the MP4
            the bottom screen ran behind the top one. The top screen keeps its lead where frames
            are captured (PollScreens: the bottom one waits behind a busy top screen). */
-        if (s->state == 2 && (!next || s->startTick < next->startTick ||
+        if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) == 2 && (!next || s->startTick < next->startTick ||
                               (s->startTick == next->startTick && s->screen != SecondScreen())))
             next = s;
     }
@@ -113,6 +118,26 @@ static void ConverterStep(void)
         return;
     }
     g_convWaiting = false;
+#if REC_OLD30 == 2
+    const u32 screen = next->screen;
+    const u32 lag = TicksToUs(Ticks() - next->readyTick);
+    if (lag > g_readyPeak[screen]) g_readyPeak[screen] = lag;
+    g_readySlow[screen] += lag >= 50000;
+    /* Single consumer only. Keep the most recent completed frame on
+       each display. Never discard an in-flight DMA or a screenshot. */
+    if (g_bottomDelta && g_recording && lag >= 100000 && !PackerOn()) {
+        for (u32 i = 0; i < 2 * MAX_SLOTS; ++i) {
+            Slot *s = &g_slots[i];
+            if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) == 2 &&
+                s->screen == screen && s->startTick > next->startTick) {
+                ++g_stale[screen];
+                if (!ShotKeep(next)) __atomic_store_n(&next->state, 0, __ATOMIC_RELEASE);
+                g_convInSlot = false;
+                return;
+            }
+        }
+    }
+#endif
     /* on this core, where the frame is read: the DMA wrote around the cache */
     svcInvalidateProcessDataCache(CUR_PROCESS_HANDLE, (u32)next->buf, next->size);
     u32 waiting = 0;   /* other frames DMA'd or on their way */

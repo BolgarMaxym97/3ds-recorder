@@ -169,11 +169,25 @@ static bool StartRecordingAs(bool replay)
        O3DS 2026-11-08. */
     g_audioReserveBytes = g_inPlg ? AUDIO_RESERVE / 2u : AUDIO_RESERVE;
     g_stT[1] = Ticks();
+#if REC_OLD30 == 2
+    const bool hybrid = g_c420Always && !replay && g_cfg.bottom && !g_cfg.audioDebug && !g_cfg.abTest &&
+                        g_cfg.c420 < 0 && !g_cfg.lossless && !g_intraOn && g_mirrorSize;
+    /* Two 284 KiB BGR8 frames need one more page than three RGB565
+       frames. Spend it only when all other allocations still fit. */
+    const u32 both = ARENA_CAP_PLG_C420[0] + ARENA_CAP_PLG_C420[1] + 4096u;
+    const bool extra = hybrid && g_cfg.top && g_plgSize - g_plgTop >= both &&
+        compact_fits(g_plgSize - g_plgTop - both, sizeof(AudioItem), g_cfg.audio, PLG_RING_BYTES);
+    g_refHeld = 0;
+#endif
     for (int sc = 0; sc < 2; sc++)
     {
         g_arenaCap[sc] = g_inPlg ? plg_arena(g_c420Always && !replay ? ARENA_CAP_PLG_C420 : ARENA_CAP_PLG,
                                                sc, g_cfg.top, g_cfg.bottom)
                                  : lite ? ARENA_CAP_LITE[sc] : ARENA_CAP[sc];
+#if REC_OLD30 == 2
+        if (extra && !sc) g_arenaCap[sc] += 4096u;
+        g_dmaPeak[sc] = g_readyPeak[sc] = g_readySlow[sc] = g_stale[sc] = 0;
+#endif
         g_arena[sc] = BigAlloc(g_arenaCap[sc]);
         g_prev[sc] = g_c420Always ? NULL : BigAlloc((sc == 0 ? 400u : 320u) * 240u * 2u);
         g_c420Keep[sc] = replay && g_c420On ? BigAlloc((u32)codec_c420_size(sc == 0 ? 400u : 320u, 240u)) : NULL;
@@ -186,9 +200,7 @@ static bool StartRecordingAs(bool replay)
 #if REC_OLD30 == 2
     /* No increase in the game's heap or SYSTEM allocation. A missing mirror,
        Replay, explicit codec choices and small heaps keep the original plan. */
-    if (g_c420Always && !replay && g_cfg.bottom && !g_cfg.audioDebug && !g_cfg.abTest &&
-        g_cfg.c420 < 0 && !g_cfg.lossless && !g_intraOn && g_mirrorSize &&
-        g_arena[0] && g_arena[1] &&
+    if (hybrid && g_arena[0] && g_arena[1] &&
         compact_fits(g_plgSize - g_plgTop, sizeof(AudioItem), g_cfg.audio, PLG_RING_BYTES)) {
         g_prev[1] = BigAlloc(COMPACT_REF);
         g_bottomDelta = g_prev[1] != NULL;
@@ -291,6 +303,16 @@ static bool StartRecordingAs(bool replay)
         g_bottomDelta = false;
         g_prev[1] = NULL;
     }
+#if REC_OLD30 == 2
+    /* Smash EUR lost both audio and video for seconds with its cached
+       game core. Ignore only that verdict, without touching .cores.
+       Other games keep their choice until real starvation is observed. */
+    if (g_bottomDelta && !isN3ds && g_cfg.o3dsCore < 0 && g_convCount == 2 &&
+        ApplicationTid() == 0x00040000000EE000ull) {
+        g_probeStep = 0;
+        ConvUse(g_convCores[0] == 1 ? 0u : 1u, "compact217 system core");
+    }
+#endif
     g_ringOver = !g_ring ? 0u : g_ringMirror ? over : !g_inPlg ? over : 0u;
     if (!g_ring)
     {

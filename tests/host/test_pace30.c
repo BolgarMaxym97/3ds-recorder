@@ -97,6 +97,13 @@ int main(void)
     g_manualRace=false;
     TrialStart();
     assert(!g_compare && g_adapt && !g_refHz);
+    assert(pace_review(true,false,4,0,3));
+    assert(!pace_review(true,false,4,1,3));
+    assert(!pace_review(true,false,5,0,3));
+    assert(!pace_review(true,false,0,0,2));
+    assert(!pace_review(true,true,0,0,8));
+    assert(pace_abort(174,32,0) && !pace_abort(174,56,0));
+    assert(!pace_abort(90,18,0) && pace_abort(174,60,1));
     assert(!pace_shortfall(30,0) && !pace_shortfall(180,81));
     assert(pace_shortfall(180,80) && pace_shortfall(60,53));
     unsigned streak=0;

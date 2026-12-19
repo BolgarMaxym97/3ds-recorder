@@ -56,3 +56,17 @@ static inline unsigned pace_shift(unsigned cut)
 {
     return cut > 0 && cut <= 96 ? (cut / 3 < 16 ? cut / 3 : 16) : 0;
 }
+
+/* Missed polls hide swaps. Only investigate sustained converter backlog
+   outside the comparison windows, with headroom on the card. */
+static inline bool pace_review(bool slow, bool comparing, uint32_t late, uint32_t gaps, uint32_t backlog)
+{
+    return slow && !comparing && late <= 4 && !gaps && backlog >= 3;
+}
+
+/* The first second of the alternative vs three seconds on the original.
+   Leave margin for one delayed pair. */
+static inline bool pace_abort(uint32_t first, uint32_t second, uint32_t lost)
+{
+    return lost || (first >= 120 && (second + 2) * 4 < first);
+}

@@ -129,7 +129,7 @@ static void PollAudio(void)
     {
         const u32 gap = TicksToUs(tick - g_audioLastPollTick);
 #if REC_OLD30 == 2
-        if (g_compareAudio) g_audioRecover = gap > 4000 && gap < 20000;
+        if (g_compareAudio) g_audioRecover = gap > 4200 && gap < 20000;
 #endif
         if (gap > g_audioMaxGapUs)
             g_audioMaxGapUs = gap;
@@ -226,7 +226,7 @@ static void PollAudio(void)
         memcpy(it->pcm, g_audioCur[r], AUDIO_BYTES);
         __atomic_store_n(&g_aqHead, head + 1, __ATOMIC_RELEASE);
     }
-    if (g_aqHead - g_aqTail >= 16)
+    if (g_aqHead - g_aqTail >= (g_bottomDelta ? 8u : 16u))
         LightEvent_Signal(PackerOn() ? &g_packEvent : &g_convEvent);
 }
 
