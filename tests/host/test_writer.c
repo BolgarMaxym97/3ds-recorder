@@ -154,7 +154,11 @@ int main(void)
     clockUs+=4500000;
     drain(g_block);
     assert(g_io.earlyInfo==1 && g_io.events==1);
+    g_logLen=100;
+    const u32 oldFlushes=flushes;
     for (unsigned i=0;i<4100;i++) drain(g_block);
+    assert(flushes==oldFlushes && g_logLen==100);
+    g_logLen=0;
     assert(g_allocated>512ull*MB && g_io.early>10 && !g_sdStop && !g_writeRc);
     writeUs=90000;
     g_bgrPair=false;

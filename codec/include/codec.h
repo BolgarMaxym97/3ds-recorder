@@ -193,6 +193,10 @@ extern uint8_t codec_c420_b[97];
         s_ = 4u * (((w) >> 10) & 31u), (px)[2] = (uint16_t)(codec_c420_r[(s_ + A_) >> 2] | codec_c420_g[(s_ + C_) >> 1] | codec_c420_b[(s_ + B_) >> 2]); \
         s_ = 4u * (((w) >> 15) & 31u) + 1u, (px)[3] = (uint16_t)(codec_c420_r[(s_ + A_) >> 2] | codec_c420_g[(s_ + C_) >> 1] | codec_c420_b[(s_ + B_) >> 2]); \
     } while (0)
+/* Non-overlapping, word-aligned 76800-byte bottom buffers. Returns zero if a full
+   key is preferable. The decoder updates an existing RGB565 frame. */
+size_t codec_d420_pack(const uint8_t *prev, const uint8_t *cur, uint8_t *out);
+int codec_d420_apply(const uint8_t *data, size_t size, uint16_t *frame, uint32_t cols);
 /* The same with column c at frame + c * stride words (the player's textures: no copy). */
 int codec_c420_decode_strided(const uint8_t *in, size_t in_size, uint16_t *frame, uint32_t cols, uint32_t rows,
                               uint32_t stride);

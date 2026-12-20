@@ -47,7 +47,7 @@ int main(int argc, char **argv)
     R3dRecHeader h;
     while (fread(&h, 1, sizeof(h), f) == sizeof(h)) {
         const int delta = h.magic == R3D_MAGIC_XFRAME || h.magic == R3D_MAGIC_YFRAME || h.magic == R3D_MAGIC_HFRAME ||
-                          h.magic == R3D_MAGIC_QFRAME || h.magic == R3D_MAGIC_CFRAME;
+                          h.magic == R3D_MAGIC_DFRAME || h.magic == R3D_MAGIC_QFRAME || h.magic == R3D_MAGIC_CFRAME;
         const uint32_t stored = delta ? (h.len + 15u) & ~15u : h.len;
         if (stored > sizeof(in) || fread(in, 1, stored, f) != stored)
             break;

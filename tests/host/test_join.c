@@ -30,7 +30,7 @@ typedef struct {
 static int is_video(uint32_t m)
 {
     return m == R3D_MAGIC_FRAME || m == R3D_MAGIC_XFRAME || m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME ||
-           m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME;
+           m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_CFRAME;
 }
 
 static void put(Rec *r, uint32_t magic, uint32_t len, uint32_t timeUs, uint8_t screen)
@@ -60,7 +60,10 @@ static Rec make(uint8_t mode, uint32_t seconds, uint64_t startMs, int closed)
     for (uint32_t t = 0; t < seconds * 1000000u; t += 33333u) {
         put(&r, t % 1000000u < 33333u ? R3D_MAGIC_CFRAME : R3D_MAGIC_YFRAME, 3000 + rnd() % 5000, t,
             (uint8_t)(t % 1000000u < 33333u ? R3D_SCREEN_KEY : 0));
-        put(&r, R3D_MAGIC_CFRAME, 2000 + rnd() % 3000, t + 5000u, 1 | R3D_SCREEN_KEY);
+        if (t % 1000000u < 33333u)
+            put(&r, R3D_MAGIC_CFRAME, 2000 + rnd() % 3000, t + 5000u, 1 | R3D_SCREEN_KEY | R3D_SCREEN_RETAIN);
+        else
+            put(&r, R3D_MAGIC_DFRAME, 2400 + 16 * (rnd() % 160), t + 5000u, 1);
         put(&r, R3D_MAGIC_AUDIO, 160 * 4 + 16, t + 1000u, R3D_STREAM_AUDIO);
         if (t == 300000u)
             put(&r, R3D_MAGIC_PAD, 4096, 0, 0);

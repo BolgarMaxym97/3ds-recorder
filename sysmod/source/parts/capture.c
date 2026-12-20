@@ -381,7 +381,9 @@ static u32 g_flowN, g_flowPeak;
 /* Match the six-second controls. No file I/O in the capture loop.
    A slow poll also hides swaps, so report it alongside source stalls. */
 typedef struct { u32 swaps, gaps, late; } SourceWindow;
-static SourceWindow g_source[16];
+static SourceWindow g_source[20];
+static u32 g_prevSecond, g_windowCount;
+static struct { u32 sec, swaps, late, fill; } g_windows[8];
 static u32 g_sourceN, g_sourceGaps;
 #endif
 
@@ -730,7 +732,23 @@ static u32 PollScreens(void)
             g_pollAtMax = (u32)(nowUs / 1000);
         }
     }
-    if (g_timingMetrics && g_sourceN < 16 && nowUs >= (g_sourceN + 1u) * 6000000ull) {
+    if (g_timingMetrics && g_inPlg && nowUs >= (g_windowCount + 1ull) * 1000000ull) {
+        const u32 swaps = g_track[1-second].swaps;
+        const u32 count = swaps - g_prevSecond;
+        g_prevSecond = swaps;
+        ++g_windowCount;
+        if (g_windowCount > 1 && count >= 20 && count < (g_bgrPair ? 28u : 55u)) {
+            for (u32 i = 0; i < 8; ++i) {
+                if (g_windows[i].sec) continue;
+                g_windows[i].sec = g_windowCount;
+                g_windows[i].swaps = count;
+                g_windows[i].late = g_wakeLate;
+                g_windows[i].fill = fill / KB;
+                break;
+            }
+        }
+    }
+    if (g_timingMetrics && g_sourceN < 20 && nowUs >= (g_sourceN + 1u) * 6000000ull) {
         g_source[g_sourceN++] = (SourceWindow){ g_track[1-second].swaps, g_sourceGaps, g_pollLate };
     }
     if (g_timingMetrics && (g_lite || g_isNew3ds) && g_flowN < 8) {
@@ -893,10 +911,20 @@ static u32 PollScreens(void)
         {
             if (!lowBottom && !PaceTake(sc))
             {
-                if (g_old30 || g_bottomDelta)
-                    g_paceSkips[sc]++;
-                g_throttled++;
-                continue;
+#if REC_OLD30 == 2
+                if (sc == 1 && g_bgrPair && g_bottomDelta && t->lastFrameUs &&
+                    map_due(frameUs - t->lastFrameUs, fill / (g_ringSize / 100u), g_cardCap,
+                            g_paceCut, __atomic_load_n(&g_bottomCost, __ATOMIC_ACQUIRE), g_map.protect)) {
+                    g_paceAcc[sc] = 0;
+                    ++g_rescued;
+                } else
+#endif
+                {
+                    if (g_old30 || g_bottomDelta)
+                        g_paceSkips[sc]++;
+                    g_throttled++;
+                    continue;
+                }
             }
         }
         else if (fill > g_ringSize / 100u * THROTTLE_PCT)

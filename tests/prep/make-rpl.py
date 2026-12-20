@@ -9,7 +9,7 @@ import sys
 
 src = open(sys.argv[1], "rb").read()
 ring = int(sys.argv[3]) * 1024 if len(sys.argv) > 3 else len(src) * 6 // 10 // 16 * 16
-VIDEO = {b"R3DF", b"R3DX", b"R3DY", b"R3DH", b"R3DQ", b"R3DC"}
+VIDEO = {b"R3DF", b"R3DX", b"R3DY", b"R3DH", b"R3DQ", b"R3DC", b"R3DD"}
 at, recs = 32, []
 while at + 16 <= len(src):
     magic, size, us, screen = struct.unpack_from("<4sIIB", src, at)

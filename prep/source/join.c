@@ -20,7 +20,7 @@ typedef struct {
 static int is_video(uint32_t m)
 {
     return m == R3D_MAGIC_FRAME || m == R3D_MAGIC_XFRAME || m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME ||
-           m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME;
+           m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME;
 }
 
 static int exists(const char *path)

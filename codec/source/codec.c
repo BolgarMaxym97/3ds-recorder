@@ -896,6 +896,60 @@ void codec_c420_block(uint32_t w, uint16_t px[4])
 #undef C420_PX
 }
 
+size_t codec_d420_pack(const uint8_t *prev, const uint8_t *cur, uint8_t *out)
+{
+    /* The ARM11 encoder supplies aligned buffers. Let the compiler
+       use word loads even when unaligned accesses are disabled. */
+    if (((uintptr_t)prev | (uintptr_t)cur | (uintptr_t)out) & 3u) return 0;
+#if defined(__GNUC__)
+    prev = __builtin_assume_aligned(prev, 4);
+    cur = __builtin_assume_aligned(cur, 4);
+    out = __builtin_assume_aligned(out, 4);
+#endif
+    size_t n = 2400;
+    for (unsigned i = 0; i < 2400; ++i) {
+        unsigned mask = 0;
+        for (unsigned j = 0; j < 8; ++j, prev += 4, cur += 4) {
+            uint32_t a, b;
+            memcpy(&a, prev, 4);
+            memcpy(&b, cur, 4);
+            if (a == b) continue;
+            if (n >= 76800 - 16) return 0;
+            memcpy(out + n, &b, 4);
+            n += 4;
+            mask |= 1u << j;
+        }
+        out[i] = (uint8_t)mask;
+    }
+    while (n & 15u) out[n++] = 0;
+    return n;
+}
+
+int codec_d420_apply(const uint8_t *data, size_t size, uint16_t *frame, uint32_t cols)
+{
+    if (cols != 320 || size < 2400 || size >= 76800 || (size & 15u)) return -1;
+    codec_c420_init();
+    size_t pos = 2400;
+    unsigned bit = 0;
+    for (unsigned x = 0; x < 320; x += 2) {
+        uint16_t *a = frame + x * 240;
+        for (unsigned y = 0; y < 240; y += 2, ++bit) {
+            if (!(data[bit >> 3] & (1u << (bit & 7)))) continue;
+            if (pos + 4 > size) return -1;
+            const uint8_t *p = data + pos;
+            uint16_t px[4];
+            const uint32_t word = p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
+            CODEC_C420_BLOCK(word, px);
+            a[y] = px[0]; a[y+1] = px[1];
+            a[240+y] = px[2]; a[241+y] = px[3];
+            pos += 4;
+        }
+    }
+    if (size - pos >= 16) return -1;
+    while (pos < size) if (data[pos++]) return -1;
+    return 0;
+}
+
 uint32_t codec_sample_changed(uint32_t *samples, const uint8_t *src, uint32_t cols, uint32_t rows, uint32_t stride,
                               uint32_t bpp, int first)
 {

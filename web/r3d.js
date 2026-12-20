@@ -27,7 +27,7 @@
   'use strict';
 
   const M = {
-    FILE: 0x42443352, FRAME: 0x46443352, XFRAME: 0x58443352, YFRAME: 0x59443352, HFRAME: 0x48443352, QFRAME: 0x51443352, CFRAME: 0x43443352,
+    FILE: 0x42443352, FRAME: 0x46443352, XFRAME: 0x58443352, YFRAME: 0x59443352, HFRAME: 0x48443352, QFRAME: 0x51443352, CFRAME: 0x43443352, DFRAME: 0x44443352,
     PAD: 0x50443352, AUDIO: 0x41443352, DSPMEM: 0x4d443352, END: 0x45443352, INPUT: 0x49443352, VOICE: 0x56443352,
   };
   const FILE_INPUT = 2, FILE_VOICE = 4, FILE_MAIN_BOTTOM = 8;
@@ -79,27 +79,34 @@
 
   // A frame on its own at half the bytes (codec_c420_decode): one 32-bit word for 2 x 2 pixels.
   // Returns false on a wrong size.
-  function c420Decode(inp, frame, cols) {
+  function c420Decode(inp, frame, cols, patch = false) {
     const rows = 240;
-    if (inp.length !== cols * rows || frame.length !== cols * rows) return false;
+    if (frame.length !== cols * rows) return false;
+    if (patch ? cols !== 320 || inp.length < 2400 || inp.length >= 76800 || (inp.length & 15)
+              : inp.length !== cols * rows) return false;
     const clamp = (v, max) => (v < 0 ? 0 : v > max ? max : v);
     const pixel = (y, o, co, cg) => {
       const s = 4 * y + 2 - o, t = s - 2 * cg;
       return (clamp((t + 2 * co + 2) >> 2, 31) << 11) | (clamp((s + 2 * cg + 1) >> 1, 63) << 5) |
         clamp((t - 2 * co + 2) >> 2, 31);
     };
-    let p = 0;
+    let p = patch ? 2400 : 0, bit = 0;
     for (let c = 0; c < cols; c += 2) {
       const a = c * rows, b = a + rows;
-      for (let r = 0; r < rows; r += 2, p += 4) {
+      for (let r = 0; r < rows; r += 2, bit++) {
+        if (patch && !(inp[bit >> 3] & (1 << (bit & 7)))) continue;
+        if (p + 4 > inp.length) return false;
         const lo = inp[p] | (inp[p + 1] << 8) | (inp[p + 2] << 16), hi = inp[p + 3];
         const co = (((lo >> 20) & 15) | ((hi & 3) << 4)) - 32, cg = (hi >> 2) - 32;
         frame[a + r] = pixel(lo & 31, 0, co, cg);
         frame[a + r + 1] = pixel((lo >> 5) & 31, 2, co, cg);
         frame[b + r] = pixel((lo >> 10) & 31, 2, co, cg);
         frame[b + r + 1] = pixel((lo >> 15) & 31, 1, co, cg);
+        p += 4;
       }
     }
+    if (inp.length - p >= 16) return false;
+    while (p < inp.length) if (inp[p++]) return false;
     return true;
   }
 
@@ -633,7 +640,7 @@
         // the end record's time is the recording's length (a still, silent tail included, as prep.c reads it)
         if (h.magic === M.END) { if (h.timeUs > this.endUs) this.endUs = h.timeUs; this.done = true; break; }
         const delta = h.magic === M.XFRAME || h.magic === M.YFRAME || h.magic === M.HFRAME || h.magic === M.QFRAME ||
-          h.magic === M.CFRAME;
+          h.magic === M.CFRAME || h.magic === M.DFRAME;
         const known = delta || h.magic === M.FRAME || h.magic === M.PAD || h.magic === M.AUDIO || h.magic === M.DSPMEM ||
           h.magic === M.INPUT || h.magic === M.VOICE;
         // the end of a cut-off file; a newer record type is stepped over
@@ -740,6 +747,8 @@
         ok = huffXr32Decode(payload, s.px, key);
       } else if (h.magic === M.QFRAME) {
         ok = q565Decode(payload, s.px);
+      } else if (h.magic === M.DFRAME) {
+        ok = !key && c420Decode(payload, s.px, s.cols, true);
       } else if (h.magic === M.CFRAME) {
         ok = c420Decode(payload, s.px, s.px.length / 240);
       } else {
@@ -894,7 +903,7 @@
       const d = new DataView(buf.buffer, buf.byteOffset + (off - bufOff), 16);
       const magic = d.getUint32(0, true), len = d.getUint32(4, true), timeUs = d.getUint32(8, true);
       if (magic === M.END) return timeUs;
-      const delta = magic === M.XFRAME || magic === M.YFRAME || magic === M.HFRAME || magic === M.QFRAME || magic === M.CFRAME;
+      const delta = magic === M.XFRAME || magic === M.YFRAME || magic === M.HFRAME || magic === M.QFRAME || magic === M.CFRAME || magic === M.DFRAME;
       const known = delta || magic === M.FRAME || magic === M.PAD || magic === M.AUDIO || magic === M.DSPMEM || magic === M.INPUT || magic === M.VOICE;
       if (!known && !skippable(magic, len)) break;
       if (len > (16 << 20)) break;

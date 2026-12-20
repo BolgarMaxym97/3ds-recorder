@@ -219,6 +219,8 @@ static bool StartRecordingAs(bool replay)
     }
     g_flowN = g_flowPeak = 0;
     g_sourceN = g_sourceGaps = 0;
+    g_prevSecond = g_windowCount = 0;
+    memset(g_windows, 0, sizeof(g_windows));
     g_cardRead = g_cardProgressUs = 0;
     g_lightFrames = g_quickRestore = 0;
     g_cardCap = 256;
@@ -354,6 +356,8 @@ static bool StartRecordingAs(bool replay)
                             replay, g_c420On, g_cfg.fps);
 #if REC_OLD30 == 2
     g_sparse = (SparseTrial){0};
+    g_delta = (MapDelta){0};
+    g_rescued = g_lastGapN = 0;
     g_map = (MapPace){.baseline = g_bgrPair && g_manualRace ? g_refHz : 0};
     g_bottomCost = g_pollRequested = g_wakeLate = g_wakePeak = 0;
     g_sleepStart = 0;

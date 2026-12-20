@@ -653,6 +653,13 @@ static void StopRecording(const char *why, bool releaseFirst)
     Log("pace219 quickRestore=%lu", g_quickRestore);
     if (g_timingMetrics) Log("wake211 late2=%lu peakUs=%lu", g_wakeLate, g_wakePeak);
     if (g_bgrPair && g_bottomDelta) {
+        Log("delta212 tries=%lu patches=%lu keys=%lu rejected=%lu savedKB=%llu packUs=%llu peakUs=%lu slow=%lu breaks=%lu rescue=%lu",
+            (u32)g_delta.attempts, (u32)g_delta.patches, (u32)g_delta.keys, (u32)g_delta.rejected,
+            (u64)(g_delta.saved / KB), (u64)g_delta.totalUs, (u32)g_delta.peakUs, (u32)g_delta.slow,
+            (u32)g_delta.breaks, g_rescued);
+        for (u32 i = 0; i < g_lastGapN; ++i)
+            Log("gap212 endMs=%lu gapUs=%lu queuedKB=%lu bottomBytes=%lu",
+                g_lastGaps[i].at, g_lastGaps[i].gap, g_lastGaps[i].kb, g_lastGaps[i].cost);
         Log("map211 ref=%lu guardSec=%lu forecast=%lu shifted=%lu earlyInfo=%lu events=%lu",
             (u32)g_map.baseline, (u32)g_map.guarded, (u32)g_map.forecast, (u32)g_map.shifted,
             g_io.earlyInfo, g_io.events);
@@ -686,6 +693,9 @@ static void StopRecording(const char *why, bool releaseFirst)
     Log("compact216 bottom=%u xr=%lu keys=%lu bytes=%lu switches=%lu misses=%lu cardSkips=%lu relief=%lu blockedMs=%lu audioPeak=%lu/%lu",
         (unsigned)g_bottomDelta, g_compact.frames, g_compact.keys, (u32)g_compact.bytes, g_compact.switches,
         g_compact.rejected, g_cardSkips, g_cardRelief, g_cardWorst, g_audioPeak, aq ? g_aqCap : 0ul);
+    for (u32 i = 0; i < 8 && g_windows[i].sec; ++i)
+        Log("dip212 end=%lu swaps=%lu wakeTotal=%lu endKB=%lu", g_windows[i].sec,
+            g_windows[i].swaps, g_windows[i].late, g_windows[i].fill);
     for (u32 j = 0; j < g_sourceN; ++j) {
         const SourceWindow prev = j ? g_source[j-1] : (SourceWindow){0};
         const SourceWindow v = g_source[j];

@@ -56,6 +56,7 @@ int main(void)
     assert(!checks && !starts);
     host=512*MB;
     PanelJob(true,false);
+    assert(logs==1);logs=0;
     assert(checks==1 && !starts && g_shared.prepState==PREP_READY && g_shared.prepMb==512);
     PanelJob(true,false);
     assert(g_bankJob && g_prepFile && g_shared.prepState==PREP_WORKING);

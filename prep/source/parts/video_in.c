@@ -222,7 +222,7 @@ static int produce(PrepJob *j)
             continue;
         }
         const int delta = rh.magic == R3D_MAGIC_XFRAME || rh.magic == R3D_MAGIC_YFRAME || rh.magic == R3D_MAGIC_HFRAME ||
-                          rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
+                          rh.magic == R3D_MAGIC_DFRAME || rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
         /* the buttons (drawn when asked), or a newer record type: stepped over */
         if (rh.magic == R3D_MAGIC_INPUT || (rh.magic != R3D_MAGIC_FRAME && !delta && r3d_skippable(rh.magic, rh.len))) {
             if (rh.len > R3D_SKIP_MAX || (rh.len & 15))
@@ -283,6 +283,8 @@ static int produce(PrepJob *j)
                 j->pxStale[sc] = 1;
             }
         }
+        else if (rh.magic == R3D_MAGIC_DFRAME)
+            bad = key || codec_d420_apply(j->payload, rh.len, j->px[sc], cols);
         else if (rh.magic == R3D_MAGIC_YFRAME)
             bad = codec_xr32_decode(j->payload, rh.len, j->px[sc], n, key);
         else if (rh.magic == R3D_MAGIC_QFRAME)

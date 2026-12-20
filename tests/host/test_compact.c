@@ -2,6 +2,7 @@
 #include "../../sysmod/source/compact.h"
 #include "../../sysmod/source/plgring.h"
 #include "codec.h"
+#include "../../sysmod/source/map_delta.h"
 #include "../../sysmod/source/map_pace.h"
 #include <stdio.h>
 #include <assert.h>
@@ -55,8 +56,59 @@ static void test_sparse(void)
     assert(map_shift(96,40,200)==16 && !map_shift(96,55,200) && !map_shift(96,40,128));
 }
 
+static void test_map_delta(void)
+{
+    _Alignas(4) static uint8_t ref[2*MAP_BYTES], frame[MAP_BYTES], packed[MAP_BYTES+16];
+    static uint16_t want[MAP_BYTES], got[MAP_BYTES];
+    MapDelta m={0};
+    uint32_t seed=5;
+    for (unsigned k=0;k<120;++k) {
+        for (unsigned i=0;i<MAP_BYTES;i+=4) {
+            seed=seed*1664525u+1013904223u;
+            if (!k || k==62 || (k==2 && i==MAP_BYTES-4) || (k>2 && seed%10<4))
+                memcpy(frame+i,&seed,4);
+        }
+        memcpy(map_target(&m,ref),frame,MAP_BYTES);
+        memset(packed+MAP_BYTES,0xaa,16);
+        bool key=false;
+        uint32_t magic=0;
+        unsigned n=map_store(&m,ref,packed,&magic,&key);
+        assert(n<=MAP_BYTES && !(n&15));
+        for (unsigned i=0;i<16;i++) assert(packed[MAP_BYTES+i]==0xaa);
+        if (k==0 || k==30 || k==60 || k==62) assert(key);
+        if (k==1) assert(n==2400);
+        if (k==2) assert(n==2416);
+        assert(!codec_c420_decode(frame,sizeof(frame),want,320,240));
+        if (key) {
+            assert(magic==R3D_MAGIC_CFRAME && n==MAP_BYTES);
+            assert(!codec_c420_decode(packed,n,got,320,240));
+        } else {
+            assert(magic==R3D_MAGIC_DFRAME && r3d_skippable(magic,n));
+            assert(!codec_d420_apply(packed,n,got,320));
+        }
+        assert(!memcmp(want,got,sizeof(got)));
+    }
+    assert(m.patches>100 && m.rejected && m.saved);
+    memset(packed,0,sizeof(packed));
+    assert(codec_d420_apply(packed,2400,got,400));
+    assert(codec_d420_apply(packed,2399,got,320));
+    assert(codec_d420_apply(packed,2416,got,320));
+    packed[0]=1;
+    assert(codec_d420_apply(packed,2400,got,320));
+    packed[2415]=1;
+    assert(codec_d420_apply(packed,2416,got,320));
+    for(int k=0;k<3;k++) map_cost(&m,5000,false);
+    assert(m.breaks==1 && !m.chain && m.bypass==60);
+    assert(map_due(66500,35,192,72,46000,false));
+    assert(!map_due(66500,35,192,72,46000,true));
+    assert(!map_due(66500,42,192,72,46000,false));
+    assert(!map_due(66500,20,128,72,46000,false));
+    assert(!map_due(33000,20,256,72,46000,false));
+}
+
 int main(void)
 {
+    test_map_delta();
     test_sparse();
     const uint32_t dual = (2044u-568u-456u)*1024u;
     assert(compact_budget(dual,656,true,PLG_RING_BYTES,COMPACT_BGR_QUEUE));

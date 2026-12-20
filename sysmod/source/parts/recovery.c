@@ -67,7 +67,7 @@ static bool RecordFits(const R3dRecHeader *h, u32 prevUs, bool haveTime, u64 at,
     if (m == R3D_MAGIC_PAD || m == R3D_MAGIC_DSPMEM)
         return h->len < 64u * MB && at + sizeof(*h) + h->len <= size;
     if (m != R3D_MAGIC_FRAME && m != R3D_MAGIC_XFRAME && m != R3D_MAGIC_YFRAME && m != R3D_MAGIC_HFRAME &&
-        m != R3D_MAGIC_QFRAME && m != R3D_MAGIC_CFRAME &&
+        m != R3D_MAGIC_DFRAME && m != R3D_MAGIC_QFRAME && m != R3D_MAGIC_CFRAME &&
         m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && m != R3D_MAGIC_VOICE)
         return false;
     if (h->len > 2u * MB || at + sizeof(*h) + h->len > size)
@@ -143,7 +143,7 @@ static void RecoverCutOff(void)
         if (!RecordFits(&h, prevUs, haveTime, at, size))
             break;
         const bool delta = h.magic == R3D_MAGIC_XFRAME || h.magic == R3D_MAGIC_YFRAME || h.magic == R3D_MAGIC_HFRAME ||
-                           h.magic == R3D_MAGIC_QFRAME || h.magic == R3D_MAGIC_CFRAME;
+                           h.magic == R3D_MAGIC_DFRAME || h.magic == R3D_MAGIC_QFRAME || h.magic == R3D_MAGIC_CFRAME;
         at += sizeof(h) + (delta ? ((h.len + 15u) & ~15u) : h.len);
         if (at > size) break; /* a delta payload without its alignment padding */
         last = end;

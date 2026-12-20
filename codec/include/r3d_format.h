@@ -52,6 +52,13 @@
 #define R3D_MAGIC_HFRAME 0x48443352u   /* "R3DH" */
 #define R3D_MAGIC_QFRAME 0x51443352u   /* "R3DQ" */
 #define R3D_MAGIC_CFRAME 0x43443352u   /* "R3DC" */
+/* R3DD patches the previous bottom picture with literal C420 blocks.
+   A 2400-byte LSB-first mask in C420 order, followed by one word per
+   set bit, then zeroes to a 16-byte length. Never a key. A regular
+   C420 key with bit 7 set asks the player to retain a reference.
+   Older v7 readers can skip D records and display periodic full keys. */
+#define R3D_MAGIC_DFRAME 0x44443352u
+#define R3D_SCREEN_RETAIN 0x80u
 #define R3D_MAGIC_PAD    0x50443352u   /* "R3DP" */
 #define R3D_MAGIC_AUDIO  0x41443352u   /* "R3DA" */
 #define R3D_MAGIC_DSPMEM 0x4D443352u   /* "R3DM" */

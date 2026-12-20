@@ -67,6 +67,15 @@ static inline unsigned map_cap(unsigned cap, unsigned fillKB, unsigned blocked,
     return cap < limit ? cap : limit;
 }
 
+/* Permit one early secondary sample only with room for both screens,
+   the write in flight and sound. Never override emergency throttling. */
+static inline bool map_due(uint64_t elapsed, unsigned fill, unsigned cap, unsigned cut,
+                           unsigned cost, bool protect)
+{
+    return elapsed >= 62000 && fill < 40 && cap >= 192 && cut < 128 &&
+           cost >= 8192 && cost < 65536 && !protect;
+}
+
 static inline unsigned map_shift(unsigned cut, unsigned fill, unsigned cap)
 {
     if (fill >= 52 || cut >= 144 || cap < 192) return 0;

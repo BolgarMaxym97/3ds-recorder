@@ -127,7 +127,12 @@ static bool   g_old30;
 #include "pace30.h"
 static bool g_bgrPair;
 #include "map_pace.h"
+#include "map_delta.h"
+static MapDelta g_delta;
 static MapPace g_map;
+static u32 g_rescued;
+static u32 g_lastGapN;
+static struct { u32 at, gap, kb, cost; } g_lastGaps[10];
 static SparseTrial g_sparse;
 static u32 g_pollRequested, g_wakeLate, g_wakePeak, g_bottomCost;
 static u64 g_sleepStart;

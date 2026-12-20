@@ -36,9 +36,16 @@ static void PanelJob(bool request, bool blocked)
         return;
     }
     const u64 host = ReserveCheck(REC_PATH_RECORDINGS "/.reserve218-FFFFFFFE-0.tmp", 0xfffffffeu, 0);
-    if (host && !g_prepFile) PanelClaim();
+    if (host && !g_prepFile) {
+        PanelClaim();
+        Log("panel212 hostMB=%lu opened=%u", (u32)(host / MB), (unsigned)(g_prepFile != 0));
+        if (!g_prepFile) {
+            g_shared.prepState = PREP_FAILED;
+            return;
+        }
+    }
     if (host || g_prepFile) {
-        g_shared.prepMb = (u32)((host ? host : g_prepReached) / MB);
+        g_shared.prepMb = (u32)(g_prepReached / MB);
         g_shared.prepState = g_shared.prepMb >= 512 ? PREP_READY : PREP_PARTIAL;
         return;
     }

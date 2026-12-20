@@ -238,6 +238,11 @@ static void WriterMain(void *arg)
                 } else g_io.early++;
             }
             else if (R_SUCCEEDED(g_writeRc) && g_recording && !g_powerOffQuiet && g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11 &&
+#if REC_OLD30 == 2
+                     /* Leave routine diagnostics for stop, but retain
+                        headroom for the end-of-recording report. */
+                     (!g_bgrPair || !g_bottomDelta || g_logLen >= LOG_BUF / 4u) &&
+#endif
                      ((__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r <= g_ringSize / 4u &&
                        (!g_bottomDelta || (now - lastLog > 8ull * SYSCLOCK_ARM11 &&
                         __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r < g_block / 2u))) ||

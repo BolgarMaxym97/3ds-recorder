@@ -89,7 +89,7 @@ static bool read_at(Handle f, u64 off, void *buf, u32 len)
 static bool plausible(const R3dRecHeader *h)
 {
     const u32 m = h->magic;
-    return (m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME ||
+    return (m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME ||
             m == R3D_MAGIC_FRAME || m == R3D_MAGIC_AUDIO) &&
            h->len < MAX_RECORD && (h->screen & 0x3F) <= R3D_STREAM_AUDIO && h->timeUs < 6u * 3600u * 1000000u;
 }
@@ -157,7 +157,7 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
         clip_rec(&f.clip, off, &h);
         off += sizeof(h);
         const u32 m = h.magic;
-        const bool delta = m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME;
+        const bool delta = m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME;
         if (m == R3D_MAGIC_PAD || m == R3D_MAGIC_AUDIO || m == R3D_MAGIC_DSPMEM || m == R3D_MAGIC_INPUT || m == R3D_MAGIC_VOICE ||
             (m != R3D_MAGIC_FRAME && !delta && m != R3D_MAGIC_END && r3d_skippable(m, h.len))) {   /* the buttons, a newer type */
             off += h.len;
@@ -169,7 +169,7 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
         const u32 stored = delta ? (h.len + 15) & ~15u : h.len;
         const u32 cols = sc == 0 ? 400 : 320, words = cols * 240;
         const bool key = m == R3D_MAGIC_FRAME || (h.screen & R3D_SCREEN_KEY);
-        if (key && (want & (1 << sc)) && !(found & (1 << sc)) && h.cols == cols) {
+        if (key && m != R3D_MAGIC_DFRAME && (want & (1 << sc)) && !(found & (1 << sc)) && h.cols == cols) {
             if (!payload && !(payload = malloc(MAX_RECORD)))
                 break;
             int bad = !rec_at(&f, off, payload, h.len);
