@@ -651,6 +651,30 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("sd219 atMs=%lu ms=%lu queuedKB=%lu/%lu", g_io.stalls[i].at, g_io.stalls[i].ms,
             g_io.stalls[i].beforeKB, g_io.stalls[i].afterKB);
     Log("pace219 quickRestore=%lu", g_quickRestore);
+    if (g_timingMetrics) Log("wake211 late2=%lu peakUs=%lu", g_wakeLate, g_wakePeak);
+    if (g_bgrPair && g_bottomDelta) {
+        Log("map211 ref=%lu guardSec=%lu forecast=%lu shifted=%lu earlyInfo=%lu events=%lu",
+            (u32)g_map.baseline, (u32)g_map.guarded, (u32)g_map.forecast, (u32)g_map.shifted,
+            g_io.earlyInfo, g_io.events);
+        Log("first20s211 delta=%lu initial=%lu motion=%lu tight=%lu busy=%lu other=%lu",
+            (u32)g_sparse.reasons[0], (u32)g_sparse.reasons[1], (u32)g_sparse.reasons[2],
+            (u32)g_sparse.reasons[3], (u32)g_sparse.reasons[4], (u32)g_sparse.reasons[5]);
+        Log("sparse211 activity=%lu/%lu/%lu/%lu runs=%lu sparse=%lu cols=%lu full=%lu oldUs=%lu/%lu newUs=%lu/%lu off=%u",
+            (u32)g_sparse.activity[0], (u32)g_sparse.activity[1], (u32)g_sparse.activity[2], (u32)g_sparse.activity[3],
+            (u32)g_sparse.runs, (u32)g_sparse.sparse, (u32)g_sparse.columns, (u32)g_sparse.full,
+            (u32)g_sparse.us[0], (u32)g_sparse.n[0], (u32)g_sparse.us[1], (u32)g_sparse.n[1], g_sparse.disabled);
+        /* Bounded output even on a persistently slow card. */
+        for (u32 i = 0; i < g_io.events && i < 40;) {
+            char line[128];
+            u32 n = 0;
+            do {
+                n += snprintf(line + n, sizeof(line) - n, " %c%lu+%lu", "WIL"[g_io.timeline[i].kind],
+                              g_io.timeline[i].at, g_io.timeline[i].ms);
+                ++i;
+            } while (n < sizeof(line) - 24 && i < g_io.events && i < 40);
+            Log("io211%s", line);
+        }
+    }
     Log("queue217 dmaObservedUs=%lu/%lu readyUs=%lu/%lu ready50=%lu/%lu stale=%lu/%lu heldRef=%lu",
         g_dmaPeak[0], g_dmaPeak[1], g_readyPeak[0], g_readyPeak[1], g_readySlow[0], g_readySlow[1],
         g_stale[0], g_stale[1], g_refHeld);

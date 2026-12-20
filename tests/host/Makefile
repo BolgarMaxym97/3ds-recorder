@@ -2,7 +2,7 @@ CC      ?= cc
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O2 -DBENCH_HOST \
            -I../../libbench/include -I../benchplugin/Sources -I../../codec/include
 CFLAGS  += $(SAN)
-TESTS   := test_home_idle test_reserve test_compact test_recovery test_writer test_pace30 test_old30 test_write_check test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots test_config_defaults test_fmt test_voice test_beat test_logq
+TESTS   := test_bank test_home_idle test_reserve test_compact test_recovery test_writer test_pace30 test_old30 test_write_check test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots test_config_defaults test_fmt test_voice test_beat test_logq
 
 .PHONY: test clean asan
 
@@ -119,7 +119,10 @@ test_old30: test_old30.c ../../sysmod/source/old30.h ../../sysmod/source/old30_t
 test_pace30: test_pace30.c ../../sysmod/source/pace30.h ../../sysmod/source/pace30_idle.h ../../sysmod/source/pace30_trial.h
 	$(CC) $(CFLAGS) -o $@ test_pace30.c
 
-test_compact: test_compact.c ../../sysmod/source/compact.h ../../sysmod/source/plgring.h ../../codec/source/codec.c ../../codec/include/codec.h
+test_bank: test_bank.c ../../sysmod/source/parts/bank.c ../../sysmod/source/reserve.h
+	$(CC) $(CFLAGS) -o $@ test_bank.c
+
+test_compact: test_compact.c ../../sysmod/source/map_pace.h ../../sysmod/source/compact.h ../../sysmod/source/plgring.h ../../codec/source/codec.c ../../codec/include/codec.h
 	$(CC) $(CFLAGS) -o $@ test_compact.c ../../codec/source/codec.c
 
 test_recovery: test_recovery.c ../../sysmod/source/parts/recovery.c ../../sysmod/source/write_check.h

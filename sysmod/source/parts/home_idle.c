@@ -13,6 +13,12 @@ static void PanelJob(bool request, bool blocked)
             return;
         }
         if (g_prepThread) g_prepFile = TakePrepared();
+        if (g_bankJob) {
+            g_bankJob = false;
+            g_shared.prepMb = g_bankMb;
+            g_shared.prepState = g_bankMb ? PREP_READY : PREP_FAILED;
+            return;
+        }
         g_shared.prepMb = g_prepFile ? (u32)(g_prepReached / MB) : 0;
         g_shared.prepState = !g_prepFile ? PREP_FAILED :
                              g_prepReached < g_prepSize ? PREP_PARTIAL : PREP_READY;
@@ -24,7 +30,13 @@ static void PanelJob(bool request, bool blocked)
         g_shared.prepState = PREP_FAILED;
         return;
     }
+    g_bankJob = false;
+    if (g_shared.prepState == PREP_READY && g_prepFile && PanelFresh()) {
+        PanelBank();
+        return;
+    }
     const u64 host = ReserveCheck(REC_PATH_RECORDINGS "/.reserve218-FFFFFFFE-0.tmp", 0xfffffffeu, 0);
+    if (host && !g_prepFile) PanelClaim();
     if (host || g_prepFile) {
         g_shared.prepMb = (u32)((host ? host : g_prepReached) / MB);
         g_shared.prepState = g_shared.prepMb >= 512 ? PREP_READY : PREP_PARTIAL;
@@ -46,10 +58,11 @@ static void HomeEnd(void)
 {
     if (!g_homeStart) return;
     if (g_home.polls && !g_powerOffQuiet)
-        Log("home210 event=%03lX ms=%lu polls=%lu swaps=%lu gap50=%lu maxMs=%lu late25=%lu held=%lu heldGapMs=%lu steps=%lu",
+        Log("home210 event=%03lX ms=%lu polls=%lu swaps=%lu gap50=%lu maxMs=%lu late25=%lu held=%lu heldGapMs=%lu steps=%lu stick=%lu responses=%lu firstMaxMs=%lu",
             g_homeCause, (u32)(g_home.last-g_home.start), (u32)g_home.polls, (u32)g_home.swaps,
             (u32)g_home.gap50, (u32)g_home.maxGap, (u32)g_home.late, (u32)g_home.held,
-            (u32)g_home.heldGap, g_growSteps-g_homeSteps);
+            (u32)g_home.heldGap, g_growSteps-g_homeSteps, (u32)g_home.stick,
+            (u32)g_home.responses, (u32)g_home.responseMax);
     g_homeStart = 0;
     g_homeLogHold = false;
 }
@@ -83,6 +96,8 @@ static void HomeTick(u32 pad, bool cancel)
     }
     const u32 base = PDC_VA(1);
     const u32 sel = REG32(base + 0x78) & 1u;
+    const bool stick = HomeStick();
+    g_home.stick += stick;
     home_sample(&g_home, (u32)(now / (SYSCLOCK_ARM11 / 1000u)),
-                REG32(base + (sel ? 0x6C : 0x68)), sel, (pad & 0xf0u) != 0);
+                REG32(base + (sel ? 0x6C : 0x68)), sel, stick || (pad & 0xf0u) != 0);
 }

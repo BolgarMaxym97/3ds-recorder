@@ -377,6 +377,7 @@ void __ctru_exit(int rc)
 #include "parts/loop_helpers.c"
 #if REC_OLD30 == 2
 #include "pace30_idle.h"
+#include "parts/bank.c"
 #include "parts/home_idle.c"
 static u32 g_liteTrialPid;
 static bool g_litePost;
@@ -1182,7 +1183,22 @@ int main(void)
             if (cmd == REC_CMD_EXIT)
                 break;
             /* the pad, notifications and the lid are read here too: at most 20 ms late */
+#if REC_OLD30 == 2
+            if (g_recording && g_timingMetrics) {
+                g_pollRequested = sleepUs;
+                g_sleepStart = Ticks();
+            }
+#endif
             svcSleepThread((u64)(g_recording ? sleepUs : POLL_REC_US) * 1000ull);
+#if REC_OLD30 == 2
+            if (g_sleepStart) {
+                const u32 actual = TicksToUs(Ticks() - g_sleepStart);
+                const u32 late = actual > g_pollRequested ? actual - g_pollRequested : 0;
+                g_wakeLate += late >= 2000;
+                if (late > g_wakePeak) g_wakePeak = late;
+                g_sleepStart = 0;
+            }
+#endif
             continue;
         }
 

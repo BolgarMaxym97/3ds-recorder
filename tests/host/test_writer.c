@@ -23,7 +23,7 @@ typedef int32_t Result;
 #define REC_OLD30 2
 #define R_FAILED(x) ((x)<0)
 #define R_SUCCEEDED(x) ((x)>=0)
-static bool g_fastPair, g_bottomDelta;
+static bool g_fastPair, g_bottomDelta, g_bgrPair;
 static unsigned eventWaits;
 #define LightEvent_WaitTimeout(e,ns) do { eventWaits++; svcSleepThread(ns); } while (0)
 static u64 g_recStartTick;
@@ -42,6 +42,7 @@ static jmp_buf idle;
 static u64 Ticks(void) { return clockUs; }
 static u32 TicksToUs(u64 t) { return (u32)t; }
 static u32 SdFreeMb(void) { checks++; clockUs+=85000; return freeMb; }
+static u32 writeUs=90000;
 static u32 growUs=50000;
 static Result FSFILE_SetSize(u32 h,u64 size)
 {
@@ -55,7 +56,7 @@ static Result FSFILE_Write(u32 h,u32 *done,u64 at,const unsigned char *src,u32 n
     assert(g_replay ? at+n<=REPLAY_DATA_OFF+REPLAY_BYTES : at+n<=g_allocated);
     *done=n-shortWrite;
     writes++;
-    clockUs+=90000;
+    clockUs+=writeUs;
     return 0;
 }
 static void LogFlush(void) { flushes++; g_logLen=0; }
@@ -142,6 +143,21 @@ int main(void)
     }
     g_block=128*KB;
     g_ringSize=768*KB;
+    g_bgrPair=g_bottomDelta=true;
+    freeMb=1024;
+    g_sdStop=g_noGrowth=g_pairOn=false;
+    writeUs=25000;
+    g_io=(WriterTiming){0};
+    g_w=g_r=g_written=0;
+    g_allocated=g_checkedExtent=16*MB;
+    g_lastInfoTick=Ticks();
+    clockUs+=4500000;
+    drain(g_block);
+    assert(g_io.earlyInfo==1 && g_io.events==1);
+    for (unsigned i=0;i<4100;i++) drain(g_block);
+    assert(g_allocated>512ull*MB && g_io.early>10 && !g_sdStop && !g_writeRc);
+    writeUs=90000;
+    g_bgrPair=false;
     growUs=610000;
     g_io=(WriterTiming){0};
     g_w=g_r=g_written=14*MB;

@@ -32,6 +32,11 @@ static u64 ReserveCheck(const char *path,u32 title,u32 slot)
 }
 static void CardQuietFor(u32 duration) { quiet=duration; }
 static void LogFlush(void) { ++flushes; }
+static bool HomeStick(void) { return false; }
+static bool g_bankJob;
+static u32 g_bankMb;
+static void PanelClaim(void) { g_prepFile=true; g_prepReached=host; }
+static void PanelBank(void) { g_bankJob=g_prepThread=true;g_shared.prepState=PREP_WORKING; }
 #include "../../sysmod/source/parts/home_idle.c"
 
 int main(void)
@@ -52,6 +57,12 @@ int main(void)
     host=512*MB;
     PanelJob(true,false);
     assert(checks==1 && !starts && g_shared.prepState==PREP_READY && g_shared.prepMb==512);
+    PanelJob(true,false);
+    assert(g_bankJob && g_prepFile && g_shared.prepState==PREP_WORKING);
+    g_bankMb=384;g_prepDone=true;
+    PanelJob(false,false);
+    assert(g_prepFile && !g_bankJob && g_shared.prepMb==384 && g_prepReached==512*MB);
+    joins=0;g_prepFile=false;g_prepReached=0;
     host=0;
     PanelJob(true,false);
     assert(starts==1 && g_shared.prepState==PREP_WORKING);
@@ -76,5 +87,9 @@ int main(void)
     home_sample(&s,61,10,0,true);
     home_sample(&s,71,10,1,true);
     assert(s.gap50==1 && s.swaps==1 && s.maxGap==70 && s.heldGap==60 && s.late==1);
+    assert(s.responses==1 && s.responseMax==70);
+    home_sample(&s,80,10,1,false);
+    home_sample(&s,800,10,1,true);
+    assert(s.heldGap==60);
     puts("test_home_idle: ok");
 }

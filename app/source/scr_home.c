@@ -142,7 +142,7 @@ void update_panel(App *a, const Input *in)
     else if (act >= 0 && act <= 3)
         panel_activate(a, act);
     if (d == KEY_X && a->st.prepSupported && a->st.state == REC_STATE_IDLE &&
-        !a->cfg.replay && a->st.prepState != PREP_READY)
+        !a->cfg.replay)
         recorder_command(REC_CMD_PREPARE);
     if ((d & KEY_Y) && a->files.newest[0]) { /* the last recording: straight into the player */
         open_gallery(a, a->files.newest);
@@ -712,7 +712,9 @@ void draw_panel_bottom(App *a)
     if (a->st.prepSupported && a->st.state == REC_STATE_IDLE && !a->cfg.replay) {
         if (a->st.prepState == PREP_WORKING)
             snprintf(buf, sizeof(buf), "SD %lu MiB · X Stop", (unsigned long)a->st.prepMb);
-        else if (a->st.prepState == PREP_READY || a->st.prepState == PREP_PARTIAL)
+        else if (a->st.prepState == PREP_READY)
+            snprintf(buf, sizeof(buf), "SD %lu MiB · X + Extra", (unsigned long)a->st.prepMb);
+        else if (a->st.prepState == PREP_PARTIAL)
             snprintf(buf, sizeof(buf), "%s · SD %lu MiB", APP_VERSION, (unsigned long)a->st.prepMb);
         else
             snprintf(buf, sizeof(buf), "%s · X %s", APP_VERSION, a->st.prepState == PREP_FAILED ? "Retry SD" : "Prep SD");

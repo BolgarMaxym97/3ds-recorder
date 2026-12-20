@@ -95,6 +95,8 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
                literal takes at least six bytes. Never guess by address. */
             const bool same = h->magic == R3D_MAGIC_YFRAME && h->len == 4 && !(h->screen & R3D_SCREEN_KEY);
 #if REC_OLD30 == 2
+            if (g_bgrPair && g_bottomDelta && sc == 1)
+                __atomic_store_n(&g_bottomCost, h->len, __ATOMIC_RELEASE);
             if (g_bottomDelta && sc == 1) {
                 const bool small = h->magic == R3D_MAGIC_YFRAME && h->len && h->len <= 8192 &&
                                    !(h->screen & R3D_SCREEN_KEY);
@@ -337,14 +339,33 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
         g_sampled[sc] = true;
         if (hybrid) {
             const bool tracking = g_codecFrames[sc] != 0;
+#if REC_OLD30 == 2
+            if (g_bgrPair && sample565) {
+                ++g_sparse.activity[pct <= 2 ? 0 : pct <= 16 ? 1 : pct < 25 ? 2 : 3];
+                g_sparse.candidate = tracking && pct <= 2 && stride == 720;
+            } else {
+                g_sparse.candidate = false;
+            }
+#endif
             const bool tight = cap < codec_xr32_max_size(words) ||
                                (!tracking && compact_key_blocked(&g_compact, RingFill(), g_ringSize));
             const bool bgr = f == FB_BGR8 && !(fmt & WIDE_FMT) && known;
             if (!known || (fmt & WIDE_FMT) || (f != FB_BGR8 && f != FB_RGB565))
                 g_compact.quiet = g_compact.calm = 0;
+#if REC_OLD30 == 2
+            const u32 prevWaitKey = g_compact.waitKey, prevWaitBusy = g_compact.waitBusy;
+#endif
             const bool delta = bgr ? compact_bgr(&g_compact, tracking, pct, tight, busy)
                 : f == FB_RGB565 && !(fmt & WIDE_FMT) && known &&
                   compact_delta(&g_compact, tracking, pct, tight, busy);
+#if REC_OLD30 == 2
+            if (g_bgrPair && sample565 && TicksToUs64(Ticks() - g_recStartTick) < 20000000ull) {
+                const unsigned why = delta ? 0 : !known ? 1 : pct >= 25 || (!tracking && pct > 16) ? 2 :
+                                     g_compact.waitKey != prevWaitKey || (tracking && tight) ? 3 :
+                                     g_compact.waitBusy != prevWaitBusy ? 4 : 5;
+                ++g_sparse.reasons[why];
+            }
+#endif
             if (delta != tracking) g_compact.switches++;
             g_c420Mode[sc] = !delta;
         }
@@ -423,7 +444,19 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
     {
         if ((fmt & 7u) == FB_BGR8 && g_colArm)
             __atomic_fetch_add(&g_colArmFrames, 1u, __ATOMIC_RELAXED);   /* two converters on an Old 3DS */
-        len = (u32)codec_xr32_encode_conv(g_prev[sc], src, cols, rows, stride, fmt, ColumnToRgb565, *key, dst);
+#if REC_OLD30 == 2
+        if (g_bgrPair && g_bottomDelta && sc == 1 && !*key && g_sparse.candidate &&
+            cols == 320 && rows == 240 && !(fmt & WIDE_FMT) &&
+            (fmt & 7u) == FB_BGR8 && stride == 720 && !g_sparse.disabled) {
+            const unsigned mode = sparse_mode(&g_sparse);
+            uint32_t equal = 0;
+            const u64 begin = Ticks();
+            len = mode ? (u32)codec_xr32_sparse_bottom(g_prev[sc],src,stride,fmt,ColumnToRgb565,dst,&equal)
+                       : (u32)codec_xr32_encode_conv(g_prev[sc],src,cols,rows,stride,fmt,ColumnToRgb565,0,dst);
+            sparse_measure(&g_sparse,mode,len,equal,TicksToUs(Ticks()-begin));
+        } else
+#endif
+            len = (u32)codec_xr32_encode_conv(g_prev[sc], src, cols, rows, stride, fmt, ColumnToRgb565, *key, dst);
     }
     if (g_bottomDelta && sc == 1) compact_result(&g_compact, len, *key);
     g_codecFrames[sc]++;

@@ -2,6 +2,7 @@
 #include "../../sysmod/source/compact.h"
 #include "../../sysmod/source/plgring.h"
 #include "codec.h"
+#include "../../sysmod/source/map_pace.h"
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
@@ -11,8 +12,52 @@ static uint16_t pixels[N], prev[N], decoded[N];
 static uint32_t samples[CODEC_SAMPLES(W, H)];
 static uint8_t out[N * 3];
 
+static int column(uint16_t *dst, const uint8_t *src, uint32_t fmt, uint32_t rows)
+{
+    assert(rows==240 && fmt==1);
+    memcpy(dst,src,480);
+    return 1;
+}
+
+static void test_sparse(void)
+{
+    static uint8_t src[320*720], expected[3*N];
+    static uint16_t a[N], b[N];
+    uint32_t rng=1;
+    for (unsigned k=0;k<80;k++) {
+        for (unsigned i=0;i<N;i++) {
+            rng=rng*1664525u+1013904223u;
+            if ((k==1 && i==N-1) || (k>=3 && (k%5==0 || rng%2000<k)))
+                memcpy(src+i/240*720+i%240*2,&rng,2);
+        }
+        uint32_t equal=0;
+        size_t n=codec_xr32_encode_conv(a,src,W,H,720,1,column,0,expected);
+        size_t m=codec_xr32_sparse_bottom(b,src,720,1,column,out,&equal);
+        assert(n && n==m && !memcmp(expected,out,n) && !memcmp(a,b,sizeof(a)));
+        if (k<3) assert(equal==(k==1?319:320));
+    }
+    SparseTrial t={0};
+    for (int i=0;i<48;i++) {
+        unsigned mode=sparse_mode(&t);
+        sparse_measure(&t,mode,4,320*mode,100+mode);
+    }
+    assert(t.disabled && t.full==24);
+    MapPace s={.baseline=30};
+    map_speed(&s,1000,24,true);
+    assert(!s.protect);
+    map_speed(&s,2000,50,true);
+    assert(s.protect);
+    map_speed(&s,3000,80,false);
+    map_speed(&s,4000,110,false);
+    assert(!s.protect);
+    assert(map_cap(256,350,32,76800,false)==128 && map_cap(256,350,32,4,false)==256);
+    assert(map_cap(96,460,32,76800,true)==96 && map_cap(256,120,0,76800,true)==176);
+    assert(map_shift(96,40,200)==16 && !map_shift(96,55,200) && !map_shift(96,40,128));
+}
+
 int main(void)
 {
+    test_sparse();
     const uint32_t dual = (2044u-568u-456u)*1024u;
     assert(compact_budget(dual,656,true,PLG_RING_BYTES,COMPACT_BGR_QUEUE));
     assert(!compact_budget(dual-4096,656,true,PLG_RING_BYTES,COMPACT_BGR_QUEUE));

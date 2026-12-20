@@ -71,6 +71,12 @@ size_t codec_xr32_encode_strided(uint16_t *prev, const uint8_t *src, uint32_t sr
  * whole frame first (a pass over the frame through main memory). conv(dst, column, rows, fmt)
  * converts one column (convert.h fb_column_to_rgb565). rows <= 256, even.
  */
+/* Non-key, 320 x 240. Compare every converted pixel before skipping a
+   column. Same reference, maximum size and bitstream as encode_conv. */
+size_t codec_xr32_sparse_bottom(uint16_t *prev, const uint8_t *src, uint32_t stride, uint32_t fmt,
+                                int (*conv)(uint16_t *, const uint8_t *, uint32_t, uint32_t),
+                                uint8_t *out, uint32_t *equal);
+
 size_t codec_xr32_encode_conv(uint16_t *prev, const uint8_t *src, uint32_t src_cols, uint32_t src_rows,
                               uint32_t src_stride, uint32_t fmt,
                               int (*conv)(uint16_t *dst, const uint8_t *src, uint32_t fmt, uint32_t rows),

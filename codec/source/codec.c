@@ -420,6 +420,33 @@ size_t codec_xr32_encode_strided_v(uint16_t *prev, const uint8_t *src, uint32_t 
     }
 }
 
+size_t codec_xr32_sparse_bottom(uint16_t *prev, const uint8_t *src, uint32_t stride, uint32_t fmt,
+                                int (*conv)(uint16_t *, const uint8_t *, uint32_t, uint32_t),
+                                uint8_t *out, uint32_t *equal)
+{
+    uint32_t tmp[120], sink = 0, skipped = 0;
+    uint32_t *p = (uint32_t *)(void *)prev;
+    xr32_state_t s = { (uint16_t *)(void *)out, NULL, 0, 0 };
+    for (unsigned x = 0; x < 320; ++x, p += 120) {
+        if (!conv((uint16_t *)(void *)tmp, src + (size_t)x * stride, fmt, 240))
+            return 0;
+        if (memcmp(tmp, p, sizeof(tmp)) == 0) {
+            /* The preceding literal can span columns. Close it before
+               accumulating a zero run. Flush even a full-frame repeat
+               through the normal splitter at 32768 pairs. */
+            if (s.lit) xr32_close_literal(&s);
+            s.zrun += 120;
+            ++skipped;
+        } else {
+            xr32_column(&s, (const uint8_t *)tmp, p, 120, 1, 1, &sink);
+        }
+    }
+    xr32_flush_zero(&s);
+    if (s.lit) xr32_close_literal(&s);
+    *equal = skipped;
+    return (size_t)((uint8_t *)s.o - out);
+}
+
 size_t codec_xr32_encode_conv(uint16_t *prev, const uint8_t *src, uint32_t src_cols, uint32_t src_rows,
                               uint32_t src_stride, uint32_t fmt,
                               int (*conv)(uint16_t *dst, const uint8_t *src, uint32_t fmt, uint32_t rows),

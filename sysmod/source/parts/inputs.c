@@ -335,6 +335,20 @@ static bool InputChanged(const R3dInputSample *a, const R3dInputSample *b)
            (a->cx == 0) != (b->cx == 0) || (a->cy == 0) != (b->cy == 0);
 }
 
+#if REC_OLD30 == 2
+/* Never acquire a HID session or keep a mapping alive for diagnostics.
+   With no mapping HOME measures the D-pad only. */
+static bool HomeStick(void)
+{
+    if (!g_cfg.inputs || !g_hidShm) return false;
+    const u32 i = g_hidShm[4];
+    if (i > 7) return false;
+    const u32 cp = g_hidShm[13 + 4 * i];
+    const s16 x = (s16)cp, y = (s16)(cp >> 16);
+    return x > 40 || x < -40 || y > 40 || y < -40;
+}
+#endif
+
 /* Main thread, every loop while recording: the pad readings since the last poll. */
 static void InputPoll(void)
 {

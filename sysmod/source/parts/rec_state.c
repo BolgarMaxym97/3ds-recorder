@@ -126,6 +126,11 @@ static bool   g_old30;
 #if REC_OLD30 == 2
 #include "pace30.h"
 static bool g_bgrPair;
+#include "map_pace.h"
+static MapPace g_map;
+static SparseTrial g_sparse;
+static u32 g_pollRequested, g_wakeLate, g_wakePeak, g_bottomCost;
+static u64 g_sleepStart;
 static u32 g_noSlotByScreen[2], g_ringByScreen[2], g_maxBusy[2], g_quietCuts;
 static u32 g_dmaPeak[2], g_readyPeak[2], g_readySlow[2], g_stale[2], g_refHeld;
 static volatile u32 g_pairs, g_sdBusyMs, g_dspHoles;

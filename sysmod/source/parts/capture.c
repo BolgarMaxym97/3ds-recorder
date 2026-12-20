@@ -518,6 +518,11 @@ static u32 PaceRate(int sc)
     const u32 most = !both || !second ? PACE_FULL / 2u : PACE_FULL * 5u / 8u;
     const u32 base = PACE_FULL - (cut < most ? cut : most);
 #if REC_OLD30 == 2
+    if (g_bgrPair && g_bottomDelta && both &&
+        __atomic_load_n(&g_bottomCost, __ATOMIC_ACQUIRE) >= 32768) {
+        const u32 move = map_shift(g_paceCut, g_paceFill / (g_ringSize / 100u), g_cardCap);
+        return second ? base - move : base + move;
+    }
     if (g_fastPair && g_lend && g_fpsCap > 30)
         return second ? base - g_lend : base + g_lend;
 #endif
@@ -564,7 +569,15 @@ static void PaceUpdate(u64 nowUs, u32 fill)
         }
         const u32 blocked = (u32)((nowUs - g_cardProgressUs) / 1000u);
         if (blocked > g_cardWorst) g_cardWorst = blocked;
-        const u32 cap = compact_cap(pct, blocked);
+        u32 cap = compact_cap(pct, blocked);
+        if (g_bgrPair && g_bottomDelta) {
+            const u32 cost = __atomic_load_n(&g_bottomCost, __ATOMIC_ACQUIRE);
+            map_speed(&g_map, (u32)(nowUs / 1000), g_track[0].swaps, cost >= 32768 || g_paceCut || pct > 35);
+            const u32 predicted = map_cap(cap, fill / KB, blocked, cost, g_map.protect);
+            g_map.forecast += predicted < cap;
+            g_map.shifted += cost >= 32768 && map_shift(g_paceCut, pct, g_cardCap) > 0;
+            cap = predicted;
+        }
         const u32 light = g_bottomDelta ? __atomic_load_n(&g_lightFrames, __ATOMIC_RELAXED) : 0;
         u32 waiting = 0;
         if (light >= 3 && cap > g_cardCap && !blocked && pct < 32)
@@ -941,5 +954,9 @@ static u32 PollScreens(void)
         return POLL_REC_US;
     }
     const u64 after = TicksToUs64(Ticks() - g_recStartTick);
-    return wakeUs > after + POLL_REC_US ? (u32)(wakeUs - after) : POLL_REC_US;
+    const u32 nap = wakeUs > after + POLL_REC_US ? (u32)(wakeUs - after) : POLL_REC_US;
+#if REC_OLD30 == 2
+    if (g_bgrPair && g_bottomDelta && nap > 8000) return 8000;
+#endif
+    return nap;
 }

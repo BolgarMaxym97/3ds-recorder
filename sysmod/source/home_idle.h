@@ -17,6 +17,8 @@ static inline bool home_interrupt(unsigned nid)
 
 typedef struct {
     uint32_t start, last, change, addr, sel, polls, swaps, late, maxGap, gap50, held, heldGap;
+    uint32_t pressed, responseMax, responses, stick;
+    bool down, pending;
 } HomeSample;
 
 /* Observe bottom framebuffer changes only, never copy the screen.
@@ -30,13 +32,26 @@ static inline void home_sample(HomeSample *s, uint32_t ms, uint32_t addr, uint32
             const uint32_t gap = ms - s->change;
             if (gap > s->maxGap) s->maxGap = gap;
             if (gap >= 50u) ++s->gap50;
+            if (s->pending) {
+                const uint32_t response = ms - s->pressed;
+                if (response > s->responseMax) s->responseMax = response;
+                ++s->responses;
+                s->pending = false;
+            }
             ++s->swaps;
             s->change = ms;
         }
     }
+    if (held && !s->down) {
+        s->pressed = ms;
+        s->pending = true;
+    }
+    if (!held) s->pending = false;
+    s->down = held;
     if (held) {
         ++s->held;
-        if (ms - s->change > s->heldGap) s->heldGap = ms - s->change;
+        const uint32_t gap = ms - s->change < ms - s->pressed ? ms - s->change : ms - s->pressed;
+        if (gap > s->heldGap) s->heldGap = gap;
     }
     ++s->polls;
     s->last = ms;

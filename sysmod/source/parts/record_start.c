@@ -353,6 +353,10 @@ static bool StartRecordingAs(bool replay)
     g_old30 = old30_enabled(g_cfg.old30 && !g_cfg.abTest && !dual, g_isNew3ds || isN3ds,
                             replay, g_c420On, g_cfg.fps);
 #if REC_OLD30 == 2
+    g_sparse = (SparseTrial){0};
+    g_map = (MapPace){.baseline = g_bgrPair && g_manualRace ? g_refHz : 0};
+    g_bottomCost = g_pollRequested = g_wakeLate = g_wakePeak = 0;
+    g_sleepStart = 0;
     g_timingMetrics = !replay && !g_cfg.audioDebug;
     g_old30 = g_old30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && !g_cfg.audioDebug &&
               !g_lite && g_paced && !g_inPlg && g_cfg.o3dsCore < 0 && g_convCount == 2;
@@ -406,7 +410,8 @@ static bool StartRecordingAs(bool replay)
     else if (!g_inPlg && !extMem && !replay && !g_cfg.replay && !takenSize && !g_cfg.abTest) {
         /* The regular host slot cannot consume a plugin or shared spare. */
         if (!g_file) g_file = TakeLeftFile(&takenSize);
-        g_file = TakeReserve(g_file, &takenSize, &fileHow, 0xfffffffeu);
+        if (!g_file || (takenSize ? takenSize : g_prepReached) < 512ull * MB)
+            g_file = TakeReserve(g_file, &takenSize, &fileHow, 0xfffffffeu);
     }
     if (!replay) {
         g_shared.prepState = PREP_IDLE;

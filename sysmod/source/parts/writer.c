@@ -21,6 +21,8 @@ typedef struct {
     u32 slow, worstAt, worstKB, growAt, early;
     bool pairSlow;
 #if REC_OLD30 == 2
+    u32 events, earlyInfo;
+    struct { u32 at, ms, kind; } timeline[40];
     bool fixedStall;
     u32 step, fast, slowGrows;
     GrowSample samples[16];
@@ -28,6 +30,17 @@ typedef struct {
 #endif
 } WriterTiming;
 static WriterTiming g_io;
+#if REC_OLD30 == 2
+static void WriterEvent(u64 tick, u32 ms, u32 kind)
+{
+    if (!g_bgrPair || !g_bottomDelta) return;
+    const u32 i = g_io.events++;
+    if (i >= 40) return;
+    g_io.timeline[i].at = (u32)(TicksToUs64(tick - g_recStartTick) / 1000);
+    g_io.timeline[i].ms = ms;
+    g_io.timeline[i].kind = kind;
+}
+#endif
 static volatile bool g_sdStop;
 static bool g_noGrowth;
 static u32 g_freeChecks, g_freeMaxUs, g_infoMaxUs, g_infoFailures, g_logMaxUs;
@@ -168,6 +181,7 @@ static void WriterMain(void *arg)
                 g_writeGrowMs += wms;
             }
 #if REC_OLD30 == 2
+            if (wms >= 80) WriterEvent(w0, wms, 0);
             if (wms >= 80 && g_io.slow < 8) {
                 const u32 i = g_io.slow;
                 g_io.stalls[i].at = TicksToUs64(w0 - g_recStartTick) / 1000u;
@@ -191,12 +205,23 @@ static void WriterMain(void *arg)
             __atomic_store_n(&g_r, g_r + batch, __ATOMIC_RELEASE);
             /* Recovery takes priority. Never stack a log flush on the same
                block. Do not postpone the recovery checkpoint under load. */
-            if (R_SUCCEEDED(g_writeRc) && g_recording && g_infoFile && !g_powerOffQuiet &&
-                now - g_lastInfoTick > (u64)INFO_EVERY_US * (SYSCLOCK_ARM11 / 1000000u))
+            const u64 due = (u64)INFO_EVERY_US * (SYSCLOCK_ARM11 / 1000000u);
+            bool checkpoint = now - g_lastInfoTick > due;
+#if REC_OLD30 == 2
+            const bool early = !checkpoint && g_bgrPair && g_bottomDelta && wms < 50 &&
+                               now - g_lastInfoTick >= due * 9 / 10 &&
+                               __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r < g_block / 2u;
+            checkpoint |= early;
+#endif
+            if (R_SUCCEEDED(g_writeRc) && g_recording && g_infoFile && !g_powerOffQuiet && checkpoint)
             {
                 g_lastInfoTick = now;
                 WriteInfo();
                 const u32 us = TicksToUs(Ticks() - now);
+#if REC_OLD30 == 2
+                g_io.earlyInfo += early;
+                WriterEvent(now, us / 1000, 1);
+#endif
                 if (us > g_infoMaxUs) g_infoMaxUs = us;
             }
             /* A small ring cannot absorb a long allocation plus a queued block.
@@ -221,6 +246,9 @@ static void WriterMain(void *arg)
                 lastLog = now;
                 LogFlush();
                 const u32 us = TicksToUs(Ticks() - now);
+#if REC_OLD30 == 2
+                WriterEvent(now, us / 1000, 2);
+#endif
                 if (us > g_logMaxUs) g_logMaxUs = us;
             }
         }
