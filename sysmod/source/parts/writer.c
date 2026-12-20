@@ -24,6 +24,7 @@ typedef struct {
     bool fixedStall;
     u32 step, fast, slowGrows;
     GrowSample samples[16];
+    struct { u32 at, ms, beforeKB, afterKB; } stalls[8];
 #endif
 } WriterTiming;
 static WriterTiming g_io;
@@ -104,8 +105,15 @@ static void WriterMain(void *arg)
         const u64 avail = w - g_r;
         if (avail < g_block)
         {
+#if REC_OLD30 == 2
+            const bool wake = g_bottomDelta;
+#endif
             g_writerBusy = false;
-            svcSleepThread(4 * 1000 * 1000);
+#if REC_OLD30 == 2
+            if (wake) LightEvent_WaitTimeout(&g_writerEvent, 4000000ull);
+            else
+#endif
+                svcSleepThread(4 * 1000 * 1000);
             continue;
         }
         u32 batch = g_block;
@@ -159,6 +167,15 @@ static void WriterMain(void *arg)
                 g_writeGrowBlocks++;
                 g_writeGrowMs += wms;
             }
+#if REC_OLD30 == 2
+            if (wms >= 80 && g_io.slow < 8) {
+                const u32 i = g_io.slow;
+                g_io.stalls[i].at = TicksToUs64(w0 - g_recStartTick) / 1000u;
+                g_io.stalls[i].ms = wms;
+                g_io.stalls[i].beforeKB = avail / KB;
+                g_io.stalls[i].afterKB = (__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r - batch) / KB;
+            }
+#endif
             if (wms >= 80) g_io.slow++;
             if (batch > g_block && wms >= 250) g_io.pairSlow = true;
             if (wms > g_writeMaxMs)
@@ -196,7 +213,9 @@ static void WriterMain(void *arg)
                 } else g_io.early++;
             }
             else if (R_SUCCEEDED(g_writeRc) && g_recording && !g_powerOffQuiet && g_logLen && now - lastLog > 2ull * SYSCLOCK_ARM11 &&
-                     (__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r <= g_ringSize / 4u ||
+                     ((__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r <= g_ringSize / 4u &&
+                       (!g_bottomDelta || (now - lastLog > 8ull * SYSCLOCK_ARM11 &&
+                        __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r < g_block / 2u))) ||
                       g_logLen >= LOG_BUF * 3u / 4u))
             {
                 lastLog = now;

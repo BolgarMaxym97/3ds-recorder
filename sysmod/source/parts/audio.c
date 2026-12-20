@@ -105,6 +105,12 @@ static void RingCommit(u32 advance)
         memcpy(g_ring, g_ring + g_ringSize, pos + advance - g_ringSize);
     __atomic_store_n(&g_w, g_w + advance, __ATOMIC_RELEASE);
     const u32 fill = RingFill();
+#if REC_OLD30 == 2
+    /* A single producer publishes complete blocks. A concurrent drain may
+       make this hint redundant. The writer always rechecks its own cursor. */
+    if (g_bottomDelta && fill >= g_block && fill - g_block < advance)
+        LightEvent_Signal(&g_writerEvent);
+#endif
     if (fill > g_ringMax)
         g_ringMax = fill;
 }

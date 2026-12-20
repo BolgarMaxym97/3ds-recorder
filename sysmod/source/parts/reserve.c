@@ -23,10 +23,14 @@ static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 tit
     if (!title || g_recoveryPending || g_shutdownSeen || g_prepThread || g_recording)
         return prepared;
     const u64 current = prepared ? (*bytes ? *bytes : g_prepReached) : 0;
-    for (u32 slot = 0; slot < 2; ++slot) {
+    /* Try both dedicated slots before the optional host-prepared pool
+       shared by extended-memory games. Never borrow another title's slot. */
+    for (u32 pass = 0; pass < 4; ++pass) {
+        const u32 slot = pass % 2;
+        const u32 owner = pass < 2 ? title : UINT32_MAX;
         char name[96];
-        snprintf(name, sizeof(name), REC_PATH_RECORDINGS "/.reserve218-%08lX-%lu.tmp", title, slot);
-        const u64 size = ReserveCheck(name, title, slot);
+        snprintf(name, sizeof(name), REC_PATH_RECORDINGS "/.reserve218-%08lX-%lu.tmp", owner, slot);
+        const u64 size = ReserveCheck(name, owner, slot);
         if (size <= current || size > MAX_FILE) continue;
         const FS_Path dst = fsMakePath(PATH_ASCII, NEXT_FS);
         if (prepared) {
@@ -45,7 +49,7 @@ static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 tit
         Handle h = TakeLeftFile(bytes);
         if (h) {
             *how = " pool218";
-            Log("pool218 title=%08lX slot=%lu MB=%lu", title, slot, (u32)(*bytes / MB));
+            Log("pool218 title=%08lX slot=%lu MB=%lu owner=%08lX", title, slot, (u32)(*bytes / MB), owner);
             return h;
         }
         /* No bytes written. Return the unused spare if possible. */

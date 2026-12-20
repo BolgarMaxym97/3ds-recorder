@@ -246,6 +246,10 @@ static void Drop(int kind, int screen, Result rc)
     LightLock_Unlock(&g_dropLock);
 }
 static LightEvent g_convEvent;
+#if REC_OLD30 == 2
+static LightEvent g_writerEvent;
+static u32 g_lightFrames, g_quickRestore;
+#endif
 
 /* prepared file */
 static Thread g_prepThread;

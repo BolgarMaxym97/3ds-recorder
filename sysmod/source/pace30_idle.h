@@ -39,11 +39,11 @@ static bool IdleFinished(void)
     ++g_idleTest.polls;
     const u32 ms = TicksToUs64(now - g_idleTest.start)/1000;
     if (ms < 6000) return false;
-    if (!g_idleTest.after)
-        g_refHz = g_idleTest.late <= 5 ? (g_idleTest.swaps[g_cfg.mainBottom ? 1 : 0]*1000 + ms/2)/ms : 0;
+    const u32 measuredHz = g_idleTest.late <= 5 ? (g_idleTest.swaps[g_cfg.mainBottom ? 1 : 0]*1000 + ms/2)/ms : 0;
+    if (!g_idleTest.after) g_refHz = measuredHz;
     Log("pace30 %s ms=%lu swaps=%lu/%lu stall25=%lu/%lu late12=%lu polls=%lu ref=%lu",
         g_idleTest.after ? "after" : "before", ms, g_idleTest.swaps[0], g_idleTest.swaps[1],
-        g_idleTest.stalls[0], g_idleTest.stalls[1], g_idleTest.late, g_idleTest.polls, g_refHz);
+        g_idleTest.stalls[0], g_idleTest.stalls[1], g_idleTest.late, g_idleTest.polls, measuredHz);
     return true;
 }
 

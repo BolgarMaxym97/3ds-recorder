@@ -23,7 +23,9 @@ typedef int32_t Result;
 #define REC_OLD30 2
 #define R_FAILED(x) ((x)<0)
 #define R_SUCCEEDED(x) ((x)>=0)
-static bool g_fastPair;
+static bool g_fastPair, g_bottomDelta;
+static unsigned eventWaits;
+#define LightEvent_WaitTimeout(e,ns) do { eventWaits++; svcSleepThread(ns); } while (0)
 static u64 g_recStartTick;
 #define TicksToUs64(t) (t)
 static bool g_recording=true,g_replay,g_writerBusy,g_writerActive=true,g_old30=true,g_pairOn,g_powerOffQuiet;
@@ -77,7 +79,12 @@ int main(void)
     drain(g_block);
     assert(!flushes);
     drain(g_block);
-    assert(flushes==1);
+    assert(flushes==1 && !eventWaits);
+    assert(g_io.stalls[0].ms==90 && g_io.stalls[0].beforeKB==1024 && g_io.stalls[0].afterKB==512);
+    g_bottomDelta=true;
+    drain(g_block);
+    assert(eventWaits==1);
+    g_bottomDelta=false;
     g_recording=false;
     clockUs+=6000000;
     g_logLen=50;

@@ -384,6 +384,9 @@ int main(void)
 {
     svcGetProcessId(&g_ownPid, CUR_PROCESS_HANDLE);
     LightEvent_Init(&g_convEvent, RESET_ONESHOT);
+#if REC_OLD30 == 2
+    LightEvent_Init(&g_writerEvent, RESET_ONESHOT);
+#endif
     LightEvent_Init(&g_packEvent, RESET_ONESHOT);
     LightLock_Init(&g_claimLock);
     LightLock_Init(&g_dropLock);
@@ -1181,7 +1184,9 @@ int main(void)
                 continue;
             }
             const bool before = !g_idleTest.after;
-            const u32 pid = before ? ApplicationPid() : 0;
+            const u32 pid = ApplicationPid();
+            if (!before && (!pid || pid != g_idleTest.pid || ApplicationTid() != g_idleTest.title))
+                Log("pace30 after invalid: process changed");
             measured = IdleTakeStart(pid, before ? ApplicationTid() : 0);
             if (before && !measured)
             {

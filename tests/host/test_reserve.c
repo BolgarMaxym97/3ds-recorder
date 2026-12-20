@@ -16,10 +16,11 @@ typedef const char *FS_Path;
 #define FS_OPEN_READ 1
 #define Log(...) ((void)0)
 static bool g_recoveryPending,g_shutdownSeen,g_prepThread,g_recording;
-static int g_sd,spare[2],live,opens,failOpen,failRename,shortRead,failDelete,failClose;
+static int g_sd,spare[4],live,opens,failOpen,failRename,shortRead,failDelete,failClose;
 static u64 g_prepReached;
 static int indexOf(const char *name)
 {
+    if (strstr(name,".reserve218-FFFFFFFF-")) return 2+(strstr(name,"-1.tmp")!=NULL);
     assert(strstr(name,".reserve218-000EE000-"));
     return strstr(name,"-1.tmp")!=NULL;
 }
@@ -38,7 +39,7 @@ static int FSFILE_GetSize(Handle h,u64 *size)
 static int FSFILE_Read(Handle h,u32 *n,u64 offset,void *buf,u32 count)
 {
     uint32_t mb=spare[h-1];
-    ReserveTag tag={{'R','3','D','P','O','O','L','1'},0xee000,h-1,mb,~mb};
+    ReserveTag tag={{'R','3','D','P','O','O','L','1'},h>2?UINT32_MAX:0xee000,(h-1)%2,mb,~mb};
     assert(!offset || offset==mb*MB-sizeof(tag));
     memcpy(buf,&tag,count);
     *n=count-(shortRead && offset);
@@ -111,5 +112,10 @@ int main(void)
     assert(TakeReserve(0,&n,&how,a.title)==3 && n==128*MB && !spare[1]);
     live=0;n=0;
     assert(!TakeReserve(0,&n,&how,a.title));
+    spare[3]=256;
+    assert(TakeReserve(0,&n,&how,a.title)==3 && n==256*MB && !spare[3]);
+    live=0;n=0;
+    spare[2]=384;spare[1]=128;
+    assert(TakeReserve(0,&n,&how,a.title)==3 && n==128*MB && spare[2]==384);
     puts("test_reserve: ok");
 }

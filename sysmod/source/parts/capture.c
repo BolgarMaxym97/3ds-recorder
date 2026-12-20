@@ -378,6 +378,11 @@ static Track g_track[2];
 typedef struct { u32 ms, swaps[2], frames[2], kb, drops, skipped, peak; } FlowSample;
 static FlowSample g_flow[8];
 static u32 g_flowN, g_flowPeak;
+/* Match the six-second controls. No file I/O in the capture loop.
+   A slow poll also hides swaps, so report it alongside source stalls. */
+typedef struct { u32 swaps, gaps, late; } SourceWindow;
+static SourceWindow g_source[16];
+static u32 g_sourceN, g_sourceGaps;
 #endif
 
 static bool IsVram(u32 pa) { return pa >= VRAM_PA && pa < VRAM_PA + VRAM_SIZE; }
@@ -560,12 +565,15 @@ static void PaceUpdate(u64 nowUs, u32 fill)
         const u32 blocked = (u32)((nowUs - g_cardProgressUs) / 1000u);
         if (blocked > g_cardWorst) g_cardWorst = blocked;
         const u32 cap = compact_cap(pct, blocked);
-        if (cap < g_cardCap) g_cardCap = cap;
-        else if (cap > g_cardCap && (pct < 35u || (pct < 48u && !blocked))) {
-            g_cardCap += 32;
-            if (g_cardCap > 256u) g_cardCap = 256u;
-            g_cardRelief++;
-        }
+        const u32 light = g_bottomDelta ? __atomic_load_n(&g_lightFrames, __ATOMIC_RELAXED) : 0;
+        u32 waiting = 0;
+        if (light >= 3 && cap > g_cardCap && !blocked && pct < 32)
+            for (u32 i = 0; i < 2 * MAX_SLOTS; ++i)
+                waiting += __atomic_load_n(&g_slots[i].state, __ATOMIC_ACQUIRE) == 2;
+        const u32 next = compact_restore(g_cardCap, cap, pct, blocked, light, waiting);
+        if (next > g_cardCap) ++g_cardRelief;
+        if (next > g_cardCap + 32u) ++g_quickRestore;
+        g_cardCap = next;
     }
 #endif
     s32 step = pct > 80u ? 48 : pct > 65u ? 24 : pct > 45u && rising ? 12 : pct < 30u ? -12 : pct < 50u && !rising ? -4 : 0;
@@ -695,6 +703,7 @@ static u32 PollScreens(void)
     /* (main_screen=bottom: the top one is the second, at that rate) */
     const bool bothScreens = g_cfg.top && g_cfg.bottom;
     const int second = SecondScreen();
+    const u32 fill = RingFill();
     const u32 fpsNow = g_fpsCap ? g_fpsCap : g_cfg.fps;
 #if REC_OLD30 == 2
     if ((g_old30 || g_timingMetrics) && g_lastPollUs)
@@ -708,8 +717,11 @@ static u32 PollScreens(void)
             g_pollAtMax = (u32)(nowUs / 1000);
         }
     }
+    if (g_timingMetrics && g_sourceN < 16 && nowUs >= (g_sourceN + 1u) * 6000000ull) {
+        g_source[g_sourceN++] = (SourceWindow){ g_track[1-second].swaps, g_sourceGaps, g_pollLate };
+    }
     if (g_timingMetrics && (g_lite || g_isNew3ds) && g_flowN < 8) {
-        const u32 live = RingFill();
+        const u32 live = fill;
         if (live > g_flowPeak) g_flowPeak = live;
         if (nowUs >= (g_flowN + 1u) * 10000000ull) {
             g_flow[g_flowN++] = (FlowSample){(u32)(nowUs / 1000), {g_track[0].swaps, g_track[1].swaps},
@@ -724,7 +736,7 @@ static u32 PollScreens(void)
         TrialStep(nowUs);
     const u32 normalSecond = bothScreens && g_cfg.bottomFps && g_cfg.bottomFps < fpsNow ? g_cfg.bottomFps : fpsNow;
     const u32 bottomFps = old30_second_fps(g_trialMode, normalSecond);
-    const u32 fill = RingFill();
+    /* use the same occupancy snapshot for timing and pacing */
     u64 wakeUs = nowUs + 20000u;
     if (g_paced)
         PaceUpdate(nowUs, fill);
@@ -785,6 +797,7 @@ static u32 PollScreens(void)
             if (!modeChanged)
             {
 #if REC_OLD30 == 2
+                if (sc != second && t->swaps && t->swapGapUs >= 50000) ++g_sourceGaps;
                 if (g_old30 && t->swaps && t->swapGapUs >= 25000) g_swStall[sc]++;
 #endif
                 if (!t->swaps++)

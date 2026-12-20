@@ -55,4 +55,7 @@ def prepare(root, plan=PLAN):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('sd', type=Path)
-    prepare(parser.parse_args().sd)
+    parser.add_argument('--shared', type=int, choices=(1, 2), default=0,
+                        help='also prepare this many 384 MiB fallback files for other extended-memory games')
+    args = parser.parse_args()
+    prepare(args.sd, PLAN + tuple((0xffffffff, i, 384) for i in range(args.shared)))

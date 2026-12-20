@@ -4,7 +4,14 @@
 
 /* ------------------------------------------------------------------ converter */
 
-static u32 RingFill(void) { return (u32)(g_w - g_r); }
+static u32 RingFill(void)
+{
+    /* A reader on a third core can see a newer drain than its producer
+       snapshot. Read the consumer first and saturate transient overfill. */
+    const u64 read = __atomic_load_n(&g_r, __ATOMIC_ACQUIRE);
+    const u64 fill = __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - read;
+    return fill > g_ringSize ? g_ringSize : (u32)fill;
+}
 
 static void RingCommit(u32 advance);
 
@@ -36,7 +43,12 @@ static bool PackerOn(void) { return g_stageN != 0; }
 static bool StagesIdle(void) { return g_stHead == g_stTail; }
 
 /* Ring bytes free for a new record: what the writer has not reached, less what staged frames hold. */
-static u32 RingFree(void) { return g_ringSize - RingFill() - g_reserved; }
+static u32 RingFree(void)
+{
+    const u32 room = g_ringSize - RingFill();
+    const u32 pending = __atomic_load_n(&g_reserved, __ATOMIC_ACQUIRE);
+    return pending < room ? room - pending : 0;
+}
 
 /* Writes the pad record that fills the ring's tail. */
 static void PutPad(u32 pos, u32 padBytes)
@@ -82,6 +94,14 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
             /* Both full screens need exactly two zero runs in XR32. A
                literal takes at least six bytes. Never guess by address. */
             const bool same = h->magic == R3D_MAGIC_YFRAME && h->len == 4 && !(h->screen & R3D_SCREEN_KEY);
+#if REC_OLD30 == 2
+            if (g_bottomDelta && sc == 1) {
+                const bool small = h->magic == R3D_MAGIC_YFRAME && h->len && h->len <= 8192 &&
+                                   !(h->screen & R3D_SCREEN_KEY);
+                const u32 count = __atomic_load_n(&g_lightFrames, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_lightFrames, small ? (count < 3 ? count + 1 : 3) : 0, __ATOMIC_RELAXED);
+            }
+#endif
             const u32 n = __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED);
             __atomic_store_n(&g_secondRepeats, old30_repeat_count(n, same), __ATOMIC_RELAXED);
         }
@@ -311,14 +331,17 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
         const u32 colStride = fmt & WIDE_FMT ? 2u * stride : stride;
         const bool known = sameSize && g_sampled[sc];
         const bool hybrid = g_bottomDelta && sc == 1;
-        const u32 pct = g_c420Always && !hybrid ? 100u : codec_sample_changed(g_samples[sc], src, cols, rows, colStride, bpp, !known);
+        const bool sample565 = hybrid && f == FB_BGR8 && !(fmt & WIDE_FMT) && cols == 320 && rows == 240 && stride >= 720;
+        const u32 pct = sample565 ? compact_sample565(g_samples[sc], src, stride, !known) :
+                        g_c420Always && !hybrid ? 100u : codec_sample_changed(g_samples[sc], src, cols, rows, colStride, bpp, !known);
         g_sampled[sc] = true;
         if (hybrid) {
             const bool tracking = g_codecFrames[sc] != 0;
             const bool tight = cap < codec_xr32_max_size(words) ||
-                               (!tracking && RingFill() > g_ringSize / 3u);
+                               (!tracking && compact_key_blocked(&g_compact, RingFill(), g_ringSize));
             const bool bgr = f == FB_BGR8 && !(fmt & WIDE_FMT) && known;
-            if (!bgr) g_compact.quiet = 0;
+            if (!known || (fmt & WIDE_FMT) || (f != FB_BGR8 && f != FB_RGB565))
+                g_compact.quiet = g_compact.calm = 0;
             const bool delta = bgr ? compact_bgr(&g_compact, tracking, pct, tight, busy)
                 : f == FB_RGB565 && !(fmt & WIDE_FMT) && known &&
                   compact_delta(&g_compact, tracking, pct, tight, busy);

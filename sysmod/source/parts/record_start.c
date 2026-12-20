@@ -218,7 +218,9 @@ static bool StartRecordingAs(bool replay)
         if (g_bottomDelta && g_cfg.audio) g_aqCap = compactQueue;
     }
     g_flowN = g_flowPeak = 0;
+    g_sourceN = g_sourceGaps = 0;
     g_cardRead = g_cardProgressUs = 0;
+    g_lightFrames = g_quickRestore = 0;
     g_cardCap = 256;
     g_cardSkips = g_cardWorst = g_cardRelief = g_audioPeak = 0;
 #endif

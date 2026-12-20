@@ -37,13 +37,37 @@ int main(void)
     assert(stream_end(2000,1000,800,1999)==2000);
     assert(stream_end(2000,1000,800,2010)==2010);
     assert(stream_end(2000,2011,2012,2010)==2012);
+    static uint8_t bgr[320*724];
+    assert(compact_sample565(samples,bgr,724,true)==100);
+    for (unsigned x=0; x<320; x++)
+        for (unsigned y=0; y<240; y++) {
+            uint8_t *p=bgr+724*x+3*y;
+            p[0]=7; p[1]=3; p[2]=7;
+        }
+    assert(compact_sample565(samples,bgr,724,false)==0);
+    for (unsigned x=0; x<160; x++)
+        for (unsigned y=0; y<240; y++) bgr[724*x+3*y+1]=4;
+    assert(compact_sample565(samples,bgr,724,false)==50);
     Compact menu = {0};
     assert(!compact_bgr(&menu,false,0,false,false));
     assert(!compact_bgr(&menu,false,0,false,false));
     assert(!compact_bgr(&menu,false,0,true,false));
-    assert(!compact_bgr(&menu,false,0,false,false));
-    assert(!compact_bgr(&menu,false,0,false,false));
     assert(compact_bgr(&menu,false,0,false,false));
+    assert(menu.first==4 && menu.waitKey==1);
+    assert(compact_restore(64,256,31,0,3,0)==160);
+    assert(compact_restore(64,256,31,0,3,1)==96);
+    assert(compact_restore(64,256,38,10,3,0)==64);
+    assert(compact_restore(192,64,85,91,3,0)==64);
+    assert(compact_restore(224,256,17,0,3,0)==256);
+    Compact fight={0};
+    for (unsigned i=0; i<5; ++i)
+        assert(!compact_delta(&fight,false,1,i%2,true));
+    assert(!compact_key_blocked(&fight,340*1024,768*1024));
+    assert(compact_key_blocked(&fight,360*1024,768*1024));
+    assert(compact_delta(&fight,false,1,false,true));
+    assert(!compact_delta(&fight,true,1,true,false));
+    assert(!compact_delta(&fight,false,88,false,false));
+    assert(!fight.calm && !fight.quiet);
     assert(!compact_bgr(&menu,true,90,false,false));
     Compact c = {0};
     unsigned run = 0;

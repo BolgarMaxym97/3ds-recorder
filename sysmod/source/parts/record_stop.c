@@ -643,6 +643,14 @@ static void StopRecording(const char *why, bool releaseFirst)
         (unsigned)g_bgrPair, slotsAtStop[0], slotsAtStop[1], g_maxBusy[0], g_maxBusy[1],
         g_noSlotByScreen[0], g_noSlotByScreen[1], g_ringByScreen[0], g_ringByScreen[1],
         g_paceSkips[0], g_paceSkips[1], g_quietCuts);
+    if (g_bottomDelta)
+        Log("delta219 samples=%lu first=%lu probes=%lu waitSpace=%lu waitCPU=%lu",
+            (u32)g_compact.samples, (u32)g_compact.first, (u32)g_compact.probes,
+            (u32)g_compact.waitKey, (u32)g_compact.waitBusy);
+    for (u32 i = 0; i < g_io.slow && i < 8; i++)
+        Log("sd219 atMs=%lu ms=%lu queuedKB=%lu/%lu", g_io.stalls[i].at, g_io.stalls[i].ms,
+            g_io.stalls[i].beforeKB, g_io.stalls[i].afterKB);
+    Log("pace219 quickRestore=%lu", g_quickRestore);
     Log("queue217 dmaObservedUs=%lu/%lu readyUs=%lu/%lu ready50=%lu/%lu stale=%lu/%lu heldRef=%lu",
         g_dmaPeak[0], g_dmaPeak[1], g_readyPeak[0], g_readyPeak[1], g_readySlow[0], g_readySlow[1],
         g_stale[0], g_stale[1], g_refHeld);
@@ -654,6 +662,12 @@ static void StopRecording(const char *why, bool releaseFirst)
     Log("compact216 bottom=%u xr=%lu keys=%lu bytes=%lu switches=%lu misses=%lu cardSkips=%lu relief=%lu blockedMs=%lu audioPeak=%lu/%lu",
         (unsigned)g_bottomDelta, g_compact.frames, g_compact.keys, (u32)g_compact.bytes, g_compact.switches,
         g_compact.rejected, g_cardSkips, g_cardRelief, g_cardWorst, g_audioPeak, aq ? g_aqCap : 0ul);
+    for (u32 j = 0; j < g_sourceN; ++j) {
+        const SourceWindow prev = j ? g_source[j-1] : (SourceWindow){0};
+        const SourceWindow v = g_source[j];
+        Log("src219 end=%lu swaps=%lu gap50=%lu late12=%lu", (j+1u)*6u,
+            v.swaps-prev.swaps, v.gaps-prev.gaps, v.late-prev.late);
+    }
     for (u32 j = 0; j < g_flowN; ++j) {
         const FlowSample *v = &g_flow[j];
         Log("flow216 ms=%lu swaps=%lu/%lu frames=%lu/%lu KB=%lu drops=%lu skipped=%lu peakKB=%lu",
