@@ -375,12 +375,12 @@ int recorder_take_recovered(char *name, size_t cap)
     return n;
 }
 
-static void Status(RecStatus *out, bool beat);
+static void Status(RecStatus *out, bool beat, bool panel);
 
-void recorder_status(RecStatus *out) { Status(out, false); }
-void recorder_poll(RecStatus *out) { Status(out, true); }
+void recorder_status(RecStatus *out) { Status(out, false, false); }
+void recorder_poll(RecStatus *out, bool panel) { Status(out, true, panel); }
 
-static void Status(RecStatus *out, bool beat)
+static void Status(RecStatus *out, bool beat, bool panel)
 {
     memset(out, 0, sizeof(*out));
     Handle m = OpenModule();
@@ -391,6 +391,13 @@ static void Status(RecStatus *out, bool beat)
     if (s) {
         out->readable = true;
         out->state = s->state;
+        if (s->version == 7) {
+            out->prepSupported = true;
+            out->prepState = s->prepState;
+            out->prepMb = s->prepMb;
+            if (beat)
+                s->panelMs = panel ? (u32)(svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000u)) : 0;
+        }
         out->recSeconds = s->recSeconds;
         out->recKb = s->recKb;
         out->framesTop = s->framesTop;
@@ -559,6 +566,14 @@ bool recorder_command(u32 cmd)
         return false;
     volatile RecShared *s = MapShared(m);
     if (s) {
+        if (cmd == REC_CMD_PREPARE) {
+            if (s->version != 7 || s->state != REC_STATE_IDLE || s->cmd || s->replayOn) {
+                UnmapShared();
+                svcCloseHandle(m);
+                return false;
+            }
+            s->panelMs = BeatNowMs();
+        }
         s->cmd = cmd;
         UnmapShared();
     }

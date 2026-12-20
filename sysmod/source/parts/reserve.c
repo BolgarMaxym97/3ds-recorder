@@ -25,7 +25,7 @@ static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 tit
     const u64 current = prepared ? (*bytes ? *bytes : g_prepReached) : 0;
     /* Try both dedicated slots before the optional host-prepared pool
        shared by extended-memory games. Never borrow another title's slot. */
-    for (u32 pass = 0; pass < 4; ++pass) {
+    for (u32 pass = 0; pass < (title == 0xfffffffeu ? 1u : 4u); ++pass) {
         const u32 slot = pass % 2;
         const u32 owner = pass < 2 ? title : UINT32_MAX;
         char name[96];

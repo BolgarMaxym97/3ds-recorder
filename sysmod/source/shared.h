@@ -9,7 +9,11 @@
 #include <3ds/types.h>
 
 #define REC_SHARED_MAGIC   0x43455233u   /* "3REC" */
+#if REC_OLD30 == 2
+#define REC_SHARED_VERSION 7u /* foreground preparation supported */
+#else
 #define REC_SHARED_VERSION 6u   /* 2: recovered, recoveredFile; 3: replay (REC_STATE_REPLAY, appBeat, clips); 4: autoState; 5: shots; 6: clipMiss */
+#endif
 #define REC_TITLE_ID       0x0004013000F1D302ULL
 #define REC_PROCESS_NAME   "rec3ds"
 
@@ -19,7 +23,7 @@ enum { REC_STATE_STARTING, REC_STATE_IDLE, REC_STATE_RECORDING, REC_STATE_SAVING
 /* REC_CMD_RELOAD: the app changed config.ini; read it now, or after the running recording */
 /* REC_CMD_SAVE_CLIP: the replay buffer's last 30 seconds become a clip (as the replay hotkey does) */
 /* REC_CMD_LED_PREVIEW + event (ledcfg.h LED_EV_*): LED Studio's Preview, the settings read again first */
-enum { REC_CMD_NONE, REC_CMD_EXIT, REC_CMD_START, REC_CMD_STOP, REC_CMD_RELOAD, REC_CMD_SAVE_CLIP, REC_CMD_LED_PREVIEW = 16 };
+enum { REC_CMD_NONE, REC_CMD_EXIT, REC_CMD_START, REC_CMD_STOP, REC_CMD_RELOAD, REC_CMD_SAVE_CLIP, REC_CMD_PREPARE, REC_CMD_LED_PREVIEW = 16 };
 
 typedef struct {
     u32 magic, version;
@@ -51,7 +55,10 @@ typedef struct {
     volatile u32 clipMiss;
     volatile u32 clipMissWhy;
     volatile u32 clipMissSeen;
+    /* Version 7, appended only. A fresh panel tick alone never starts work. */
+    volatile u32 panelMs, prepState, prepMb;
 } RecShared;
+enum { PREP_IDLE, PREP_WORKING, PREP_READY, PREP_FAILED, PREP_PARTIAL };
 
 /* RecShared.clipMissWhy: Replay is off; or it is on but runs not there (HOME Menu alone, this app,
    an applet, a game's first ~15 s) */

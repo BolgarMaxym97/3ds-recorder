@@ -775,7 +775,8 @@ static void StopRecording(const char *why, bool releaseFirst)
         LED_SIGNAL(LED_EV_ERROR);
     else
         LED_SIGNAL(LED_EV_SAVED);
-    Log("stop: %llu ms to idle, next file deferred 60 s", (TicksToUs64(Ticks() - g_recStartTick) - endUs) / 1000u);
+    Log(REC_OLD30 == 2 ? "stop: %llu ms to idle, next file via app" :
+        "stop: %llu ms to idle, next file deferred 60 s", (TicksToUs64(Ticks() - g_recStartTick) - endUs) / 1000u);
     g_logHold = holdWas;
     if (!holdWas) LogFlush();
     /* Do not race a return to HOME or the post-recording control sample.

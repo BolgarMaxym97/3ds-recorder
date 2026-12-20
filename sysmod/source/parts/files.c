@@ -82,9 +82,22 @@ static void CardQuietFor(u64 us)
 static u32 RingFill(void);
 static bool g_recoveryPending; /* NEXT_FS contains an unsaved recording. */
 
+#if REC_OLD30 == 2
+static bool PanelFresh(void)
+{
+    return panel_fresh((u32)(Ticks() / (SYSCLOCK_ARM11 / 1000u)), g_shared.panelMs);
+}
+#endif
+
 static void PrepMain(void *arg)
 {
     (void)arg;
+#if REC_OLD30 == 2
+    if (g_prepStop || !PanelFresh()) {
+        g_prepDone = true;
+        return;
+    }
+#endif
     const FS_Path p = fsMakePath(PATH_ASCII, NEXT_FS);
     FSUSER_DeleteFile(g_sd, p);
     Handle h = 0;
@@ -97,6 +110,10 @@ static void PrepMain(void *arg)
            notification can prevent the next request without joining here. */
         while (g_prepReached < g_prepSize && !g_prepStop)
         {
+#if REC_OLD30 == 2
+            /* No resume on a stale beat, including a return from HOME. */
+            if (!PanelFresh() || g_recording || g_powerOffQuiet) break;
+#else
             while (CardQuiet() && !g_prepStop)   /* a program began loading: later */
             {
                 g_prepPaused = true;   /* the replay buffer does not wait for it (main loop) */
@@ -112,6 +129,7 @@ static void PrepMain(void *arg)
                 break;
             if (CardQuiet())
                 continue;
+#endif
             /* A 4 MiB request cost as much as 16 MiB on the test SD.
                Keep the original ceiling for idle prep. No extra work
                after a stop request or while a capture needs the card. */
@@ -119,9 +137,12 @@ static void PrepMain(void *arg)
                                !g_recording && !g_cfg.replay;
             const u64 step = (u64)(fixed ? 16u : prep_step_mb(st.maxMs)) * MB;
             const u64 next = g_prepReached + step < g_prepSize ? g_prepReached + step : g_prepSize;
-            if (R_FAILED(GrowStep(h, next, GROW_NEXT, &st)))
+            if (g_prepStop || R_FAILED(GrowStep(h, next, GROW_NEXT, &st)))
                 break;
             g_prepReached = next;
+#if REC_OLD30 == 2
+            g_shared.prepMb = (u32)(next / MB);
+#endif
             if (next < g_prepSize && !g_prepStop)
                 svcSleepThread((st.maxMs >= 120 ? 50ll : 8ll) * 1000 * 1000);
         }
@@ -310,7 +331,8 @@ static void ReplayRemoveFiles(void)
 /* Asks for the next recording's file; it is begun when the card is quiet (PrepareNextTick). */
 static void PrepareNext(void)
 {
-    g_prepWanted = true;
+    /* Trial: no speculative allocations at boot, after stop or on wake. */
+    g_prepWanted = REC_OLD30 != 2;
 }
 
 static void PrepareNextNow(void)
@@ -325,11 +347,13 @@ static void PrepareNextNow(void)
     /* On nearly full cards avoid consuming the last GiB in idle time. */
     u64 target = freeMb < keep + 1536u ? PREP_ALLOC / 2 : PREP_ALLOC;
 #if REC_OLD30 == 2
+    if (target > 512ull * MB) target = 512ull * MB;
     if (!g_isNew3ds && !g_cfg.replay && OS_KernelConfig->app_memtype > 0 &&
         OS_KernelConfig->app_memtype < 6 && target > 384ull * MB)
         target = 384ull * MB;
 #endif
     g_prepSize = size < target ? size : target;
+    g_prepReached = 0;
     g_prepDone = false;
     g_prepStop = false;
     g_prepThread = threadCreate(PrepMain, NULL, 8 * KB, 0x3F, 1, false);

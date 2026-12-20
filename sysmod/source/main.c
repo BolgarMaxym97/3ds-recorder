@@ -33,6 +33,7 @@
 #include "convert.h"
 #include "r3d_format.h"
 #include "shared.h"
+#include "home_idle.h"
 #include "autostart.h"
 #include "front.h"
 #include "write_check.h"
@@ -276,7 +277,7 @@ static const char *ScreensName(void)
 
 volatile RecShared g_shared __attribute__((aligned(0x1000), used)) = {
     REC_SHARED_MAGIC, REC_SHARED_VERSION, REC_STATE_STARTING, REC_CMD_NONE,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF, 0, { 0 }, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF, 0, { 0 }, 0, 0, 0, 0, 0, 0,
 };
 
 /* ------------------------------------------------------------------ init */
@@ -376,6 +377,7 @@ void __ctru_exit(int rc)
 #include "parts/loop_helpers.c"
 #if REC_OLD30 == 2
 #include "pace30_idle.h"
+#include "parts/home_idle.c"
 static u32 g_liteTrialPid;
 static bool g_litePost;
 #endif
@@ -636,6 +638,9 @@ int main(void)
         u32 nid = 0;
         if (notif && svcWaitSynchronization(notif, 0) == 0 && R_FAILED(srvReceiveNotification(&nid)))
             nid = 0;
+#if REC_OLD30 == 2
+        HomeEvent(nid);
+#endif
         const bool appOnScreen = AppOnScreen();
         if (g_bootTry && Ticks() - g_startTick > BOOT_OK_US * (SYSCLOCK_ARM11 / 1000000u) && Ticks() - lastUpCheck > SYSCLOCK_ARM11)
         {
@@ -672,6 +677,10 @@ int main(void)
             g_frontPid = ApplicationPid();
             front_note(&g_front, g_frontPid, lastAppCheck);
         }
+#if REC_OLD30 == 2
+        if (g_cfg.replay && !g_frontPid && !g_recording)
+            CardQuietFor(2000000ull);
+#endif
         ReplayPrepare();
         if (ProcessWatch())
             AppletGuardStep(lidClosed);
@@ -991,7 +1000,14 @@ int main(void)
         }
 
 #if REC_OLD30 == 2
-        if (g_idleTest.start && (lidClosed || g_shutdownSeen || appOnScreen || g_recording || cmd || g_cfg.replay))
+        PanelJob(cmd == REC_CMD_PREPARE, home_interrupt(nid) || lidClosed || g_shutdownSeen ||
+                 cmd == REC_CMD_EXIT || cmd == REC_CMD_RELOAD);
+        if (g_homeStart && (lidClosed || g_shutdownSeen || cmd == REC_CMD_EXIT))
+            HomeEnd();
+        /* HOME can leave the PID and title unchanged. A pending timer
+           must never start a recording over the menu. */
+        if (g_idleTest.start && (home_interrupt(nid) || lidClosed || g_shutdownSeen ||
+                                 appOnScreen || g_recording || cmd || g_cfg.replay))
             g_idleTest.start = 0;
 #endif
         if (lidClosed && !g_recording)   /* asleep: no LED, no buttons, no screens until the lid opens */
@@ -1009,6 +1025,9 @@ int main(void)
         bool toggle = false;
         IrrstTick();
         const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys();
+#if REC_OLD30 == 2
+        HomeTick(pad, g_recording || nid == 0x10c || cmd || (pad & g_cfg.hotkey) == g_cfg.hotkey);
+#endif
         if ((pad & g_cfg.hotkey) == g_cfg.hotkey)
         {
             toggle = !comboHeld;
@@ -1155,7 +1174,7 @@ int main(void)
             if (why)
                 StopRecording(why, false);
 #if REC_OLD30 == 2
-            if (post && g_savedOk && !lidClosed)
+            if (post && g_savedOk && !lidClosed && !home_interrupt(nid))
                 IdleBegin(true, ApplicationPid(), ApplicationTid());
 #endif
             if (goOn && g_savedOk && !StartRecording()) /* ~1-2 s between the two files */
@@ -1252,7 +1271,18 @@ int main(void)
                 g_shared.replayError = REC_REPLAY_NO_SPACE;
             replayAt = Ticks() + REPLAY_RETRY_US * (SYSCLOCK_ARM11 / 1000000u);
         }
-        svcSleepThread(POLL_IDLE_US * 1000ull);
+#if REC_OLD30 == 2
+        /* Keep the 50 ms idle loop cadence. Between rounds only read
+           the display and D-pad, without extra IPC, FS or process scans. */
+        if (g_homeStart) {
+            for (int i = 0; i < 5; ++i) {
+                svcSleepThread(10000ull * 1000);
+                if (i < 4 && g_homeStart)
+                    HomeTick(~REG32(PAD_VA) & 0xfffu, false);
+            }
+        } else
+#endif
+            svcSleepThread(POLL_IDLE_US * 1000ull);
     }
 
     ShotTick(SHOT_ABORT);   /* no screenshot half written at the exit */

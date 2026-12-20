@@ -141,6 +141,9 @@ void update_panel(App *a, const Input *in)
         open_group_at(a, GRP_APP, ROW_UPDATES);
     else if (act >= 0 && act <= 3)
         panel_activate(a, act);
+    if (d == KEY_X && a->st.prepSupported && a->st.state == REC_STATE_IDLE &&
+        !a->cfg.replay && a->st.prepState != PREP_READY)
+        recorder_command(REC_CMD_PREPARE);
     if ((d & KEY_Y) && a->files.newest[0]) { /* the last recording: straight into the player */
         open_gallery(a, a->files.newest);
         a->galAutoPlay = true;
@@ -706,6 +709,14 @@ void draw_panel_bottom(App *a)
     ui_key_hint(308 - ew, ky, "START", T(S_EXIT));
     snprintf(buf, sizeof(buf), "%s%s%s · %s", APP_VERSION, APP_CHANNEL[0] ? " " : "", APP_CHANNEL,
              a->new3ds ? "New 3DS" : "Old 3DS"); /* the version: beta reports name it */
+    if (a->st.prepSupported && a->st.state == REC_STATE_IDLE && !a->cfg.replay) {
+        if (a->st.prepState == PREP_WORKING)
+            snprintf(buf, sizeof(buf), "SD %lu MiB · X Stop", (unsigned long)a->st.prepMb);
+        else if (a->st.prepState == PREP_READY || a->st.prepState == PREP_PARTIAL)
+            snprintf(buf, sizeof(buf), "%s · SD %lu MiB", APP_VERSION, (unsigned long)a->st.prepMb);
+        else
+            snprintf(buf, sizeof(buf), "%s · X %s", APP_VERSION, a->st.prepState == PREP_FAILED ? "Retry SD" : "Prep SD");
+    }
     ui_text_center(160, ky + 3, 8, FONT_REG, COL_DIM, buf);
 }
 

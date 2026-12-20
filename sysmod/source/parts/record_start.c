@@ -403,6 +403,15 @@ static bool StartRecordingAs(bool replay)
     if (g_inPlg && !replay && !g_cfg.replay && !isN3ds && !g_isNew3ds && !g_cfg.abTest &&
         g_plgTid && (u32)ApplicationTid() == g_plgTid)
         g_file = TakeReserve(g_file, &takenSize, &fileHow, g_plgTid);
+    else if (!g_inPlg && !extMem && !replay && !g_cfg.replay && !takenSize && !g_cfg.abTest) {
+        /* The regular host slot cannot consume a plugin or shared spare. */
+        if (!g_file) g_file = TakeLeftFile(&takenSize);
+        g_file = TakeReserve(g_file, &takenSize, &fileHow, 0xfffffffeu);
+    }
+    if (!replay) {
+        g_shared.prepState = PREP_IDLE;
+        g_shared.prepMb = 0;
+    }
 #endif
     const bool prepared = g_file != 0;
     u64 deleted = 0, opened = 0, allocated = 0;

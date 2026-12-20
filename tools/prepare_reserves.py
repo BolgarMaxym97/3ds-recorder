@@ -57,5 +57,7 @@ if __name__ == '__main__':
     parser.add_argument('sd', type=Path)
     parser.add_argument('--shared', type=int, choices=(1, 2), default=0,
                         help='also prepare this many 384 MiB fallback files for other extended-memory games')
+    parser.add_argument('--regular', action='store_true',
+                        help='also prepare a 512 MiB normal-mode file for the foreground-preparation trial')
     args = parser.parse_args()
-    prepare(args.sd, PLAN + tuple((0xffffffff, i, 384) for i in range(args.shared)))
+    prepare(args.sd, PLAN + (((0xfffffffe, 0, 512),) if args.regular else ()) + tuple((0xffffffff, i, 384) for i in range(args.shared)))

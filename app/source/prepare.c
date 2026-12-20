@@ -37,7 +37,7 @@ static volatile bool g_auto = true; /* convert=auto: every recording; manual: on
 static char g_forget[20];           /* under g_lock */
 static LightEvent g_forgotten;
 static volatile u32 g_hold;
-static volatile bool g_quit, g_suspended;
+static volatile bool g_quit, g_suspended, g_asleep;
 static bool g_new3ds;
 static aptHookCookie g_hook;
 static bool g_hooked;
@@ -196,7 +196,8 @@ static bool recording(void)
         at = now;
         RecStatus st;
         recorder_status(&st);
-        was = st.running && (st.state == REC_STATE_RECORDING || st.state == REC_STATE_SAVING);
+        was = st.running && (st.state == REC_STATE_RECORDING || st.state == REC_STATE_SAVING ||
+                             (st.prepSupported && st.prepState == PREP_WORKING));
     }
     return was;
 }
@@ -913,7 +914,7 @@ static void job_close(PrepJob **job)
 
 static bool held(void)
 {
-    return g_hold || g_suspended || recording();
+    return g_hold || g_suspended || g_asleep || recording();
 }
 
 /* Old 3DS: the app's share of core 1, where the producer runs next to the system (SD card,
@@ -1112,10 +1113,15 @@ static void thread_main(void *arg)
 static void on_apt(APT_HookType hook, void *param)
 {
     (void)param;
-    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP)
+    /* Waking the shell must not resume conversion behind HOME. */
+    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONEXIT)
         g_suspended = true;
-    else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP)
+    else if (hook == APTHOOK_ONRESTORE)
         g_suspended = false;
+    else if (hook == APTHOOK_ONSLEEP)
+        g_asleep = true;
+    else if (hook == APTHOOK_ONWAKEUP)
+        g_asleep = false;
 }
 
 void prepare_set_auto(bool on) { g_auto = on; }
@@ -1133,6 +1139,7 @@ void prepare_start(bool new3ds, bool slices, bool autoAll)
     LightEvent_Init(&g_wgo, RESET_ONESHOT);
     LightEvent_Init(&g_wdone, RESET_ONESHOT);
     g_quit = g_helperQuit = false;
+    g_suspended = g_asleep = false;
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
     /* the producer's thread: core 2 on a New 3DS, else core 1, where an application gets no
