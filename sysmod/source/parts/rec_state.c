@@ -130,7 +130,7 @@ static bool g_bgrPair;
 #include "map_delta.h"
 static MapDelta g_delta;
 static MapPace g_map;
-static u32 g_rescued;
+static bool g_smashPair;
 static u32 g_lastGapN;
 static struct { u32 at, gap, kb, cost; } g_lastGaps[10];
 static SparseTrial g_sparse;

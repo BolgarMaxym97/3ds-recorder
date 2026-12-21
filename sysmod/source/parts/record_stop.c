@@ -652,11 +652,15 @@ static void StopRecording(const char *why, bool releaseFirst)
             g_io.stalls[i].beforeKB, g_io.stalls[i].afterKB);
     Log("pace219 quickRestore=%lu", g_quickRestore);
     if (g_timingMetrics) Log("wake211 late2=%lu peakUs=%lu", g_wakeLate, g_wakePeak);
-    if (g_bgrPair && g_bottomDelta) {
-        Log("delta212 tries=%lu patches=%lu keys=%lu rejected=%lu savedKB=%llu packUs=%llu peakUs=%lu slow=%lu breaks=%lu rescue=%lu",
+    if ((g_bgrPair || g_smashPair) && g_bottomDelta) {
+        Log("play213 smash=%u ref=%lu guardSec=%lu first=%lu transitions=%lu cadence=%lu quiet=%lu pressure=%lu lateTake=%lu io=%lu",
+            (unsigned)g_smashPair, (u32)g_map.baseline, (u32)g_map.guarded, (u32)g_map.firstGuard,
+            (u32)g_map.transitions, (u32)g_map.cadence, (u32)g_map.quiet, (u32)g_map.pressure,
+            (u32)g_map.recovered, g_io.events);
+        Log("delta212 tries=%lu patches=%lu keys=%lu rejected=%lu savedKB=%llu packUs=%llu peakUs=%lu slow=%lu breaks=%lu",
             (u32)g_delta.attempts, (u32)g_delta.patches, (u32)g_delta.keys, (u32)g_delta.rejected,
             (u64)(g_delta.saved / KB), (u64)g_delta.totalUs, (u32)g_delta.peakUs, (u32)g_delta.slow,
-            (u32)g_delta.breaks, g_rescued);
+            (u32)g_delta.breaks);
         for (u32 i = 0; i < g_lastGapN; ++i)
             Log("gap212 endMs=%lu gapUs=%lu queuedKB=%lu bottomBytes=%lu",
                 g_lastGaps[i].at, g_lastGaps[i].gap, g_lastGaps[i].kb, g_lastGaps[i].cost);
@@ -671,14 +675,14 @@ static void StopRecording(const char *why, bool releaseFirst)
             (u32)g_sparse.runs, (u32)g_sparse.sparse, (u32)g_sparse.columns, (u32)g_sparse.full,
             (u32)g_sparse.us[0], (u32)g_sparse.n[0], (u32)g_sparse.us[1], (u32)g_sparse.n[1], g_sparse.disabled);
         /* Bounded output even on a persistently slow card. */
-        for (u32 i = 0; i < g_io.events && i < 40;) {
+        for (u32 i = 0; i < g_io.events && i < 64;) {
             char line[128];
             u32 n = 0;
             do {
                 n += snprintf(line + n, sizeof(line) - n, " %c%lu+%lu", "WIL"[g_io.timeline[i].kind],
                               g_io.timeline[i].at, g_io.timeline[i].ms);
                 ++i;
-            } while (n < sizeof(line) - 24 && i < g_io.events && i < 40);
+            } while (n < sizeof(line) - 24 && i < g_io.events && i < 64);
             Log("io211%s", line);
         }
     }

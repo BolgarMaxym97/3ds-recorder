@@ -44,12 +44,12 @@ static void test_sparse(void)
     }
     assert(t.disabled && t.full==24);
     MapPace s={.baseline=30};
-    map_speed(&s,1000,24,true);
+    play_speed(&s,1,24,false,0);
     assert(!s.protect);
-    map_speed(&s,2000,50,true);
+    play_speed(&s,2,26,false,0);
     assert(s.protect);
-    map_speed(&s,3000,80,false);
-    map_speed(&s,4000,110,false);
+    play_speed(&s,3,30,false,0);
+    play_speed(&s,4,30,false,0);
     assert(!s.protect);
     assert(map_cap(256,350,32,76800,false)==128 && map_cap(256,350,32,4,false)==256);
     assert(map_cap(96,460,32,76800,true)==96 && map_cap(256,120,0,76800,true)==176);
@@ -99,15 +99,50 @@ static void test_map_delta(void)
     assert(codec_d420_apply(packed,2416,got,320));
     for(int k=0;k<3;k++) map_cost(&m,5000,false);
     assert(m.breaks==1 && !m.chain && m.bypass==60);
-    assert(map_due(66500,35,192,72,46000,false));
-    assert(!map_due(66500,35,192,72,46000,true));
-    assert(!map_due(66500,42,192,72,46000,false));
-    assert(!map_due(66500,20,128,72,46000,false));
-    assert(!map_due(33000,20,256,72,46000,false));
+
+}
+
+static void test_play(void)
+{
+    MapPace s = {.baseline=59};
+    play_speed(&s,2,49,true,0);
+    assert(!s.protect);
+    play_speed(&s,3,44,true,0);
+    assert(s.protect && s.firstGuard==3 && s.transitions==1);
+    assert(play_take(&s,66852,20,256,0,0,true));
+    play_speed(&s,4,56,true,0);
+    play_speed(&s,5,58,true,0);
+    assert(s.protect);
+    play_speed(&s,6,59,true,0);
+    assert(!s.protect && s.transitions==2);
+    for (unsigned k=0; k<2; ++k) {
+        s=(MapPace){.baseline=30, .protect=k};
+        unsigned n=0, last=0;
+        for (unsigned i=1; i<=300; ++i) {
+            unsigned t=i*33426 + (i%3)*1500;
+            if (play_take(&s,t-last,20,176,0,0,false)) {
+                ++n;
+                last=t;
+            }
+        }
+        assert(n==(k ? 100u : 150u));
+    }
+    play_speed(&s,7,24,false,6);
+    assert(!s.protect);
+    assert(!play_take(&s,66852,20,256,0,20,false));
+    assert(play_take(&s,100278,20,256,0,20,false));
+    assert(!play_take(&s,100278,70,64,0,0,false));
+    assert(play_take(&s,133704,40,64,0,0,false));
+    assert(!play_take(&s,500000,85,64,0,0,false));
+    assert(play_take(&s,66852,20,256,0,0,false));
+    s=(MapPace){0};
+    for (int i=1; i<8; ++i) play_speed(&s,i,25,false,0);
+    assert(!s.protect && !s.transitions);
 }
 
 int main(void)
 {
+    test_play();
     test_map_delta();
     test_sparse();
     const uint32_t dual = (2044u-568u-456u)*1024u;

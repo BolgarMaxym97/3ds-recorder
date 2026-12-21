@@ -355,10 +355,14 @@ static bool StartRecordingAs(bool replay)
     g_old30 = old30_enabled(g_cfg.old30 && !g_cfg.abTest && !dual, g_isNew3ds || isN3ds,
                             replay, g_c420On, g_cfg.fps);
 #if REC_OLD30 == 2
-    g_sparse = (SparseTrial){0};
+    /* The sparse A/B pass cost more than XR32 on identical battle frames. */
+    g_sparse = (SparseTrial){.disabled = g_bgrPair};
     g_delta = (MapDelta){0};
-    g_rescued = g_lastGapN = 0;
-    g_map = (MapPace){.baseline = g_bgrPair && g_manualRace ? g_refHz : 0};
+    g_lastGapN = 0;
+    g_smashPair = g_bottomDelta && g_inPlg && !isN3ds && !g_isNew3ds &&
+        g_plgTid == 0x000EE000u && g_cfg.top && !g_cfg.mainBottom && !g_cfg.bottomFps &&
+        g_cfg.fps == 30 && g_cfg.o3dsCore < 0 && !g_cfg.o3dsDual;
+    g_map = (MapPace){.baseline = (g_bgrPair || g_smashPair) && g_manualRace ? g_refHz : 0};
     g_bottomCost = g_pollRequested = g_wakeLate = g_wakePeak = 0;
     g_sleepStart = 0;
     g_timingMetrics = !replay && !g_cfg.audioDebug;

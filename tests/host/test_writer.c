@@ -23,7 +23,7 @@ typedef int32_t Result;
 #define REC_OLD30 2
 #define R_FAILED(x) ((x)<0)
 #define R_SUCCEEDED(x) ((x)>=0)
-static bool g_fastPair, g_bottomDelta, g_bgrPair;
+static bool g_fastPair, g_bottomDelta, g_bgrPair, g_smashPair;
 static unsigned eventWaits;
 #define LightEvent_WaitTimeout(e,ns) do { eventWaits++; svcSleepThread(ns); } while (0)
 static u64 g_recStartTick;
@@ -162,6 +162,13 @@ int main(void)
     assert(g_allocated>512ull*MB && g_io.early>10 && !g_sdStop && !g_writeRc);
     writeUs=90000;
     g_bgrPair=false;
+    g_smashPair=true;
+    g_io=(WriterTiming){0};
+    for (u32 i=0; i<75; ++i) WriterEvent(Ticks(),i,0);
+    assert(g_io.events==75 && g_io.timeline[63].ms==63 && !g_io.fixedStall);
+    g_smashPair=false;
+    WriterEvent(Ticks(),88,1);
+    assert(g_io.events==75);
     growUs=610000;
     g_io=(WriterTiming){0};
     g_w=g_r=g_written=14*MB;

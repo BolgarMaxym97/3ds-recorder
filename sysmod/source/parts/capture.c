@@ -574,7 +574,6 @@ static void PaceUpdate(u64 nowUs, u32 fill)
         u32 cap = compact_cap(pct, blocked);
         if (g_bgrPair && g_bottomDelta) {
             const u32 cost = __atomic_load_n(&g_bottomCost, __ATOMIC_ACQUIRE);
-            map_speed(&g_map, (u32)(nowUs / 1000), g_track[0].swaps, cost >= 32768 || g_paceCut || pct > 35);
             const u32 predicted = map_cap(cap, fill / KB, blocked, cost, g_map.protect);
             g_map.forecast += predicted < cap;
             g_map.shifted += cost >= 32768 && map_shift(g_paceCut, pct, g_cardCap) > 0;
@@ -737,6 +736,12 @@ static u32 PollScreens(void)
         const u32 count = swaps - g_prevSecond;
         g_prevSecond = swaps;
         ++g_windowCount;
+        if (g_bottomDelta && (g_bgrPair || g_smashPair)) {
+            const u32 late = g_pollLate - g_map.late;
+            g_map.late = g_pollLate;
+            if (g_windowCount > 1)
+                play_speed(&g_map, g_windowCount, count, g_smashPair, late);
+        }
         if (g_windowCount > 1 && count >= 20 && count < (g_bgrPair ? 28u : 55u)) {
             for (u32 i = 0; i < 8; ++i) {
                 if (g_windows[i].sec) continue;
@@ -909,22 +914,20 @@ static u32 PollScreens(void)
         const bool lowBottom = sc == second && bottomFps < fpsNow;
         if (g_paced)
         {
-            if (!lowBottom && !PaceTake(sc))
-            {
+            bool take;
 #if REC_OLD30 == 2
-                if (sc == 1 && g_bgrPair && g_bottomDelta && t->lastFrameUs &&
-                    map_due(frameUs - t->lastFrameUs, fill / (g_ringSize / 100u), g_cardCap,
-                            g_paceCut, __atomic_load_n(&g_bottomCost, __ATOMIC_ACQUIRE), g_map.protect)) {
-                    g_paceAcc[sc] = 0;
-                    ++g_rescued;
-                } else
+            if (sc == 1 && g_bottomDelta && fps == 30 && !lowBottom &&
+                (g_bgrPair || (g_smashPair && g_map.protect))) {
+                take = !t->lastFrameUs || play_take(&g_map, frameUs - t->lastFrameUs,
+                    fill / (g_ringSize / 100u), g_cardCap, g_paceCut,
+                    __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED), g_smashPair);
+            } else
 #endif
-                {
-                    if (g_old30 || g_bottomDelta)
-                        g_paceSkips[sc]++;
-                    g_throttled++;
-                    continue;
-                }
+                take = lowBottom || PaceTake(sc);
+            if (!take) {
+                if (g_old30 || g_bottomDelta) g_paceSkips[sc]++;
+                g_throttled++;
+                continue;
             }
         }
         else if (fill > g_ringSize / 100u * THROTTLE_PCT)

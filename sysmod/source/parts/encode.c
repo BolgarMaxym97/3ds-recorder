@@ -80,7 +80,7 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
         {
             const u32 gap = (u32)(us - g_storedUs[sc]);
 #if REC_OLD30 == 2
-            if (!sc && gap >= 100000 && g_bgrPair && g_lastGapN < 10) {
+            if (!sc && gap >= 100000 && (g_bgrPair || g_smashPair) && g_lastGapN < 10) {
                 const u32 i = g_lastGapN++;
                 g_lastGaps[i].at = (u32)(us / 1000);
                 g_lastGaps[i].gap = gap;
@@ -102,7 +102,7 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
                literal takes at least six bytes. Never guess by address. */
             const bool same = h->magic == R3D_MAGIC_YFRAME && h->len == 4 && !(h->screen & R3D_SCREEN_KEY);
 #if REC_OLD30 == 2
-            if (g_bgrPair && g_bottomDelta && sc == 1)
+            if ((g_bgrPair || g_smashPair) && g_bottomDelta && sc == 1)
                 __atomic_store_n(&g_bottomCost, h->len, __ATOMIC_RELEASE);
             if (g_bottomDelta && sc == 1) {
                 const bool small = h->magic == R3D_MAGIC_YFRAME && h->len && h->len <= 8192 &&
@@ -407,7 +407,7 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
         {
             u8 *output = dst;
 #if REC_OLD30 == 2
-            const bool patch = g_bgrPair && sample565 && stride == 720 && !g_replay &&
+            const bool patch = REC_MAP_PATCH && g_bgrPair && sample565 && stride == 720 && !g_replay &&
                                g_prev[sc] && cap >= MAP_BYTES && !PackerOn();
             if (patch && !g_delta.bypass)
                 output = map_target(&g_delta, g_prev[sc]);

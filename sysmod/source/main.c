@@ -379,7 +379,6 @@ void __ctru_exit(int rc)
 #include "pace30_idle.h"
 #include "parts/bank.c"
 #include "parts/home_idle.c"
-static u32 g_liteTrialPid;
 static bool g_litePost;
 #endif
 
@@ -1230,16 +1229,16 @@ int main(void)
             }
             toggle = measured;
         }
-        if (toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen && !g_trialComplete &&
+        if (toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen &&
             old30_enabled(g_cfg.old30, g_isNew3ds || IsNew3ds(), g_cfg.replay, !g_cfg.lossless, g_cfg.fps) &&
             !g_cfg.abTest && !g_cfg.audioDebug && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0 && g_cfg.c420 != 0 &&
             g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && g_convCount == 2)
         {
             const u64 tid = ApplicationTid();
             const u32 pid = ApplicationPid();
-            const bool extended = g_plgTid && (u32)tid == g_plgTid && pid && pid != g_liteTrialPid &&
+            const bool extended = g_plgTid && (u32)tid == g_plgTid && pid &&
                 (tid == 0x00040000001B5100ull || tid == 0x00040000000EE000ull);
-            if (tid == 0x0004000000030700ull || extended) {
+            if ((!g_trialComplete && tid == 0x0004000000030700ull) || extended) {
                 LED_SIGNAL(LED_EV_READY);
                 IdleBegin(false, pid, tid);
                 continue;
@@ -1254,7 +1253,6 @@ int main(void)
                 LED_SIGNAL(LED_EV_ERROR);
 #if REC_OLD30 == 2
             g_litePost = measured && g_recording && g_inPlg && !g_replay;
-            if (g_litePost) g_liteTrialPid = g_idleTest.pid;
             g_manualRace = false;
 #endif
             continue;

@@ -22,7 +22,7 @@ typedef struct {
     bool pairSlow;
 #if REC_OLD30 == 2
     u32 events, earlyInfo;
-    struct { u32 at, ms, kind; } timeline[40];
+    struct { u32 at, ms, kind; } timeline[64];
     bool fixedStall;
     u32 step, fast, slowGrows;
     GrowSample samples[16];
@@ -33,9 +33,9 @@ static WriterTiming g_io;
 #if REC_OLD30 == 2
 static void WriterEvent(u64 tick, u32 ms, u32 kind)
 {
-    if (!g_bgrPair || !g_bottomDelta) return;
+    if ((!g_bgrPair && !g_smashPair) || !g_bottomDelta) return;
     const u32 i = g_io.events++;
-    if (i >= 40) return;
+    if (i >= 64) return;
     g_io.timeline[i].at = (u32)(TicksToUs64(tick - g_recStartTick) / 1000);
     g_io.timeline[i].ms = ms;
     g_io.timeline[i].kind = kind;
@@ -208,7 +208,7 @@ static void WriterMain(void *arg)
             const u64 due = (u64)INFO_EVERY_US * (SYSCLOCK_ARM11 / 1000000u);
             bool checkpoint = now - g_lastInfoTick > due;
 #if REC_OLD30 == 2
-            const bool early = !checkpoint && g_bgrPair && g_bottomDelta && wms < 50 &&
+            const bool early = !checkpoint && (g_bgrPair || g_smashPair) && g_bottomDelta && wms < 50 &&
                                now - g_lastInfoTick >= due * 9 / 10 &&
                                __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r < g_block / 2u;
             checkpoint |= early;
@@ -241,7 +241,7 @@ static void WriterMain(void *arg)
 #if REC_OLD30 == 2
                      /* Leave routine diagnostics for stop, but retain
                         headroom for the end-of-recording report. */
-                     (!g_bgrPair || !g_bottomDelta || g_logLen >= LOG_BUF / 4u) &&
+                     ((!g_bgrPair && !g_smashPair) || !g_bottomDelta || g_logLen >= LOG_BUF / 4u) &&
 #endif
                      ((__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - g_r <= g_ringSize / 4u &&
                        (!g_bottomDelta || (now - lastLog > 8ull * SYSCLOCK_ARM11 &&
