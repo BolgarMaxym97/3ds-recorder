@@ -3,6 +3,7 @@
    plus the gap; recordings of another kind, cut-off ones and broken ones stay apart; a commit cut
    short at any step is finished or undone with nothing lost. */
 #include "join.h"
+#include "../../app/source/replay_gap.h"
 #include "r3d_format.h"
 
 #include <stdio.h>
@@ -424,6 +425,11 @@ static void voice(void)
 
 int main(void)
 {
+    const char link[] = "20261221_183324.r3d tight 2156";
+    CHECK(replay_gap_ms(link, sizeof(link)-1)==2156);
+    CHECK(!replay_gap_ms(link, 25));
+    CHECK(!replay_gap_ms(link, 19));
+    CHECK(!replay_gap_ms("20261221_183324.r3d tight -10", 29));
     joined_ok();
     kept_apart();
     stopped();

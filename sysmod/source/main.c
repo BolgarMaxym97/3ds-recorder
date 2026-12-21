@@ -733,6 +733,12 @@ int main(void)
         if (nid == 0x204)
         {
             lastHomeEvent = Ticks();
+#if REC_OLD30 == 2
+            /* Keep the clip hotkey and audio alive through the HOME
+               transition without capturing every animated banner. */
+            if (g_recording && g_replay)
+                g_guard216.homeUntil = lastHomeEvent + 2ull * SYSCLOCK_ARM11;
+#endif
             CardQuietFor(CARD_QUIET_US); /* before any logging or FS operation */
             if (!g_recording && (g_shot.own[0] || g_shot.own[1]))   /* HOME Menu wants memory: an idle screenshot's goes now */
                 ShotTick(SHOT_ABORT);
@@ -1115,11 +1121,13 @@ int main(void)
                 else if (toggle || cmd == REC_CMD_START)
                 {
                     const bool replayNormal = !g_lite;   /* the buffer had its memory: the recording should too */
+                    __atomic_store_n(&g_clipSwitch, true, __ATOMIC_RELEASE);
                     StopRecording("a recording starts", false);
                     if (replayNormal)
                         WaitMemoryBack();
                     if (!StartRecording())
                         LED_SIGNAL(LED_EV_ERROR);
+                    __atomic_store_n(&g_clipSwitch, false, __ATOMIC_RELEASE);
                 }
                 else if (save || cmd == REC_CMD_SAVE_CLIP)
                 {
@@ -1149,6 +1157,9 @@ int main(void)
                 }
                 else
                     noAppSince = 0;
+#if REC_OLD30 == 2
+                if (g_recording && g_replay) g_pollRequested = sleepUs;
+#endif
                 svcSleepThread((u64)(g_recording ? sleepUs : POLL_REC_US) * 1000ull);
                 continue;
             }

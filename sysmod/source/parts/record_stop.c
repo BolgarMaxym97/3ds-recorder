@@ -246,8 +246,9 @@ static void RecFromReplay(void)
     const u64 t0 = Ticks();
     const bool replayNormal = !g_lite;
     const u32 clips = g_shared.clips;
+    if (g_recoveryPending || g_shutdownSeen) return;
     g_logHold = true;
-    if (g_recoveryPending) return;
+    __atomic_store_n(&g_clipSwitch, true, __ATOMIC_RELEASE);
     PreTakeFiles();
     const u64 tPre = Ticks();
     g_saveClip = true;
@@ -271,8 +272,11 @@ static void RecFromReplay(void)
     const u64 t2 = Ticks();
     const bool ok = StartRecording();
     const u64 t3 = Ticks();
+    if (ok && clip && lastUs && g_recStartTick > lastTick)
+        g_joinGapMs = (u32)(TicksToUs64(g_recStartTick - lastTick) / 1000u);
     g_clipRoot[0] = 0;   /* (a start that failed before taking it) */
     PreTakeDrop();
+    __atomic_store_n(&g_clipSwitch, false, __ATOMIC_RELEASE);
     g_logHold = false;
     if (!ok)
         LED_SIGNAL(LED_EV_ERROR);
@@ -464,6 +468,9 @@ static void StopRecording(const char *why, bool releaseFirst)
             ringDropped ? "dropped" : "still being written", osGetMemRegionFree(MEMREGION_SYSTEM) / KB);
     }
 #if REC_OLD30 == 2
+    Log("rc216 over12=%lu sdEvents=%lu secondarySkip=%lu repeat=%lu homeSkip=%lu emergency=%lu",
+        g_guard216.overruns, g_guard216.busy, g_guard216.slowed, g_guard216.saved,
+        g_guard216.homeSkips, g_guard216.emergency);
     Log("rc215 candidate=%u replay=%u pair=%u metro=%u nominal=%u ageUs=%lu slow=%lu defer=%lu/%lu gap100=%lu/%lu guarded=%lu audioFast=%lu",
         (unsigned)REC_RC, (unsigned)replay, (unsigned)g_captureBudget.replayPair, (unsigned)g_captureBudget.metro,
         (unsigned)g_captureBudget.nominal, g_captureBudget.peakUs, g_captureBudget.slow,
@@ -617,8 +624,11 @@ static void StopRecording(const char *why, bool releaseFirst)
             /* after the recording is in place: the app never sees the link before the file */
             char joinPath[96];
             snprintf(joinPath, sizeof(joinPath), REC_DIR_FS "/%.15s.join", name);
-            char link[JOIN_NAME_LEN + 8];
-            const int len = snprintf(link, sizeof(link), "%s%s", g_curRoot, g_curTight ? " tight" : "");
+            char link[JOIN_NAME_LEN + 20];
+            const int len = g_curTight && g_joinGapMs && (g_hasFrame[0] || g_hasFrame[1]) ?
+                snprintf(link, sizeof(link), "%s tight %lu", g_curRoot,
+                         (unsigned long)(g_joinGapMs + g_firstVideoUs / 1000u)) :
+                snprintf(link, sizeof(link), "%s%s", g_curRoot, g_curTight ? " tight" : "");
             const bool linked = WriteSmall(joinPath, link, (u32)len);
             Log("%s continues %s: %s", name, g_curRoot, linked ? "the app joins them" : "LINK NOT WRITTEN (kept apart)");
         }

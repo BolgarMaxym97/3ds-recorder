@@ -59,5 +59,19 @@ if __name__ == '__main__':
                         help='also prepare this many 384 MiB fallback files for other extended-memory games')
     parser.add_argument('--regular', action='store_true',
                         help='also prepare a 512 MiB normal-mode file for the foreground-preparation trial')
+    parser.add_argument('--title', action='append', default=[], metavar='TITLE:SLOT:MIB',
+                        help='dedicated regular title, e.g. 001BFB00:0:192 (repeatable)')
     args = parser.parse_args()
-    prepare(args.sd, PLAN + (((0xfffffffe, 0, 512),) if args.regular else ()) + tuple((0xffffffff, i, 384) for i in range(args.shared)))
+    extra = []
+    for spec in args.title:
+        try:
+            raw, slot, mb = spec.split(':')
+            item = int(raw,16), int(slot), int(mb)
+        except ValueError:
+            parser.error('expected a hex title, slot and MiB separated by colons')
+        if not (0 < item[0] < 0xfffffffe and item[1] in (0,1) and 128 <= item[2] <= 512):
+            parser.error('use slot 0 or 1, 128-512 MiB and a non-reserved title')
+        if any(t[:2] == item[:2] for t in (*PLAN,*extra)):
+            parser.error('duplicate reservation')
+        extra.append(item)
+    prepare(args.sd, PLAN + tuple(extra) + (((0xfffffffe, 0, 512),) if args.regular else ()) + tuple((0xffffffff, i, 384) for i in range(args.shared)))

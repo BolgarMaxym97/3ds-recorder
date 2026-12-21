@@ -18,14 +18,14 @@ static u64 ReserveCheck(const char *name, u32 title, u32 slot)
 /* Called only after the prep worker has joined, before opening INFO_FS.
    A failed handoff returns to the normal fresh-file or inherited path.
    Never remove an invalid spare, an unowned NEXT_FS or an active take. */
-static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 title)
+static Handle ReserveFrom(Handle prepared, u64 *bytes, const char **how, u32 title, u32 passes)
 {
     if (!title || g_recoveryPending || g_shutdownSeen || g_prepThread || g_recording)
         return prepared;
     const u64 current = prepared ? (*bytes ? *bytes : g_prepReached) : 0;
     /* Try both dedicated slots before the optional host-prepared pool
        shared by extended-memory games. Never borrow another title's slot. */
-    for (u32 pass = 0; pass < (title == 0xfffffffeu ? 1u : 4u); ++pass) {
+    for (u32 pass = 0; pass < passes; ++pass) {
         const u32 slot = pass % 2;
         const u32 owner = pass < 2 ? title : UINT32_MAX;
         char name[96];
@@ -57,4 +57,14 @@ static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 tit
         break;
     }
     return prepared;
+}
+
+static Handle TakeOwned(u64 *bytes, const char **how, u32 title)
+{
+    return ReserveFrom(0, bytes, how, title, 2u);
+}
+
+static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 title)
+{
+    return ReserveFrom(prepared, bytes, how, title, title == 0xfffffffeu ? 2u : 4u);
 }

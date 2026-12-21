@@ -24,15 +24,19 @@ static bool g_prepDone,g_prepStop,g_recording,g_powerOffQuiet,g_shutdownSeen,g_l
 static bool conflict,cancel,shortWrite;
 static unsigned deleted,writes,creates,space=2048,g_sd;
 static Handle g_prepFile;
-static u64 g_prepReached,size,existing;
+static u64 g_prepReached,size,existing,second;
 static void *g_prepThread;
 static ReserveTag tags[2];
 static bool PanelFresh(void) { return true; }
 static u32 SdFreeMb(void) { return space; }
 static u64 ReserveCheck(const char *p,u32 owner,u32 slot)
 {
+    if (owner==0xfffffffeu) {
+        assert(strstr(p,"FFFFFFFE") && !slot);
+        return 0;
+    }
     assert(strstr(p,"FFFFFFFF") && owner==UINT32_MAX);
-    return slot?0:existing;
+    return slot?second:existing;
 }
 static int FSUSER_CreateFile(unsigned sd,FS_Path p,int attr,int n)
 {
@@ -97,5 +101,9 @@ int main(void)
     PanelBank();
     BankMain(NULL);
     assert(writes==1 && !g_bankMb && deleted==2 && g_prepFile==7 && g_prepReached==512*MB);
+    second=128*MB;shortWrite=false;writes=0;
+    PanelBank();
+    BankMain(NULL);
+    assert(writes==2 && g_bankMb==768 && reserve_valid(tags,tags+1,0xfffffffeu,0,size));
     puts("test_bank: ok");
 }

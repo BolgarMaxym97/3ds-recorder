@@ -4,6 +4,7 @@
 #include "codec.h"
 #include "../../sysmod/source/guard214.h"
 #include "../../sysmod/source/rc215.h"
+#include "../../sysmod/source/rc216.h"
 #include "../../sysmod/source/map_delta.h"
 #include "../../sysmod/source/map_pace.h"
 #include <stdio.h>
@@ -227,9 +228,9 @@ static void test_guard214(void)
 
 static void test_admission(void)
 {
-    assert(plugin_target(512,128,4096)==192);
-    assert(plugin_target(511,128,4096)==16);
-    assert(plugin_target(512,128,64)==64);
+    assert(plugin_target(512,128,4096)==32);
+    assert(plugin_target(191,128,4096)==16);
+    assert(plugin_target(512,128,64)==32);
     assert(plugin_target(UINT32_MAX,128,4096)==16);
     assert(plugin_target(63,128,4096)==16);
     assert(pending_age(42,UINT32_MAX-57)==100);
@@ -255,6 +256,28 @@ static void test_admission(void)
 int main(void)
 {
     test_admission();
+    assert(!poll_overrun(20100,20000) && poll_overrun(32000,20000));
+    assert(!poll_overrun(13300,2000) && poll_overrun(50000,20000));
+    assert(replay_two_top(2044*1024,568*1024,304*1024,768*1024,256*656));
+    assert(!replay_two_top(1975*1024,568*1024,304*1024,768*1024,256*656));
+    assert(quiet_cap(244,3,12,false)==160 && quiet_cap(244,3,12,true)==244);
+    assert(quiet_cap(120,4,20,false)==120 && quiet_cap(244,2,24,false)==244);
+    assert(quiet_cap(244,3,0,false)==244);
+    assert(metro_gain(89,83,1,4) && !metro_gain(88,89,0,5));
+    static unsigned char a216[76800], b216[76800];
+    assert(!replay_repeat(a216,b216,76800,70000,false));
+    assert(!replay_repeat(a216,b216,76800,220000,true));
+    assert(replay_repeat(a216,b216,76800,80000,true));
+    b216[76799]=1;
+    assert(!replay_repeat(a216,b216,76800,80000,true));
+    Guard216 guard={0};
+    card_stall(&guard,100000,54,404);
+    assert(!guard.until);
+    card_stall(&guard,120000,60,300);
+    assert(!card_defer(&guard,140000,0,500,1,1,false));
+    assert(card_defer(&guard,140000,60000,250,1,0,true));
+    assert(!card_defer(&guard,140000,95000,120,0,0,false));
+    assert(!card_defer(&guard,450000,60000,500,1,1,false));
     test_guard214();
     test_play();
     test_map_delta();

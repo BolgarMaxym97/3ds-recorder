@@ -1,4 +1,4 @@
-/* A second explicit X fills one shared extended-memory slot. Same worker
+/* Each extra X fills one slot, first extended then regular. Same worker
    ownership and cancellation as PrepMain, never touch NEXT_FS here. */
 static bool g_bankJob;
 static u32 g_bankMb;
@@ -11,11 +11,13 @@ static bool BankActive(void)
 static void BankMain(void *arg)
 {
     (void)arg;
-    for (u32 slot = 0; slot < 2 && BankActive(); ++slot) {
-        const u32 mb = slot ? 128 : 384;
+    for (u32 pass = 0; pass < 4 && BankActive(); ++pass) {
+        const u32 slot = pass % 2u;
+        const u32 owner = pass < 2 ? UINT32_MAX : 0xfffffffeu;
+        const u32 mb = pass < 2 ? (slot ? 128 : 384) : 256;
         char name[96];
-        snprintf(name, sizeof(name), REC_PATH_RECORDINGS "/.reserve218-FFFFFFFF-%lu.tmp", slot);
-        const u64 existing = ReserveCheck(name, UINT32_MAX, slot);
+        snprintf(name, sizeof(name), REC_PATH_RECORDINGS "/.reserve218-%08lX-%lu.tmp", owner, slot);
+        const u64 existing = ReserveCheck(name, owner, slot);
         if (existing) {
             g_bankMb += (u32)(existing / MB);
             continue;
@@ -38,7 +40,7 @@ static void BankMain(void *arg)
             if (ok) g_shared.prepMb = g_bankMb + n;
             if (ok && n < mb) svcSleepThread(50000000ll);
         }
-        ReserveTag tag = {.title=UINT32_MAX, .slot=slot, .mb=mb, .inverse=~mb};
+        ReserveTag tag = {.title=owner, .slot=slot, .mb=mb, .inverse=~mb};
         memcpy(tag.magic, "R3DPOOL1", sizeof(tag.magic));
         for (u32 i = 0; ok && i < 2; ++i) {
             u32 n = 0;

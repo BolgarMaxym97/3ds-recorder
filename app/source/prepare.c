@@ -506,7 +506,14 @@ static bool is_rec_name(const char *n)
 }
 
 /* The oldest link on the card: the continuation's name and the first file's. */
-static bool find_join(char *next, char *first, bool *tight)
+#include "replay_gap.h"
+static u32 g_joinGap;
+u32 prepare_take_gap(void)
+{
+    return __atomic_exchange_n(&g_joinGap, 0, __ATOMIC_ACQ_REL);
+}
+
+static bool find_join(char *next, char *first, bool *tight, u32 *gap)
 {
     Handle dir = 0;
     if (R_FAILED(FSUSER_OpenDirectory(&dir, recorder_archive(), fsMakePath(PATH_ASCII, REC_FILES_FS))))
@@ -541,8 +548,9 @@ static bool find_join(char *next, char *first, bool *tight)
     char link[96];
     prepare_path(link, sizeof(link), best, "join");
     FILE *f = fopen(link, "rb");
-    char buf[32] = {0};
+    char buf[48] = {0};
     const size_t n = f ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
+    *gap = replay_gap_ms(buf, n);
     if (f)
         fclose(f);
     *tight = n >= 25 && memcmp(buf + 19, " tight", 6) == 0;   /* rec_from_replay: goes on from its clip (join.h) */
@@ -649,7 +657,8 @@ static bool join_one(void)
 {
     char first[20], next[20];
     bool tight = false;
-    if (!find_join(next, first, &tight))
+    u32 gap = 0;
+    if (!find_join(next, first, &tight, &gap))
         return false;
     char a[96], b[96], part[96], old[96], mark[96], link[96];
     prepare_path(link, sizeof(link), next, "join");
@@ -748,6 +757,10 @@ static bool join_one(void)
             rc = JOIN_STOPPED;
         } else if ((delete_outputs(first, 4), delete_outputs(next, 4), r3d_join_commit(a, b, part, old, mark) == 0)) {
             joined(first, next, link);
+            if (tight && gap) {
+                app_log("Replay %s to %s: capture gap %lu ms", first, next, (unsigned long)gap);
+                __atomic_store_n(&g_joinGap, gap, __ATOMIC_RELEASE);
+            }
             app_log("join %s + %s: one recording now, %llu MB, %llu s", first, next, (unsigned long long)(need >> 20),
                     (unsigned long long)((osGetTime() - t0) / 1000));
         } else {

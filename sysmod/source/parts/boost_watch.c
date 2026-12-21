@@ -152,6 +152,10 @@ static u64 g_healthDue, g_probeCooldown;
 static u32 g_healthLate, g_health50, g_healthBacklog, g_probe50;
 static u64 g_firstCheck;
 static u32 g_healthFrames[2], g_healthSwaps[2], g_poorWindows;
+static u32 ProbeLate(void)
+{
+    return g_guard216.overruns;
+}
 static void PaceWatchBegin(void)
 {
     g_probeStart = g_recStartTick;
@@ -175,13 +179,17 @@ static void PaceWatch(u64 now)
     {
         const u32 swaps = g_track[i].swaps;
         const u32 frames = i ? g_shared.framesBot : g_shared.framesTop;
-        slow |= pace_shortfall(swaps - g_healthSwaps[i], frames - g_healthFrames[i]);
+        const u32 changes = swaps - g_healthSwaps[i], stored = frames - g_healthFrames[i];
+        if (!g_captureBudget.metro || i == 0)
+            slow |= pace_shortfall(changes, stored);
+        if (g_captureBudget.metro && !i && !g_convOnGameCore && changes >= 86 && stored < 85)
+            slow = true;
         g_healthSwaps[i] = swaps;
         g_healthFrames[i] = frames;
     }
-    const bool review = pace_review(slow, g_compare && !g_trialComplete, g_pollLate - g_healthLate,
+    const bool review = pace_review(slow, g_compare && !g_trialComplete, ProbeLate() - g_healthLate,
                                     g_late50 - g_health50, g_paceByBacklog - g_healthBacklog);
-    g_healthLate = g_pollLate;
+    g_healthLate = ProbeLate();
     g_health50 = g_late50;
     g_healthBacklog = g_paceByBacklog;
     if (g_probeStep != 1 || !review || RingFill() >= g_ringSize / 3)
@@ -197,14 +205,14 @@ static PaceScore ProbeScore(void)
 {
     const int i = g_cfg.mainBottom ? 1 : 0;
     return (PaceScore){g_track[i].swaps, i ? g_shared.framesBot : g_shared.framesTop,
-                       g_gap50[i], g_pollLate, g_audioDropped + g_audioQueueFull};
+                       g_gap50[i], ProbeLate(), g_audioDropped + g_audioQueueFull};
 }
 static PaceScore ProbeDelta(void)
 {
     const PaceScore s = ProbeScore();
     const PaceScore d = {s.swaps - g_scoreStart.swaps, s.main - g_scoreStart.main,
                          s.gaps - g_scoreStart.gaps, s.late - g_scoreStart.late, s.lost - g_scoreStart.lost};
-    Log("pace30 core=%ld swaps=%lu primary=%lu gap50=%lu late12=%lu loss=%lu",
+    Log("pace30 core=%ld swaps=%lu primary=%lu gap50=%lu over12=%lu loss=%lu",
         g_convCores[g_convActive], d.swaps,d.main,d.gaps,d.late,d.lost);
     return d;
 }
@@ -219,12 +227,13 @@ static void ConvProbeStep(void)
     /* A DSP backlog of ~156 ms with a mostly empty ring points to
        converter starvation. The owner finishes its current frame before
        the new worker can run. No persistent cache update or return probe. */
-    if (g_bottomDelta && g_convOnGameCore && g_convCount == 2 && g_cfg.o3dsCore < 0 &&
+    if ((g_bottomDelta || (g_captureBudget.metro && g_old30)) && g_convOnGameCore && g_convCount == 2 && g_cfg.o3dsCore < 0 &&
         g_aq && RingFill() < g_ringSize / 3u) {
         const u32 tail = __atomic_load_n(&g_aqTail, __ATOMIC_ACQUIRE);
         const u32 queued = __atomic_load_n(&g_aqHead, __ATOMIC_ACQUIRE) - tail;
         if (queued >= 32u && queued <= g_aqCap) {
             g_probeStep = 0;
+            ++g_guard216.emergency;
             ConvUse(g_convActive ^ 1u, "compact217 DSP backlog");
             LightEvent_Signal(&g_convEvent);
             return;
@@ -233,7 +242,7 @@ static void ConvProbeStep(void)
     if (g_old30) {
         PaceWatch(now);
         if (g_probeStep >= 2) {
-            bool abortProbe = g_pollLate - g_scoreStart.late > 4 || g_late50 != g_probe50;
+            bool abortProbe = ProbeLate() - g_scoreStart.late > 4 || g_late50 != g_probe50;
             if (g_probeStep == 4 && now >= g_firstCheck && now < g_probeAt) {
                 g_firstCheck = U64_MAX;
                 abortProbe |= pace_abort(g_probeA, g_shared.framesTop + g_shared.framesBot - g_probeFrames,
@@ -325,6 +334,11 @@ static void ConvProbeStep(void)
             g_probeAt = U64_MAX;
             return;
         }
+        /* On Metroid the secondary is deliberately capped. Prefer a
+           stable primary even when total throughput is almost a tie. */
+        if (g_captureBudget.metro && metro_gain(a.main, bsys.main, a.gaps, bsys.gaps) &&
+            pace_game_wins(a, bsys))
+            best = gameIdx;
         if (best == gameIdx && !pace_game_wins(a, bsys))
         {
             best = gameIdx ^ 1u;

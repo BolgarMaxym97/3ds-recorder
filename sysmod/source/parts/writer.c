@@ -119,7 +119,7 @@ static void WriterMain(void *arg)
         if (avail < g_block)
         {
 #if REC_OLD30 == 2
-            const bool wake = g_bottomDelta;
+            const bool wake = g_bottomDelta || g_captureBudget.replayPair;
 #endif
             g_writerBusy = false;
 #if REC_OLD30 == 2

@@ -23,6 +23,7 @@ typedef int32_t Result;
 #define REC_OLD30 2
 #define R_FAILED(x) ((x)<0)
 #define R_SUCCEEDED(x) ((x)>=0)
+static struct { bool replayPair; } g_captureBudget;
 static bool g_fastPair, g_bottomDelta, g_bgrPair, g_smashPair;
 static unsigned eventWaits;
 #define LightEvent_WaitTimeout(e,ns) do { eventWaits++; svcSleepThread(ns); } while (0)

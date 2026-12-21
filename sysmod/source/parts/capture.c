@@ -573,6 +573,7 @@ static void PaceUpdate(u64 nowUs, u32 fill)
             g_cardProgressUs = nowUs;
         }
         const u32 blocked = (u32)((nowUs - g_cardProgressUs) / 1000u);
+        if (g_mapPlay) card_stall(&g_guard216, nowUs, blocked, fill / KB);
         if (blocked > g_cardWorst) g_cardWorst = blocked;
         u32 cap = compact_cap(pct, blocked);
         if (g_bgrPair && g_bottomDelta) {
@@ -636,6 +637,13 @@ static bool PaceTake(int sc)
         if (g_paceAcc[sc] + 128 < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
             ++g_quietCuts;
         rate = 128;
+    }
+    if (sc == 1 && g_idleFast && g_captureBudget.monitor && g_fpsCap > 30 && g_inOn && g_inHave) {
+        const u32 next = quiet_cap(rate, g_pressureTicks,
+            __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED), g_paceUs < g_budget.inputUntil);
+        if (next < rate && g_paceAcc[sc] + next < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
+            ++g_guard216.slowed;
+        rate = next;
     }
     if (sc == SecondScreen() && g_cardCap < rate) {
         if (g_paceAcc[sc] + g_cardCap < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
@@ -726,6 +734,9 @@ static u32 PollScreens(void)
     if ((g_old30 || g_timingMetrics || g_captureBudget.replayPair) && g_lastPollUs)
     {
         const u32 elapsed = (u32)(nowUs - g_lastPollUs);
+        /* Preserve raw diagnostics, but do not abort a core trial
+           because we intentionally slept until a 30 Hz refresh. */
+        g_guard216.overruns += poll_overrun(elapsed, g_pollRequested);
         g_pollLate += elapsed >= 12000;
         g_late50 += elapsed >= 50000;
         if (g_mapPlay && elapsed >= 25000) {
@@ -897,7 +908,7 @@ static u32 PollScreens(void)
         if (!(due && capture_trigger(isNew, isStatic, late, t->pend, nowUs - t->lastNewUs, STATIC_GAP_US)))
             continue;
 #if REC_OLD30 == 2
-        if (sc == 1 && (g_mapPlay || g_idleProbe)) {
+        if (sc == 1 && (g_mapPlay || g_idleProbe || g_captureBudget.metro)) {
             if (g_inOn && g_inHave && (g_inLast.tx != R3D_TOUCH_NONE ||
                 (g_inputUntil && (s32)(g_inputUntil - (u32)nowUs) > 0))) {
                 g_budget.inputUntil = nowUs + 50000;
@@ -959,6 +970,12 @@ static u32 PollScreens(void)
         {
             bool take;
 #if REC_OLD30 == 2
+            if (g_replay && g_guard216.homeUntil && g_guard216.homeUntil > Ticks() && !modeChanged &&
+                t->lastFrameUs && frameUs - t->lastFrameUs < (sc == second ? 120000u : 60000u)) {
+                ++g_guard216.homeSkips;
+                ++g_throttled;
+                continue;
+            }
             if (g_captureBudget.monitor && !modeChanged && t->lastFrameUs) {
                 u32 busy = 0, oldest = 0;
                 for (int screen = 0; screen < 2; ++screen) {
@@ -970,7 +987,9 @@ static u32 PollScreens(void)
                         if (age > oldest) oldest = age;
                     }
                 }
-                if (defer_capture(&g_captureBudget, nowUs, frameUs - t->lastFrameUs, sc, busy, oldest)) {
+                const bool touch = sc && g_captureBudget.metro && nowUs < g_budget.inputUntil &&
+                                   busy < 2 && oldest < 45000 && frameUs - t->lastFrameUs >= 60000;
+                if (!touch && defer_capture(&g_captureBudget, nowUs, frameUs - t->lastFrameUs, sc, busy, oldest)) {
                     ++g_throttled;
                     continue;
                 }
@@ -983,7 +1002,9 @@ static u32 PollScreens(void)
                 if (take && g_mapPlay && t->lastFrameUs) {
                     const u64 gap = frameUs - t->lastFrameUs;
                     const u32 wait = (u32)((nowUs - g_cardProgressUs) / 1000u);
-                    take = play_extra(&g_budget, nowUs, gap,
+                    take = !card_defer(&g_guard216, nowUs, gap, fill / KB, BusySlots(0), BusySlots(1),
+                                       nowUs < g_budget.inputUntil) &&
+                           play_extra(&g_budget, nowUs, gap,
                                 __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED)) &&
                            play_room(&g_budget, gap, fill / KB, wait, BusySlots(0), BusySlots(1));
                 }

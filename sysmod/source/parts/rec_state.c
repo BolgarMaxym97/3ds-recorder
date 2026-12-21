@@ -122,6 +122,7 @@ static void NoteEnd(u32 us)
 {
     if (us > g_otherEndUs) g_otherEndUs = us;
 }
+static u32 g_joinGapMs, g_firstVideoUs;
 static bool   g_old30;
 #if REC_OLD30 == 2
 #include "pace30.h"
@@ -129,6 +130,8 @@ static bool g_bgrPair;
 #include "map_pace.h"
 #include "guard214.h"
 #include "rc215.h"
+#include "rc216.h"
+static Guard216 g_guard216;
 static CaptureBudget g_captureBudget;
 static PlayBudget g_budget;
 static SoundWatch g_sound;

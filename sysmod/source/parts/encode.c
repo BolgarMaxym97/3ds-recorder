@@ -119,6 +119,7 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
             __atomic_store_n(&g_secondRepeats, old30_repeat_count(n, same), __ATOMIC_RELAXED);
         }
     }
+    if (!g_hasFrame[0] && !g_hasFrame[1]) g_firstVideoUs = h->timeUs;
     g_storedUs[sc] = us;
     g_hasFrame[sc] = true;
     g_lastFmt[sc] = h->srcFormat;
@@ -441,8 +442,21 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
             if (len)
             {
                 C420hBench(sc, output, cols, len);
-                if (g_c420Keep[sc] && len <= cols * rows)
+                if (g_c420Keep[sc] && len <= cols * rows) {
+#if REC_OLD30 == 2
+                    /* Only this path has an independent, fixed-size key
+                       for every frame. No delta can depend on a skipped key. */
+                    if (sc == 1 && g_captureBudget.replayPair &&
+                        replay_repeat(g_c420Keep[sc], output, len,
+                            (u32)(TicksToUs64(Ticks() - g_recStartTick) - g_storedUs[sc]),
+                            g_hasFrame[sc] && g_lastC420[sc] && g_lastFmt[sc] == (u8)fmt &&
+                            !PackerOn())) {
+                        ++g_guard216.saved;
+                        return 0; /* EncodeSlot leaves the cursor unchanged */
+                    }
+#endif
                     memcpy(g_c420Keep[sc], output, len);
+                }
                 g_codecFrames[sc] = 0;   /* the next XR32 frame is a keyframe */
                 g_codecWords[sc] = words;
                 g_c420Frames[sc]++;
@@ -609,6 +623,9 @@ static void EncodeSlot(Slot *s, bool busy)
     }
     u8 *payload = g_ring + pos + sizeof(R3dRecHeader);
     hd.len = EncodeFrame(sc, src, fmt, cols, stride, payload, maxLen, &magic, &key, busy);
+#if REC_OLD30 == 2
+    if (!hd.len && g_captureBudget.replayPair && sc == 1) return;
+#endif
     g_lastLen = hd.len;
     hd.magic = magic;
     hd.screen = (u8)(sc | (key ? R3D_SCREEN_KEY : 0));

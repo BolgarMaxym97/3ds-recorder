@@ -108,7 +108,7 @@ static void RingCommit(u32 advance)
 #if REC_OLD30 == 2
     /* A single producer publishes complete blocks. A concurrent drain may
        make this hint redundant. The writer always rechecks its own cursor. */
-    if (g_bottomDelta && fill >= g_block && fill - g_block < advance)
+    if ((g_bottomDelta || g_captureBudget.replayPair) && fill >= g_block && fill - g_block < advance)
         LightEvent_Signal(&g_writerEvent);
 #endif
     if (fill > g_ringMax)
@@ -136,7 +136,7 @@ static void PollAudio(void)
         const u32 gap = TicksToUs(tick - g_audioLastPollTick);
 #if REC_OLD30 == 2
         if (g_compareAudio) g_audioRecover = gap > 4200 && gap < 20000;
-        if (g_mapPlay && g_compareAudio) sound_late(&g_sound, gap);
+        if ((g_mapPlay || g_old30) && g_compareAudio) sound_late(&g_sound, gap);
 #endif
         if (gap > g_audioMaxGapUs)
             g_audioMaxGapUs = gap;
@@ -306,7 +306,7 @@ static u32 AudioPollUs(void)
 #if REC_OLD30 == 2
     /* A late wake-up on Old: take just the next
        reading sooner. Never enter the permanent 1 ms mode on Old. */
-    if (g_mapPlay && sound_quick(&g_sound)) {
+    if ((g_mapPlay || g_old30) && g_compareAudio && sound_quick(&g_sound)) {
         g_audioRecover = false;
         return AUDIO_POLL_US;
     }

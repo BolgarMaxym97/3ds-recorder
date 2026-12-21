@@ -60,7 +60,7 @@ test_plgring: test_plgring.c ../../sysmod/source/plgring.h
 test_appletguard: test_appletguard.c ../../sysmod/source/appletguard.h
 	$(CC) $(CFLAGS) -I../../sysmod/source -o $@ test_appletguard.c
 
-test_join: test_join.c ../../prep/source/join.c ../../prep/include/join.h ../../codec/include/r3d_format.h
+test_join: test_join.c ../../app/source/replay_gap.h ../../prep/source/join.c ../../prep/include/join.h ../../codec/include/r3d_format.h
 	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -I../../prep/include -o $@ test_join.c ../../prep/source/join.c
 
 test_stats: test_stats.c ../../app/source/stats_core.c ../../app/source/stats_core.h
@@ -122,7 +122,7 @@ test_pace30: test_pace30.c ../../sysmod/source/pace30.h ../../sysmod/source/pace
 test_bank: test_bank.c ../../sysmod/source/parts/bank.c ../../sysmod/source/reserve.h
 	$(CC) $(CFLAGS) -o $@ test_bank.c
 
-test_compact: test_compact.c ../../sysmod/source/rc215.h ../../sysmod/source/guard214.h ../../sysmod/source/map_delta.h ../../codec/include/r3d_format.h ../../sysmod/source/map_pace.h ../../sysmod/source/compact.h ../../sysmod/source/plgring.h ../../codec/source/codec.c ../../codec/include/codec.h
+test_compact: test_compact.c ../../sysmod/source/rc216.h ../../sysmod/source/rc215.h ../../sysmod/source/guard214.h ../../sysmod/source/map_delta.h ../../codec/include/r3d_format.h ../../sysmod/source/map_pace.h ../../sysmod/source/compact.h ../../sysmod/source/plgring.h ../../codec/source/codec.c ../../codec/include/codec.h
 	$(CC) $(CFLAGS) -o $@ test_compact.c ../../codec/source/codec.c
 
 test_recovery: test_recovery.c ../../sysmod/source/parts/recovery.c ../../sysmod/source/write_check.h

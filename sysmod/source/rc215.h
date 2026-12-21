@@ -46,6 +46,6 @@ static inline bool defer_capture(CaptureBudget *b, uint64_t now, uint64_t gap,
    larger allocation when space is known and a full extra file fits. */
 static inline uint32_t plugin_target(uint32_t freeMb, uint32_t reserve, uint32_t limit)
 {
-    uint32_t mb = limit < 192 ? limit : 192;
+    uint32_t mb = limit < 32 ? limit : 32;
     return freeMb != UINT32_MAX && freeMb > reserve && freeMb - reserve >= 2 * mb ? mb : 16;
 }

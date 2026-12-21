@@ -173,6 +173,10 @@ static volatile bool g_rpReady[2];     /* the file is there at its full size */
    game runs (made at once, 1 GB + 2 x 256 MB right after a light recording, Ultra Moon restarted,
    O3DS 2026-11-30); "an application has ended" clears it. */
 static volatile bool g_rpHold;
+/* The main thread briefly clears g_recording during a clip handoff.
+   Do not let a paused replay allocator race the incoming recording. */
+static bool g_clipSwitch;
+static inline bool ClipSwitch(void) { return __atomic_load_n(&g_clipSwitch, __ATOMIC_ACQUIRE); }
 static u32    g_rpCur;                 /* the one the buffer uses (next) */
 static Thread g_rpThread;
 static volatile bool g_rpStop, g_rpDone;
@@ -212,7 +216,7 @@ static void ReplayPrepMain(void *arg)
     {
         if (g_rpReady[i])
             continue;
-        if (g_rpHold || CardQuiet() || g_lidShut || (g_recording && !g_replay))
+        if (ClipSwitch() || g_rpHold || CardQuiet() || g_lidShut || (g_recording && !g_replay))
             break;
         if (ReplayFileWhole(i))
         {
@@ -220,7 +224,7 @@ static void ReplayPrepMain(void *arg)
             continue;
         }
         const FS_Path p = fsMakePath(PATH_ASCII, REPLAY_FS[i]);
-        if (g_rpStop || g_rpHold || CardQuiet() || g_lidShut || (g_recording && !g_replay))
+        if (ClipSwitch() || g_rpStop || g_rpHold || CardQuiet() || g_lidShut || (g_recording && !g_replay))
             break;
         FSUSER_DeleteFile(g_sd, p);
         const u32 freeMb = SdFreeMb();
@@ -240,7 +244,7 @@ static void ReplayPrepMain(void *arg)
         {
             /* as PrepMain: a program loading from the card goes first; the lid closed: the card is
                left alone (the console may sleep) */
-            if (CardQuiet() || g_lidShut)
+            if (ClipSwitch() || CardQuiet() || g_lidShut)
             {
                 if (!waiting)
                     st.waits++;
