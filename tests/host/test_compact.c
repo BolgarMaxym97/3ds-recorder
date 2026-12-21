@@ -3,6 +3,7 @@
 #include "../../sysmod/source/plgring.h"
 #include "codec.h"
 #include "../../sysmod/source/guard214.h"
+#include "../../sysmod/source/rc215.h"
 #include "../../sysmod/source/map_delta.h"
 #include "../../sysmod/source/map_pace.h"
 #include <stdio.h>
@@ -224,8 +225,36 @@ static void test_guard214(void)
     }
 }
 
+static void test_admission(void)
+{
+    assert(plugin_target(512,128,4096)==192);
+    assert(plugin_target(511,128,4096)==16);
+    assert(plugin_target(512,128,64)==64);
+    assert(plugin_target(UINT32_MAX,128,4096)==16);
+    assert(plugin_target(63,128,4096)==16);
+    assert(pending_age(42,UINT32_MAX-57)==100);
+    assert(pending_age(100,101)==0);
+    CaptureBudget b={0};
+    for(unsigned sc=0;sc<2;sc++) {
+        assert(!defer_capture(&b,100000,0,sc,9,200000));
+        assert(!defer_capture(&b,200000,33000,sc,2,40000));
+    }
+    assert(!defer_capture(&b,300000,33000,0,3,85000));
+    assert(defer_capture(&b,300000,33000,1,3,85000));
+    assert(defer_capture(&b,300000,33000,0,5,140000));
+    assert(!defer_capture(&b,300000,125000,0,5,140000));
+    b=(CaptureBudget){.metro=true};
+    assert(defer_capture(&b,400000,33000,0,3,80000));
+    assert(defer_capture(&b,410000,100000,1,0,0));
+    assert(!defer_capture(&b,700000,33000,1,0,0));
+    assert(defer_capture(&b,800000,140000,1,2,50000));
+    assert(!defer_capture(&b,900000,190000,1,4,200000));
+    assert(b.peakUs==200000 && b.deferred[0]==1 && b.deferred[1]==2);
+}
+
 int main(void)
 {
+    test_admission();
     test_guard214();
     test_play();
     test_map_delta();

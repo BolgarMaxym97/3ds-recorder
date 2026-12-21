@@ -463,6 +463,13 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("recording memory given back at once (ring %s), SYSTEM free %lu KB",
             ringDropped ? "dropped" : "still being written", osGetMemRegionFree(MEMREGION_SYSTEM) / KB);
     }
+#if REC_OLD30 == 2
+    Log("rc215 candidate=%u replay=%u pair=%u metro=%u nominal=%u ageUs=%lu slow=%lu defer=%lu/%lu gap100=%lu/%lu guarded=%lu audioFast=%lu",
+        (unsigned)REC_RC, (unsigned)replay, (unsigned)g_captureBudget.replayPair, (unsigned)g_captureBudget.metro,
+        (unsigned)g_captureBudget.nominal, g_captureBudget.peakUs, g_captureBudget.slow,
+        g_captureBudget.deferred[0], g_captureBudget.deferred[1], g_gap100[0], g_gap100[1],
+        g_map.guarded, g_audioCatchups);
+#endif
     if (replay && !saveClip)
     {
         /* the buffer is just left: what is still in memory need not reach the card */

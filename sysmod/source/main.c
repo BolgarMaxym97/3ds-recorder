@@ -1229,7 +1229,7 @@ int main(void)
             }
             toggle = measured;
         }
-        if (toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen &&
+        if (!REC_RC && toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen &&
             old30_enabled(g_cfg.old30, g_isNew3ds || IsNew3ds(), g_cfg.replay, !g_cfg.lossless, g_cfg.fps) &&
             !g_cfg.abTest && !g_cfg.audioDebug && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0 && g_cfg.c420 != 0 &&
             g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && g_convCount == 2)

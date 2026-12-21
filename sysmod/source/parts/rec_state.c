@@ -128,6 +128,8 @@ static bool   g_old30;
 static bool g_bgrPair;
 #include "map_pace.h"
 #include "guard214.h"
+#include "rc215.h"
+static CaptureBudget g_captureBudget;
 static PlayBudget g_budget;
 static SoundWatch g_sound;
 static bool g_mapPlay, g_idleProbe, g_idleFast;

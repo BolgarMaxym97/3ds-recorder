@@ -296,7 +296,7 @@ static bool StartRecordingAs(bool replay)
        buffers left none, "audio off (no memory)", O3DS 2026-11-22) */
     void *aqFirst = !g_inPlg && g_cfg.audio && g_arena[0] && g_arena[1] && prevOk ? BigAlloc(g_aqCap * sizeof(AudioItem)) : NULL;
     static const u32 bigRings[] = { 24u * MB, 16u * MB, 12u * MB };
-    for (u32 i = 0; i < (REC_OLD30 == 2 && !replay && g_cfg.fps > 30 ? 3u : 2u) && isN3ds && !lite && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
+    for (u32 i = 0; i < (REC_OLD30 == 2 && g_cfg.fps > 30 ? 3u : 2u) && isN3ds && !lite && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
         if ((g_ring = BigAllocChunked(bigRings[i] + over, 24u * MB)) != NULL)
             g_ringSize = bigRings[i];
     for (u32 i = 0; !g_inPlg && i < sizeof(ringSizes) / sizeof(ringSizes[0]) && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
@@ -359,21 +359,42 @@ static bool StartRecordingAs(bool replay)
     g_sparse = (SparseTrial){.disabled = g_bgrPair};
     g_delta = (MapDelta){0};
     g_lastGapN = 0;
-    g_smashPair = g_bottomDelta && g_inPlg && !isN3ds && !g_isNew3ds &&
+    const bool automatic = g_cfg.top && g_cfg.bottom && !g_cfg.mainBottom && !g_cfg.bottomFps &&
+        !g_cfg.abTest && !g_testVar && !g_cfg.audioDebug && !g_cfg.lossless && g_cfg.c420 < 0 &&
+        g_paced && !g_cfg.intra && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0;
+    g_captureBudget = (CaptureBudget){0};
+    g_captureBudget.monitor = automatic && (isN3ds || g_isNew3ds || g_cfg.old30) && !lite && g_cfg.fps >= 30;
+    const u64 game = g_captureBudget.monitor && !isN3ds && !g_isNew3ds ? ApplicationTid() : 0;
+    g_captureBudget.metro = game == 0x00040000001BFB00ull && g_cfg.fps == 30;
+    /* Replay keeps both C420 keys and its original arenas. Share only
+       the pacing and audio policy, never the hybrid delta references. */
+    g_captureBudget.replayPair = replay && g_cfg.old30 && automatic && g_inPlg && g_c420Always &&
+        !isN3ds && !g_isNew3ds && g_cfg.fps == 30 && g_ringMirror && g_ringSize == PLG_RING_BYTES &&
+        (g_plgTid == 0x001B5100u || g_plgTid == 0x000EE000u);
+    if (g_captureBudget.replayPair && g_convCount == 2) {
+        /* Ignore a cached game-core verdict just as in normal capture.
+           Do not probe or persist a choice while buffering a clip. */
+        g_probeStep = 0;
+        ConvUse(g_convCores[0] == 1 ? 0u : 1u, "replay215 system core");
+    }
+    g_smashPair = (g_bottomDelta || g_captureBudget.replayPair) && g_inPlg && !isN3ds && !g_isNew3ds &&
         g_plgTid == 0x000EE000u && g_cfg.top && !g_cfg.mainBottom && !g_cfg.bottomFps &&
         g_cfg.fps == 30 && g_cfg.o3dsCore < 0 && !g_cfg.o3dsDual;
-    g_map = (MapPace){.baseline = (g_bgrPair || g_smashPair) && g_manualRace ? g_refHz : 0};
+    g_mapPlay = (g_bgrPair && g_bottomDelta && g_paced && !g_cfg.o3dsDual && !g_testVar) ||
+        (g_captureBudget.replayPair && !g_smashPair);
+    g_captureBudget.nominal = (g_mapPlay || g_smashPair) && !g_manualRace;
+    g_map = (MapPace){.baseline = g_captureBudget.nominal ? (g_smashPair ? 60u : 30u) :
+        (g_mapPlay || g_smashPair) && g_manualRace ? g_refHz : 0};
     g_bottomCost = g_pollRequested = g_wakeLate = g_wakePeak = 0;
     g_sleepStart = 0;
     g_timingMetrics = !replay && !g_cfg.audioDebug;
     g_old30 = g_old30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && !g_cfg.audioDebug &&
               !g_lite && g_paced && !g_inPlg && g_cfg.o3dsCore < 0 && g_convCount == 2;
-    g_fastPair = g_isNew3ds && g_timingMetrics && g_cfg.fps > 30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
+    g_fastPair = g_isNew3ds && (g_timingMetrics || g_captureBudget.monitor) && g_cfg.fps > 30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
                  !g_cfg.abTest && !g_testVar && !g_lite && !g_inPlg && g_paced && !g_cfg.lossless;
-    g_mapPlay = g_bgrPair && g_bottomDelta && g_paced && !g_cfg.o3dsDual && !g_testVar;
     g_idleFast = g_fastPair && !g_cfg.mainBottom && g_cfg.c420 < 0;
-    g_idleProbe = g_idleFast || (g_old30 && !g_cfg.mainBottom && g_cfg.c420 < 0 &&
-        !g_testVar && ApplicationTid() == 0x000400000005EE00ull);
+    g_idleProbe = g_idleFast || ((g_old30 || (replay && g_captureBudget.monitor && g_cfg.fps == 30)) && !g_cfg.mainBottom && g_cfg.c420 < 0 &&
+        !g_testVar && game == 0x000400000005EE00ull);
     g_budget = (PlayBudget){0};
     g_sound = (SoundWatch){0};
     g_inputUntil = g_solidFrames = g_extraRoom = g_slowPollAt = g_slowPollKB = 0;
@@ -384,7 +405,7 @@ static bool StartRecordingAs(bool replay)
 #endif
     TrialStart();
 #if REC_OLD30 == 2
-    g_compareAudio = g_timingMetrics && !g_isNew3ds && !g_cfg.abTest && !g_cfg.audioPollUs;
+    g_compareAudio = (g_timingMetrics || g_captureBudget.replayPair) && !g_isNew3ds && !g_cfg.abTest && !g_cfg.audioPollUs;
     g_audioRecover = false;
 #endif
     g_oldPolls = g_extraPolls = g_stillSkips = g_secondRepeats = 0;
@@ -419,7 +440,7 @@ static bool StartRecordingAs(bool replay)
     if (!replay && !g_file && extMem && (g_file = TakeLeftFile(&takenSize)))
         fileHow = " inherited";
 #if REC_OLD30 == 2
-    if (g_inPlg && !replay && !g_cfg.replay && !isN3ds && !g_isNew3ds && !g_cfg.abTest &&
+    if (g_inPlg && !replay && (!g_cfg.replay || !g_file) && !isN3ds && !g_isNew3ds && !g_cfg.abTest &&
         g_plgTid && (u32)ApplicationTid() == g_plgTid)
         g_file = TakeReserve(g_file, &takenSize, &fileHow, g_plgTid);
     else if (!g_inPlg && !extMem && !replay && !g_cfg.replay && !takenSize && !g_cfg.abTest) {
@@ -463,8 +484,17 @@ static bool StartRecordingAs(bool replay)
         }
         opened = Ticks() - beforeOpen;
         const u64 beforeAlloc = Ticks();
-        initial = (u64)first_file_mb(sdFree, MIN_SD_FREE_MB, lite ? 16u : FIRST_ALLOC / MB) * MB;
-        const Result rc = initial ? FSFILE_SetSize(g_file, initial) : (Result)0xE0000001;
+        u32 target = lite ? 16u : FIRST_ALLOC / MB;
+#if REC_OLD30 == 2
+        if (g_inPlg && !g_cfg.replay && !g_cfg.abTest)
+            target = plugin_target(sdFree, MIN_SD_FREE_MB, g_cfg.maxFileMb);
+#endif
+        initial = (u64)first_file_mb(sdFree, MIN_SD_FREE_MB, target) * MB;
+        Result rc = initial ? FSFILE_SetSize(g_file, initial) : (Result)0xE0000001;
+        if (R_FAILED(rc) && lite && initial > 16ull * MB) {
+            initial = 16ull * MB;
+            rc = FSFILE_SetSize(g_file, initial);
+        }
         allocated = Ticks() - beforeAlloc;
         if (R_FAILED(rc))
         {

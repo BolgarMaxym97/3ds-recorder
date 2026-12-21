@@ -156,7 +156,7 @@ static void PaceWatchBegin(void)
 {
     g_probeStart = g_recStartTick;
     g_healthDue = g_probeStart + 3ull * SYSCLOCK_ARM11;
-    g_probeCooldown = g_probeStart + 9ull * SYSCLOCK_ARM11;
+    g_probeCooldown = g_probeStart + (g_captureBudget.metro ? 6ull : 9ull) * SYSCLOCK_ARM11;
     g_healthLate = g_health50 = g_healthBacklog = 0;
     g_poorWindows = 0;
     for (int i = 0; i < 2; ++i)

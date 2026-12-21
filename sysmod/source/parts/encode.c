@@ -71,7 +71,7 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
     const u64 now = TicksToUs64(Ticks() - g_recStartTick);
     const u64 us = now - (u32)((u32)now - h->timeUs);
 #if REC_OLD30 == 2
-    if (g_old30 || g_timingMetrics)
+    if (g_old30 || g_timingMetrics || g_captureBudget.monitor || g_captureBudget.replayPair)
 #else
     if (g_old30)
 #endif
@@ -98,7 +98,7 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
         }
         if ((g_old30 || g_bottomDelta
 #if REC_OLD30 == 2
-             || g_idleFast
+             || g_idleProbe
 #endif
             ) && sc == SecondScreen())
         {

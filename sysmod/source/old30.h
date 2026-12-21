@@ -4,6 +4,9 @@
 
 /* Experimental recorder only. Turning it off must also restore the original
    polling and secondary-screen budget. */
+#ifndef REC_RC
+#define REC_RC 0
+#endif
 #ifndef REC_OLD30
 #define REC_OLD30 0
 #endif
