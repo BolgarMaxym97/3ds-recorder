@@ -1,5 +1,5 @@
 /* No DMA, writer or audio started. Measure each extended-memory manual take
-   and the initial MK7 comparison. Never delay app commands or replay. */
+   and Resident Evil take, plus the initial MK7 comparison. Never delay app commands or replay. */
 static struct {
     u64 start, last, change[2], title;
     u32 pid, addr[2], sel[2], swaps[2], stalls[2], polls, late;

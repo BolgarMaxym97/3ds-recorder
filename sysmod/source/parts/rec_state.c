@@ -127,6 +127,12 @@ static bool   g_old30;
 #include "pace30.h"
 static bool g_bgrPair;
 #include "map_pace.h"
+#include "guard214.h"
+static PlayBudget g_budget;
+static SoundWatch g_sound;
+static bool g_mapPlay, g_idleProbe, g_idleFast;
+static u32 g_solidFrames, g_extraRoom, g_slowPollAt, g_slowPollKB;
+static u32 g_inputUntil;
 #include "map_delta.h"
 static MapDelta g_delta;
 static MapPace g_map;

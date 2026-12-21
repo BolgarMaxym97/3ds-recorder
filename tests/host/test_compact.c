@@ -2,6 +2,7 @@
 #include "../../sysmod/source/compact.h"
 #include "../../sysmod/source/plgring.h"
 #include "codec.h"
+#include "../../sysmod/source/guard214.h"
 #include "../../sysmod/source/map_delta.h"
 #include "../../sysmod/source/map_pace.h"
 #include <stdio.h>
@@ -140,8 +141,92 @@ static void test_play(void)
     assert(!s.protect && !s.transitions);
 }
 
+static void test_guard214(void)
+{
+    PlayBudget b = {0};
+    play_budget(&b,28,0,true);
+    assert(!b.half);
+    play_budget(&b,28,2,true);
+    assert(b.half);
+    assert(hold_sample(&b,6,true) && hold_sample(&b,8,true));
+    assert(!hold_sample(&b,10,true) && !hold_sample(&b,1,true));
+    assert(b.held==2);
+    unsigned n=0, last=0;
+    for (unsigned i=1; i<=300; ++i) {
+        unsigned t=i*33426 + (i%3)*1500;
+        unsigned gap=t-last;
+        if (gap>=57000 && play_extra(&b,t,gap,0)) {
+            b.alternate=gap<90000;
+            ++n;
+            last=t;
+        }
+    }
+    assert(n==120);
+    play_budget(&b,30,0,true);
+    assert(b.half);
+    play_budget(&b,29,2,true);
+    assert(!b.half);
+    play_budget(&b,26,1,false);
+    assert(!b.half);
+    assert(!play_extra(&b,500000,100278,20));
+    assert(play_extra(&b,500000,133704,20));
+    b.inputUntil=600000;
+    assert(play_extra(&b,500000,100278,20));
+    assert(!play_room(&b,133704,390,4,1,0));
+    assert(!play_room(&b,66852,305,40,1,0));
+    assert(play_room(&b,133704,305,40,1,0));
+    assert(!play_room(&b,66852,128,10,2,0));
+    assert(play_room(&b,66852,128,10,1,0));
+    for (unsigned fill=0;fill<=768;++fill)
+        for (unsigned top=0;top<=2;++top)
+            for (unsigned bot=0;bot<=2;++bot)
+                if (play_room(&b,150000,fill,45,top,bot))
+                    assert(fill+94*top+76*bot+298<768);
+    assert(!idle_defer(20,101000,true,false));
+    assert(idle_defer(8,101000,true,true));
+    assert(!idle_defer(8,140000,true,true));
+    assert(!idle_defer(1,110000,false,false));
+    assert(idle_defer(2,110000,false,false) && !idle_defer(2,160000,false,false));
+    SoundWatch w={0};
+    for (unsigned i=0; i<64; ++i) { sound_late(&w,5000); sound_quick(&w); }
+    assert(w.quick==8 && w.slow==64 && !w.burst);
+    uint32_t pcm[160]={0};
+    pcm[159]=0xfffc0004;
+    assert(sound_low(pcm,160));
+    pcm[0]=0x80000000;
+    assert(!sound_low(pcm,160));
+    static uint8_t rgb[288000], full[96000];
+    assert(!tiled_bgr(rgb,0));
+    for (unsigned cols=320;cols<=400;cols+=80) {
+        unsigned size=cols*720;
+        for (unsigned v=0; v<9; ++v) {
+            for (unsigned i=0;i<size;i+=3) {
+                rgb[i]=(v&1)?255:0;
+                rgb[i+1]=(v&2)?255:0;
+                rgb[i+2]=(v&4)?255:0;
+            }
+            if (v==8) {
+                for (unsigned i=0;i<size;i++)
+                    rgb[i]=(uint8_t)((i%6)*39+((i/720)%2)*17);
+            }
+            assert(tiled_bgr(rgb,size));
+            uint32_t block;
+            assert(codec_c420_encode_888(rgb,2,2,720,3,(uint8_t*)&block)==4);
+            assert(codec_c420_encode_888(rgb,cols,240,720,3,full)==cols*240);
+            for(unsigned j=0;j<cols*240;j+=4) assert(!memcmp(full+j,&block,4));
+            unsigned points[]={0,1,10,16,720,size/2+31,size-1};
+            for(unsigned j=0;j<sizeof(points)/sizeof(points[0]);++j) {
+                rgb[points[j]]^=1;
+                assert(!tiled_bgr(rgb,size));
+                rgb[points[j]]^=1;
+            }
+        }
+    }
+}
+
 int main(void)
 {
+    test_guard214();
     test_play();
     test_map_delta();
     test_sparse();

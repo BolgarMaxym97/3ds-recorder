@@ -1238,21 +1238,22 @@ int main(void)
             const u32 pid = ApplicationPid();
             const bool extended = g_plgTid && (u32)tid == g_plgTid && pid &&
                 (tid == 0x00040000001B5100ull || tid == 0x00040000000EE000ull);
-            if ((!g_trialComplete && tid == 0x0004000000030700ull) || extended) {
+            if ((!g_trialComplete && tid == 0x0004000000030700ull) || extended ||
+                (pid && tid == 0x000400000005EE00ull && !g_cfg.mainBottom && g_cfg.c420 < 0)) {
                 LED_SIGNAL(LED_EV_READY);
                 IdleBegin(false, pid, tid);
                 continue;
             }
         }
         if (!measured) g_refHz = 0;
-        g_manualRace = measured;
+        g_manualRace = measured && g_idleTest.title != 0x000400000005EE00ull;
 #endif
         if ((toggle || cmd == REC_CMD_START) && !g_shutdownSeen && !lidClosed)
         {
             if (!StartRecording())
                 LED_SIGNAL(LED_EV_ERROR);
 #if REC_OLD30 == 2
-            g_litePost = measured && g_recording && g_inPlg && !g_replay;
+            g_litePost = measured && g_recording && (g_inPlg || g_idleProbe) && !g_replay;
             g_manualRace = false;
 #endif
             continue;

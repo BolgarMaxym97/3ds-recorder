@@ -370,6 +370,13 @@ static bool StartRecordingAs(bool replay)
               !g_lite && g_paced && !g_inPlg && g_cfg.o3dsCore < 0 && g_convCount == 2;
     g_fastPair = g_isNew3ds && g_timingMetrics && g_cfg.fps > 30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
                  !g_cfg.abTest && !g_testVar && !g_lite && !g_inPlg && g_paced && !g_cfg.lossless;
+    g_mapPlay = g_bgrPair && g_bottomDelta && g_paced && !g_cfg.o3dsDual && !g_testVar;
+    g_idleFast = g_fastPair && !g_cfg.mainBottom && g_cfg.c420 < 0;
+    g_idleProbe = g_idleFast || (g_old30 && !g_cfg.mainBottom && g_cfg.c420 < 0 &&
+        !g_testVar && ApplicationTid() == 0x000400000005EE00ull);
+    g_budget = (PlayBudget){0};
+    g_sound = (SoundWatch){0};
+    g_inputUntil = g_solidFrames = g_extraRoom = g_slowPollAt = g_slowPollKB = 0;
     g_pressureTicks = g_lend = g_lendTicks = g_maxPollUs = g_late50 = g_pollAtMax = g_audioCatchups = 0;
     g_gapNear5[0] = g_gapNear5[1] = g_earlyGap[0] = g_earlyGap[1] = 0;
     g_pairs = g_sdBusyMs = g_dspHoles = g_dspPrevious = 0;

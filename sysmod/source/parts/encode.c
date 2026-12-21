@@ -96,7 +96,11 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
             if (gap > g_gapMax[sc])
                 g_gapMax[sc] = gap;
         }
-        if ((g_old30 || g_bottomDelta) && sc == SecondScreen())
+        if ((g_old30 || g_bottomDelta
+#if REC_OLD30 == 2
+             || g_idleFast
+#endif
+            ) && sc == SecondScreen())
         {
             /* Both full screens need exactly two zero runs in XR32. A
                literal takes at least six bytes. Never guess by address. */
@@ -415,8 +419,20 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
                 g_delta.chain = 0;
                 if (g_delta.bypass) --g_delta.bypass;
             }
+            u32 flat = 0;
+            if (g_mapPlay && f == FB_BGR8 && !(fmt & WIDE_FMT) && stride == 720 &&
+                tiled_bgr(src, words * 3u)) {
+                u32 block;
+                codec_c420_encode_888(src, 2, 2, stride, 3, (u8 *)&block);
+                for (u32 k = 0; k < words; k += 4) memcpy(output + k, &block, 4);
+                flat = words;
+                ++g_solidFrames;
+            }
+            const u32 len = flat ? flat :
+#else
+            const u32 len =
 #endif
-            const u32 len = fmt & WIDE_FMT ? (u32)codec_c420_encode_conv(src, cols, rows, 2u * stride, fmt, WideColumn, output)
+                            fmt & WIDE_FMT ? (u32)codec_c420_encode_conv(src, cols, rows, 2u * stride, fmt, WideColumn, output)
                             : f == FB_RGB565 ? (u32)codec_c420_encode(src, cols, rows, stride, output)
                             : f == FB_BGR8 && g_c420Arm && codec_c420_arm_fits(src, rows, stride, output)
                                 ? (__atomic_fetch_add(&g_c420ArmFrames, 1u, __ATOMIC_RELAXED), (u32)codec_c420_encode_bgr8_arm(src, cols, rows, stride, output))
@@ -526,7 +542,22 @@ static void EncodeSlot(Slot *s, bool busy)
     /* with the packer the place in the ring is not known yet: room for the worst pad too */
     const u32 padBytes = !PackerOn() && tail < need && !g_ringOver ? tail : 0;
     const u32 room = PackerOn() ? (g_ringOver ? need : 2u * need) : padBytes + need;
-    if (RingFree() < room + audio)
+    const u32 freeBytes = RingFree();
+    u32 reserve = audio;
+#if REC_OLD30 == 2
+    /* Keep enough space for every queued audio item, even if the
+       152-item queue fills completely. Only a primary C420 may borrow
+       the surplus, never a staged frame, a microphone or a delta. */
+    _Static_assert(COMPACT_BGR_QUEUE * (sizeof(R3dRecHeader) + AUDIO_BYTES + AUDIO_TRAILER)
+                   <= 104u * KB, "reserve must fit the entire PCM queue");
+    if (g_mapPlay && !sc && !g_cfg.mic && !PackerOn() && g_ringMirror &&
+        g_aqCap == COMPACT_BGR_QUEUE && audio == 128u * KB &&
+        freeBytes < room + audio && freeBytes >= room + 104u * KB) {
+        reserve = 104u * KB;
+        ++g_extraRoom;
+    }
+#endif
+    if (freeBytes < room + reserve)
     {
         /* SD behind: video gives way, audio keeps AUDIO_RESERVE. No keyframe needed after
            a skipped frame: the encoder's reference (g_prev) is the last frame it stored. */

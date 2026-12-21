@@ -391,6 +391,10 @@ static void InputPoll(void)
             us = g_inBeatUs;   /* never before the sample queued last */
         g_inQ[head % INPUT_Q] = (InputItem){us, smp};
         __atomic_store_n(&g_inHead, head + 1, __ATOMIC_RELEASE);
+#if REC_OLD30 == 2
+        if ((g_mapPlay || g_idleProbe) && (touched || (g_inHave && smp.keys != g_inLast.keys)))
+            g_inputUntil = nowUs + 240000u;
+#endif
         g_inLast = smp;
         g_inHave = true;
         g_inBeatUs = us;

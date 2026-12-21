@@ -136,6 +136,7 @@ static void PollAudio(void)
         const u32 gap = TicksToUs(tick - g_audioLastPollTick);
 #if REC_OLD30 == 2
         if (g_compareAudio) g_audioRecover = gap > 4200 && gap < 20000;
+        if (g_mapPlay && g_compareAudio) sound_late(&g_sound, gap);
 #endif
         if (gap > g_audioMaxGapUs)
             g_audioMaxGapUs = gap;
@@ -191,6 +192,23 @@ static void PollAudio(void)
     g_dspCntPrev[1] = cnt[1];
     if (done[0] || done[1])
     {
+#if REC_OLD30 == 2
+        /* Audio thread only. Compare the last two accepted PCM blocks
+           before either is replaced. Unchanged silence is absent in R3D. */
+        if (g_timingMetrics && tick - g_audioLastFrameTick >= SYSCLOCK_ARM11 / 50u) {
+            const u32 elapsed = TicksToUs(tick - g_audioLastFrameTick);
+            ++g_sound.holes;
+            if (sound_low(g_audioLast[0], AUDIO_FRAME) && sound_low(g_audioLast[1], AUDIO_FRAME))
+                ++g_sound.nearSilent;
+            if (elapsed > g_sound.peakGap) {
+                g_sound.peakGap = elapsed;
+                g_sound.peakAt = (u32)(TicksToUs64(tick - g_recStartTick) / 1000u);
+                g_sound.peakPoll = g_audioGapSinceFrame;
+                g_sound.peakTicks = g_dspCntChanges - g_sound.previousTicks;
+            }
+        }
+        g_sound.previousTicks = g_dspCntChanges;
+#endif
         g_audioLastFrameTick = tick;
         g_audioInStall = false;
     }
@@ -288,6 +306,10 @@ static u32 AudioPollUs(void)
 #if REC_OLD30 == 2
     /* A late wake-up on Old: take just the next
        reading sooner. Never enter the permanent 1 ms mode on Old. */
+    if (g_mapPlay && sound_quick(&g_sound)) {
+        g_audioRecover = false;
+        return AUDIO_POLL_US;
+    }
     if (g_compareAudio && g_audioLastPollTick && g_audioRecover)
     {
         g_audioRecover = false;

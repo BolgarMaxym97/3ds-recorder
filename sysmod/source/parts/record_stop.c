@@ -651,6 +651,16 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("sd219 atMs=%lu ms=%lu queuedKB=%lu/%lu", g_io.stalls[i].at, g_io.stalls[i].ms,
             g_io.stalls[i].beforeKB, g_io.stalls[i].afterKB);
     Log("pace219 quickRestore=%lu", g_quickRestore);
+    if (g_timingMetrics && g_cfg.audio)
+        Log("sound214 slow=%lu quick=%lu gaps20=%lu low=%lu maxUs=%lu endMs=%lu pollUs=%lu changes=%lu",
+            (u32)g_sound.slow, (u32)g_sound.quick, (u32)g_sound.holes, (u32)g_sound.nearSilent,
+            (u32)g_sound.peakGap, (u32)g_sound.peakAt, (u32)g_sound.peakPoll, (u32)g_sound.peakTicks);
+    if (g_mapPlay || g_idleProbe)
+        Log("budget214 map=%u idle=%u new=%u softSec=%lu hard=%lu held=%lu extra=%lu predicted=%lu backlog=%lu quiet=%lu probes=%lu input=%lu flat=%lu room=%lu pollMs=%lu pollKB=%lu",
+            (unsigned)g_mapPlay, (unsigned)g_idleProbe, (unsigned)g_idleFast,
+            (u32)g_budget.economy, (u32)g_budget.hard, (u32)g_budget.held, (u32)g_budget.debt,
+            (u32)g_budget.forecast, (u32)g_budget.backlog, (u32)g_budget.saves, (u32)g_budget.probes,
+            (u32)g_budget.wakes, g_solidFrames, g_extraRoom, g_slowPollAt, g_slowPollKB);
     if (g_timingMetrics) Log("wake211 late2=%lu peakUs=%lu", g_wakeLate, g_wakePeak);
     if ((g_bgrPair || g_smashPair) && g_bottomDelta) {
         Log("play213 smash=%u ref=%lu guardSec=%lu first=%lu transitions=%lu cadence=%lu quiet=%lu pressure=%lu lateTake=%lu io=%lu",
