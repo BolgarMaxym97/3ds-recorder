@@ -118,7 +118,9 @@ full SD card; after the clip hotkey: Replay does not run there), open the app to
   **A** shows it on the console's LED.
 - **App:** Updates, Convert To MP4 (automatically, or only the recording you download), Buttons In Video, Gallery By
   Day, Work With Lid Closed, Share Statistics, Test SD Card (is the card fast enough?), Uninstall recorder.
-- On a New 3DS the hotkeys can use **ZL / ZR** too.
+- On a New 3DS the hotkeys can use **ZL / ZR** too. Many games switch these buttons off; the
+  recorder tries to turn them on again about 15 s after the start, unless the game reads the C-stick its own way. Where such a
+  hotkey does nothing, pick other buttons.
 - **Language:** English, Українська, Deutsch, Español, Français, Italiano, Português (Brazil), 日本語, 简体中文,
   繁體中文. The first run offers the console's own language; the phone page follows the app's language.
 

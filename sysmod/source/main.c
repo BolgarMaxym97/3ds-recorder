@@ -241,6 +241,9 @@ typedef struct {
     bool appMemFix;
     /* ctrpf_capture=off (not in the app): no frames from a CTRPluginFramework menu (CtrpfDma) */
     bool ctrpf;
+    /* zlzr_in_games=off (not in the app): ir:rst is not started again in a game that stopped it, ZL /
+       ZR then work only where it runs already (IrrstKeepAlive); for a game that takes it badly */
+    bool zlzrInGames;
     bool abTest;     /* ab_test=on: each recording takes the next AB_* variant (not in the app) */
     bool replay;     /* replay=on: the replay buffer runs whenever nothing else is recorded */
     u32 saveKey;     /* replay_hotkey: KEY_* mask that saves the buffer's last 30 s as a clip */
@@ -256,7 +259,7 @@ typedef struct {
     bool skipShort;       /* skip_short=on (off by default): a recording stopped with the hotkey within 3 s is not kept */
 } Config;
 
-static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
+static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launchHold = -1, .appMemFix = true, .ctrpf = true, .zlzrInGames = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
                         .mic = false, .micGain = MIC_GAIN_DEFAULT,
                         .audioDebug = false, .maxFileMb = REC_MAX_FILE_MB, .huff = false, .intra = false, .lossless = false, .c420 = -1, .codecArm = -1, .bench = false, .n3dsBoost = true, .abTest = false,
                         .replay = false, .saveKey = KEY_X | KEY_SELECT, .inputs = true, .replaySec = 30, .mainBottom = false,

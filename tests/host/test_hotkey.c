@@ -40,7 +40,8 @@ int main(void)
     ir.full = 0;
     ++ir.attempts;
     CHECK(!ir_may_start(&ir, 90000, game, false, false));
-    /* moving in the game, then still: the game stopped them, never touched */
+    /* started by the game (still before), then still: the game stopped them, never touched */
+    CHECK(!ir_sample(&ir, 99000, 18));
     ir_app(&ir, 100000, 43);
     CHECK(ir_sample(&ir, 100090, 19) && ir_filter(&ir, HK_ZR) == HK_ZR);
     CHECK(ir_sample(&ir, 100439, 19) && !ir_sample(&ir, 100440, 19));
@@ -54,6 +55,23 @@ int main(void)
     /* the next game starts afresh */
     ir_app(&ir, 140000, 44);
     CHECK(!ir_sample(&ir, 140400, 20) && ir_may_start(&ir, 155000, game, false, false));
+    /* left running by HOME Menu, stopped by the game's start: not the game's own, one request */
+    ir_app(&ir, 200000, 0);
+    CHECK(ir_sample(&ir, 200100, 21));
+    ir_app(&ir, 200200, 45);
+    CHECK(ir_sample(&ir, 200210, 22) && ir_sample(&ir, 202000, 23) && !ir.owned);
+    CHECK(!ir_sample(&ir, 202400, 23));
+    CHECK(!ir_may_start(&ir, 215199, game, false, false) && ir_may_start(&ir, 215200, game, false, false));
+    /* ... but started again by the game after that: its own */
+    CHECK(ir_sample(&ir, 216000, 24) && ir.owned && !ir_sample(&ir, 216400, 24));
+    CHECK(!ir_may_start(&ir, 240000, game, false, false));
+    /* running on past the game's start: taken for its own */
+    ir_app(&ir, 300000, 0);
+    CHECK(ir_sample(&ir, 300100, 25));
+    ir_app(&ir, 300200, 46);
+    CHECK(ir_sample(&ir, 300300, 26) && !ir.owned);
+    CHECK(ir_sample(&ir, 315200, 27) && ir.owned && !ir_sample(&ir, 315600, 27));
+    CHECK(!ir_may_start(&ir, 340000, game, false, false));
 
     /* config.ini form and back, as 1.7 wrote it */
     CHECK(hk_mask("R+SELECT") == (HK_R | HK_SELECT));

@@ -173,6 +173,8 @@ static void LoadConfig(void)
             g_cfg.appMemFix = strcasecmp(v, "off") != 0;
         else if (strcasecmp(p, "ctrpf_capture") == 0)
             g_cfg.ctrpf = strcasecmp(v, "off") != 0;
+        else if (strcasecmp(p, "zlzr_in_games") == 0)
+            g_cfg.zlzrInGames = strcasecmp(v, "off") != 0;
         else if (strcasecmp(p, "launch_hold") == 0)
             g_cfg.launchHold = strcasecmp(v, "on") == 0 ? 1 : strcasecmp(v, "off") == 0 ? 0 : -1;
         else if (strcasecmp(p, "codec_bench") == 0)
