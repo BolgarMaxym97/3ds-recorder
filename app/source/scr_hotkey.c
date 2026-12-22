@@ -1,5 +1,6 @@
 /* The hotkey editor. */
 #include "app_int.h"
+#include <errno.h>
 
 /* Hotkey screen buttons */
 static const Rect HK_PRESET_Z = {196, 5, 112, 18};   /* New 3DS: ZL records, ZR saves a clip, in one tap */
@@ -140,6 +141,11 @@ static void hotkey_set(App *a, u32 m, bool tell)
     hk_text(m, cfg, sizeof(cfg));
     hk_label(m, label, sizeof(label));
     apply_setting(a, HK_CFG_KEY[a->hkStep], cfg);
+    if (hk_of(a, a->hkStep) != m) {
+        snprintf(msg, sizeof(msg), T(S_SDT_FAIL), (unsigned long)EIO);
+        say(a, msg);
+        return;
+    }
     if (tell) {
         snprintf(msg, sizeof(msg), T(SAVED[a->hkStep]), label);
         say(a, msg);
@@ -232,12 +238,23 @@ void update_hotkey(App *a, const Input *in)
         return;
     }
     if (g_zlzr && hit(HK_PRESET_Z, in)) { /* the preset of issue #37 */
-        const int step = a->hkStep;
-        a->hkStep = 0;
-        hotkey_set(a, HK_ZL, false);
-        a->hkStep = 1;
-        hotkey_set(a, HK_ZR, false);
-        a->hkStep = step;
+        /* Publish the complete preset together, including a conflicting
+           screenshot binding. A reload between two writes can lose ZR. */
+        char shot[48];
+        const u32 old = hk_of(a, HK_STEP_SHOT);
+        const bool clash = hk_overlap(old, HK_ZL) || hk_overlap(old, HK_ZR);
+        hk_text(clash ? hk_shot_default(HK_ZL, HK_ZR) : old, shot, sizeof(shot));
+        const char *values[] = {"ZL", "ZR", shot};
+        errno = 0;
+        if (!config_set_many(HK_CFG_KEY, values, clash ? 3 : 2)) {
+            char msg[192];
+            snprintf(msg, sizeof(msg), T(S_SDT_FAIL), (unsigned long)(errno ? errno : EIO));
+            say(a, msg);
+            return;
+        }
+        app_config_load(a);
+        recorder_command(REC_CMD_RELOAD);
+        app_log("setting: hotkey=ZL replay_hotkey=ZR (preset)");
         say(a, T(S_HK_ZLZR_SAVED));
         hotkey_next(a);
         return;

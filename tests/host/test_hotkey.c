@@ -1,5 +1,6 @@
 /* app/source/hotkey_core.c: the rules a hotkey follows (the same as 1.7, plus ZL / ZR on New 3DS). */
 #include "hotkey_core.h"
+#include "../../sysmod/source/ir_watch.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,61 @@ static int fails;
 int main(void)
 {
     char buf[64];
+    IrWatch ir = {0};
+    const uint64_t game = 0x0004000000198F00ull;
+    CHECK(hk_mask("ZL+ZR") == (HK_ZL | HK_ZR));
+    /* no application: started after 2 s of no entries, three times at most */
+    ir_app(&ir, 10, 0);
+    CHECK(!ir_sample(&ir, 10, 18));
+    CHECK(!ir_may_start(&ir, 2009, 0, false, false) && ir_may_start(&ir, 2010, 0, false, false));
+    CHECK(!ir_may_start(&ir, 2010, 0, true, false));
+    ir.attempts = 3;
+    CHECK(!ir_may_start(&ir, 9000, 0, false, false));
+    /* a game that finds the entries still: one request, after 15 s */
+    ir_app(&ir, 10000, 42);
+    CHECK(!ir.attempts && !ir_sample(&ir, 10000, 18));
+    CHECK(!ir_may_start(&ir, 24999, game, false, false) && ir_may_start(&ir, 25000, game, false, false));
+    CHECK(!ir_may_start(&ir, 25000, game, true, false));
+    CHECK(!ir_may_start(&ir, 25000, game, false, true));   /* went wrong in this title before */
+    CHECK(!ir_may_start(&ir, 25000, 0x000400000B3DA300ull, false, false));
+    CHECK(!ir_may_start(&ir, 25000, 0x0004001000021000ull, false, false));
+    ir.full = 3;
+    CHECK(!ir_may_start(&ir, 25000, game, false, false));
+    ir.full = 0;
+    ++ir.attempts;
+    CHECK(!ir_may_start(&ir, 90000, game, false, false));
+    /* started by the game (still before), then still: the game stopped them, never touched */
+    CHECK(!ir_sample(&ir, 99000, 18));
+    ir_app(&ir, 100000, 43);
+    CHECK(ir_sample(&ir, 100090, 19) && ir_filter(&ir, HK_ZR) == HK_ZR);
+    CHECK(ir_sample(&ir, 100439, 19) && !ir_sample(&ir, 100440, 19));
+    CHECK(!ir_check_due(&ir, 102089) && ir_check_due(&ir, 102090));
+    ir_app(&ir, 130000, 43);
+    CHECK(!ir_may_start(&ir, 130000, game, false, false));
+    /* held across the interruption: no second press */
+    CHECK(ir_sample(&ir, 130010, 20));
+    CHECK(!ir_filter(&ir, HK_ZR) && !ir_filter(&ir, 0));
+    CHECK(ir_filter(&ir, HK_ZR | HK_ZL) == (HK_ZR | HK_ZL));
+    /* the next game starts afresh */
+    ir_app(&ir, 140000, 44);
+    CHECK(!ir_sample(&ir, 140400, 20) && ir_may_start(&ir, 155000, game, false, false));
+    /* left running by HOME Menu, stopped by the game's start: not the game's own, one request */
+    ir_app(&ir, 200000, 0);
+    CHECK(ir_sample(&ir, 200100, 21));
+    ir_app(&ir, 200200, 45);
+    CHECK(ir_sample(&ir, 200210, 22) && ir_sample(&ir, 202000, 23) && !ir.owned);
+    CHECK(!ir_sample(&ir, 202400, 23));
+    CHECK(!ir_may_start(&ir, 215199, game, false, false) && ir_may_start(&ir, 215200, game, false, false));
+    /* ... but started again by the game after that: its own */
+    CHECK(ir_sample(&ir, 216000, 24) && ir.owned && !ir_sample(&ir, 216400, 24));
+    CHECK(!ir_may_start(&ir, 240000, game, false, false));
+    /* running on past the game's start: taken for its own */
+    ir_app(&ir, 300000, 0);
+    CHECK(ir_sample(&ir, 300100, 25));
+    ir_app(&ir, 300200, 46);
+    CHECK(ir_sample(&ir, 300300, 26) && !ir.owned);
+    CHECK(ir_sample(&ir, 315200, 27) && ir.owned && !ir_sample(&ir, 315600, 27));
+    CHECK(!ir_may_start(&ir, 340000, game, false, false));
 
     /* config.ini form and back, as 1.7 wrote it */
     CHECK(hk_mask("R+SELECT") == (HK_R | HK_SELECT));

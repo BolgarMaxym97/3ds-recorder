@@ -24,6 +24,9 @@ static bool g_convOnGameCore;   /* Old 3DS: this recording's converter runs on c
 #define PROBE_US       3000000ull
 #define PROBE_AGAIN_US 90000000ull
 #define PROBE_IDLE_US  10000000ull   /* too few frames in both (a pause, HOME): again this soon */
+#if REC_OLD30 == 2
+static bool g_cachedCore;
+#endif
 static u32 g_probeStep;     /* 0 off; 1 the first window is due; 2 in the first; 3 settling; 4 in the second */
 static u64 g_probeStart;    /* the recording's start (PROBE_BOOST_US) */
 static u64 g_probeAt;       /* the next step's tick */
@@ -91,6 +94,9 @@ static void ConvUse(u32 idx, const char *why)
         return;
     if (idx != g_convActive)
     {
+#if REC_OLD30 == 2
+        if (g_recording && g_old30) ++g_coreChanges;
+#endif
         g_convActive = idx;
         g_convThread = g_convThreads[idx];
         g_convOnGameCore = g_convCores[idx] == 0;
@@ -128,6 +134,9 @@ static u32 ConvProbeBegin(void)
         idx = g_probeBest;
     else if (known >= 0)
         idx = known ? gameIdx : gameIdx ^ 1u;
+#if REC_OLD30 == 2
+    g_cachedCore = known >= 0 || (pid && pid == g_probePid && g_probeBest < 2);
+#endif
     g_probeSaid = false;
     g_probeStep = 1;
     g_probeStart = Ticks();
@@ -137,18 +146,136 @@ static u32 ConvProbeBegin(void)
     return idx;
 }
 
+#if REC_OLD30 == 2
+static PaceScore g_scoreStart, g_scoreFirst;
+static u64 g_healthDue, g_probeCooldown;
+static u32 g_healthLate, g_health50, g_healthBacklog, g_probe50;
+static u64 g_firstCheck;
+static u32 g_healthFrames[2], g_healthSwaps[2], g_poorWindows;
+static u32 ProbeLate(void)
+{
+    return g_guard216.overruns;
+}
+static void PaceWatchBegin(void)
+{
+    g_probeStart = g_recStartTick;
+    g_healthDue = g_probeStart + 3ull * SYSCLOCK_ARM11;
+    g_probeCooldown = g_probeStart + (g_captureBudget.metro ? 6ull : 9ull) * SYSCLOCK_ARM11;
+    g_healthLate = g_health50 = g_healthBacklog = 0;
+    g_poorWindows = 0;
+    for (int i = 0; i < 2; ++i)
+        g_healthFrames[i] = g_healthSwaps[i] = 0;
+    /* A known core keeps its place until a sustained shortfall. Unknown
+       games still go through the original two-core measurement. */
+    g_probeAt = g_cachedCore ? U64_MAX : g_probeCooldown;
+}
+
+static void PaceWatch(u64 now)
+{
+    if (now < g_healthDue) return;
+    g_healthDue = now + 3ull * SYSCLOCK_ARM11;
+    bool slow = false;
+    for (int i = 0; i < 2; ++i)
+    {
+        const u32 swaps = g_track[i].swaps;
+        const u32 frames = i ? g_shared.framesBot : g_shared.framesTop;
+        const u32 changes = swaps - g_healthSwaps[i], stored = frames - g_healthFrames[i];
+        if (!g_captureBudget.metro || i == 0)
+            slow |= pace_shortfall(changes, stored);
+        if (g_captureBudget.metro && !i && !g_convOnGameCore && changes >= 86 && stored < 85)
+            slow = true;
+        g_healthSwaps[i] = swaps;
+        g_healthFrames[i] = frames;
+    }
+    const bool review = pace_review(slow, g_compare && !g_trialComplete, ProbeLate() - g_healthLate,
+                                    g_late50 - g_health50, g_paceByBacklog - g_healthBacklog);
+    g_healthLate = ProbeLate();
+    g_health50 = g_late50;
+    g_healthBacklog = g_paceByBacklog;
+    if (g_probeStep != 1 || !review || RingFill() >= g_ringSize / 3)
+        g_poorWindows = 0;
+    else if (++g_poorWindows >= 2 && now >= g_probeCooldown && now < g_probeAt)
+    {
+        g_probeAt = now;
+        g_poorWindows = 0;
+        Log("pace30 sustained shortfall: checking both cores");
+    }
+}
+static PaceScore ProbeScore(void)
+{
+    const int i = g_cfg.mainBottom ? 1 : 0;
+    return (PaceScore){g_track[i].swaps, i ? g_shared.framesBot : g_shared.framesTop,
+                       g_gap50[i], ProbeLate(), g_audioDropped + g_audioQueueFull};
+}
+static PaceScore ProbeDelta(void)
+{
+    const PaceScore s = ProbeScore();
+    const PaceScore d = {s.swaps - g_scoreStart.swaps, s.main - g_scoreStart.main,
+                         s.gaps - g_scoreStart.gaps, s.late - g_scoreStart.late, s.lost - g_scoreStart.lost};
+    Log("pace30 core=%ld swaps=%lu primary=%lu gap50=%lu over12=%lu loss=%lu",
+        g_convCores[g_convActive], d.swaps,d.main,d.gaps,d.late,d.lost);
+    return d;
+}
+#endif
+
 /* From the main loop while recording: the probe's next step when it is due. */
 static void ConvProbeStep(void)
 {
-    if (!g_probeStep || g_isNew3ds || Ticks() < g_probeAt)
-        return;
+    if (!g_probeStep || g_isNew3ds) return;
     const u64 now = Ticks();
+#if REC_OLD30 == 2
+    /* A DSP backlog of ~156 ms with a mostly empty ring points to
+       converter starvation. The owner finishes its current frame before
+       the new worker can run. No persistent cache update or return probe. */
+    if ((g_bottomDelta || (g_captureBudget.metro && g_old30)) && g_convOnGameCore && g_convCount == 2 && g_cfg.o3dsCore < 0 &&
+        g_aq && RingFill() < g_ringSize / 3u) {
+        const u32 tail = __atomic_load_n(&g_aqTail, __ATOMIC_ACQUIRE);
+        const u32 queued = __atomic_load_n(&g_aqHead, __ATOMIC_ACQUIRE) - tail;
+        if (queued >= 32u && queued <= g_aqCap) {
+            g_probeStep = 0;
+            ++g_guard216.emergency;
+            ConvUse(g_convActive ^ 1u, "compact217 DSP backlog");
+            LightEvent_Signal(&g_convEvent);
+            return;
+        }
+    }
+    if (g_old30) {
+        PaceWatch(now);
+        if (g_probeStep >= 2) {
+            bool abortProbe = ProbeLate() - g_scoreStart.late > 4 || g_late50 != g_probe50;
+            if (g_probeStep == 4 && now >= g_firstCheck && now < g_probeAt) {
+                g_firstCheck = U64_MAX;
+                abortProbe |= pace_abort(g_probeA, g_shared.framesTop + g_shared.framesBot - g_probeFrames,
+                                         ProbeScore().lost - g_scoreStart.lost);
+            }
+            if (abortProbe) {
+                if (g_probeStep >= 3) {
+                    ConvUse(g_probeFrom, NULL);
+                    g_paceCut = g_probePace;
+                }
+                g_probeStep = 1;
+                g_probeAt = U64_MAX;
+                Log("probe217 interrupted step, keeping core %ld", g_convCores[g_convActive]);
+                return;
+            }
+        }
+    }
+#endif
+    if (now < g_probeAt) return;
     const u64 window = PROBE_US * (SYSCLOCK_ARM11 / 1000000u);
     const u32 frames = g_shared.framesTop + g_shared.framesBot;
     if (g_probeStep == 1)
     {
         if (!g_boosted && now - g_probeStart < PROBE_BOOST_US * (SYSCLOCK_ARM11 / 1000000u))
             return;   /* the system core is measured as it runs: boosted */
+#if REC_OLD30 == 2
+        if (g_old30)
+        {
+            g_probe50 = g_late50;
+            g_scoreStart = ProbeScore();
+            g_probeCooldown = now + 45ull * SYSCLOCK_ARM11;
+        }
+#endif
         g_probeFrom = g_convActive;
         g_probePace = g_paceCut;
         g_probeFrames = frames;
@@ -158,6 +285,9 @@ static void ConvProbeStep(void)
     }
     if (g_probeStep == 2)
     {
+#if REC_OLD30 == 2
+        if (g_old30) g_scoreFirst = ProbeDelta();
+#endif
         g_probeA = frames - g_probeFrames;
         g_probeFrames = frames;
         ConvUse(g_probeFrom ^ 1u, NULL);
@@ -169,6 +299,12 @@ static void ConvProbeStep(void)
     if (g_probeStep == 3)
     {
         g_probeFrames = frames;
+#if REC_OLD30 == 2
+        if (g_old30) {
+            g_scoreStart = ProbeScore();
+            g_firstCheck = now + SYSCLOCK_ARM11;
+        }
+#endif
         g_probeStep = 4;
         g_probeAt = now + window;
         return;
@@ -184,7 +320,32 @@ static void ConvProbeStep(void)
     const u32 game = g_convCores[g_probeFrom] == 0 ? g_probeA : b;   /* frames with each */
     const u32 sys = g_convCores[g_probeFrom] == 0 ? b : g_probeA;
     const u32 gameIdx = g_convCores[0] == 0 ? 0u : 1u;
-    const u32 best = game > sys + sys / 8u + 3u ? gameIdx : gameIdx ^ 1u;
+    u32 best = game > sys + sys / 8u + 3u ? gameIdx : gameIdx ^ 1u;
+#if REC_OLD30 == 2
+    if (g_old30)
+    {
+        const PaceScore other = ProbeDelta();
+        const PaceScore a = g_probeFrom == gameIdx ? g_scoreFirst : other;
+        const PaceScore bsys = g_probeFrom == gameIdx ? other : g_scoreFirst;
+        if (a.swaps < 45 || bsys.swaps < 45 || a.late > 4 || bsys.late > 4)
+        {
+            ConvUse(g_probeFrom, "pace30 inconclusive, keeping original core");
+            g_paceCut = g_probePace;
+            g_probeAt = U64_MAX;
+            return;
+        }
+        /* On Metroid the secondary is deliberately capped. Prefer a
+           stable primary even when total throughput is almost a tie. */
+        if (g_captureBudget.metro && metro_gain(a.main, bsys.main, a.gaps, bsys.gaps) &&
+            pace_game_wins(a, bsys))
+            best = gameIdx;
+        if (best == gameIdx && !pace_game_wins(a, bsys))
+        {
+            best = gameIdx ^ 1u;
+            Log("pace30 protecting game cadence, system core");
+        }
+    }
+#endif
     g_probeBest = best;
     g_probePid = ApplicationPid();
     CoresNote(ApplicationTid(), best == gameIdx);
@@ -200,6 +361,15 @@ static void ConvProbeStep(void)
     /* a clear winner (twice the frames): measured again 4x less often, the losing core's 3 s
        would show in a clip */
     const bool clear = sys > 2u * game || game > 2u * sys;
+#if REC_OLD30 == 2
+    /* Avoid an unnecessary switch during a healthy race. PaceWatch can
+       still bring the next probe forward after sustained degradation. */
+    if (g_old30)
+    {
+        g_probeAt = U64_MAX;
+        return;
+    }
+#endif
     g_probeAt = now + (clear ? 4u : 1u) * PROBE_AGAIN_US * (SYSCLOCK_ARM11 / 1000000u);
 }
 
@@ -255,6 +425,8 @@ static u32 ApplicationPid(void)
    (prep/include/join.h). Only PauseStop / ResumeStart make that link: a recording the user starts or
    stops, one that goes on after the file limit, the replay buffer: never. */
 #define JOIN_NAME_LEN 19u                 /* yyyymmdd_hhmmss.r3d */
+static bool g_ownStart;     /* this recording was started by the hotkey or the app: it goes on from no other file */
+static bool g_hotkeyStop;   /* StopRecording was asked for with the hotkey */
 static char g_curRoot[JOIN_NAME_LEN + 1];   /* this recording continues that one ("": none) */
 static char g_lastRoot[JOIN_NAME_LEN + 1];  /* the last recording saved: its session's first file */
 static char g_pauseRoot[JOIN_NAME_LEN + 1]; /* paused by the recorder: the session to go on with */
@@ -264,6 +436,21 @@ static bool g_resuming;                     /* the start under way is ResumeStar
    the link then says "tight" and the app joins them a frame apart, not JOIN_GAP_US (join.h) */
 static char g_clipRoot[JOIN_NAME_LEN + 1];
 static bool g_curTight;
+
+/* The programs this recording went through (r3d_games.h; the main loop's thread only). */
+static R3dGame g_games[R3D_GAMES_MAX];
+static u32 g_gamesN;
+static u64 g_gameLast;   /* the last one that ran, for a replay clip saved right after it closed */
+
+static void GameNote(u64 tid)
+{
+    if (!g_recording)
+        return;
+    if (tid)
+        g_gameLast = tid;
+    if (!g_replay)
+        r3d_games_note(g_games, &g_gamesN, tid, (u32)TicksToUs64(Ticks() - g_recStartTick));
+}
 
 static AppletGuard g_guard;
 
@@ -368,10 +555,16 @@ static bool ProcessWatch(void)
     memcpy(knownTid, tids, sizeof(knownTid));
     knownN = n;
     bool home = false, applet = false;
+    g_irPid = 0;
+    g_irTid = 0;
     u64 appletTid = 0;   /* which one: a New 3DS hung with an applet open after HOME, 2026-11-22, unnamed */
     for (s32 i = 0; i < n; i++)
     {
         home = home || ag_is_home(tids[i]);
+        if (pids[i] != g_ownPid && IsAppTitle(tids[i])) {
+            g_irPid = pids[i];
+            g_irTid = tids[i];
+        }
         if (ag_is_applet(tids[i]) && !ag_is_home(tids[i]))
         {
             applet = true;
@@ -380,6 +573,7 @@ static bool ProcessWatch(void)
         }
     }
     g_appletTid = appletTid;
+    GameNote(g_irTid);
     homeSeen = homeSeen || home;
     const bool up = applet || (homeSeen && !home);
     if (up != g_appletUp && up && applet)

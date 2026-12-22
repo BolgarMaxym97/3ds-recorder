@@ -89,6 +89,9 @@ bool ui_set_script(Script s);
 /* true: all text in the base font, which has every language's name and first-run language screen
    (the language list, where the hovered language previews without loading its font) */
 void ui_base_font(bool on);
+/* A name the app did not write (a game's): the console's own font from here on when ours lacks one of
+ * its characters; NULL: back to ours. */
+void ui_name_font(const char *name);
 /* every character of `str` is in the font text is drawn with now (texts from outside the app: the
    update's notes, written after this app's fonts were made) */
 bool ui_has_glyphs(const char *str);

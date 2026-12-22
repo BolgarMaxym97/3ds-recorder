@@ -105,19 +105,26 @@ static void LogDrops(void)
 }
 
 /* The R3DE record: the gallery reads length, frames and drops from the file's last 32 bytes. */
-static void WriteEnd(void)
+/* The list of programs and the end record, in one write. */
+static void WriteEnd(u32 duration)
 {
-    struct {
+    const struct {
         R3dRecHeader h;
         R3dEndInfo e;
     } end = {
-        {R3D_MAGIC_END, sizeof(R3dEndInfo), (u32)TicksToUs(Ticks() - g_recStartTick), 0, 0, 0},
+        {R3D_MAGIC_END, sizeof(R3dEndInfo), duration, 0, 0, 0},
         {g_shared.framesTop, g_shared.framesBot, g_dropped, 0},
     };
     if (R_FAILED(g_writeRc))
         return;
-    u32 done = 0;
-    g_writeRc = FSFILE_Write(g_file, &done, g_written, &end, sizeof(end), FS_WRITE_FLUSH);
+    static u8 buf[R3D_GAMES_TAIL + sizeof(end)];
+    u32 done = 0, size = r3d_games_put(buf, g_games, g_gamesN, duration);
+    memcpy(buf + size, &end, sizeof(end));
+    size += sizeof(end);
+    g_writeRc = WriterGrow(g_written + size);
+    if (R_FAILED(g_writeRc)) return;
+    g_writeRc = FSFILE_Write(g_file, &done, g_written, buf, size, FS_WRITE_FLUSH);
+    g_writeRc = checked_write(g_writeRc, done, size);
     g_written += done;
 }
 
@@ -205,6 +212,7 @@ static bool CloseReplay(bool save, u64 endUs, char *name, u32 nameSize)
         info.end = g_written;
         info.endUs = (u32)endUs;
         info.file = g_fileHdr;
+        info.file.titleId = g_gameLast;
         info.file.startTimeMs = g_recStartMs + k.us / 1000u;
         g_clipSpanMs = (u32)((endUs > k.us ? endUs - k.us : 0) / 1000u);
         u32 done = 0;
@@ -243,7 +251,16 @@ static void RecFromReplay(void)
     const u64 t0 = Ticks();
     const bool replayNormal = !g_lite;
     const u32 clips = g_shared.clips;
+    if (g_shutdownSeen) return;
+    if (g_recoveryPending)
+    {
+        g_shared.lastError = CUT_KEPT_RC;
+        Log("recording from the replay buffer refused: %s holds a cut-off recording", NEXT_FS);
+        LED_SIGNAL(LED_EV_ERROR);
+        return;
+    }
     g_logHold = true;
+    __atomic_store_n(&g_clipSwitch, true, __ATOMIC_RELEASE);
     PreTakeFiles();
     const u64 tPre = Ticks();
     g_saveClip = true;
@@ -266,9 +283,13 @@ static void RecFromReplay(void)
         WaitMemoryBack();
     const u64 t2 = Ticks();
     const bool ok = StartRecording();
+    g_ownStart = ok;   /* asked for by the user: the low space warning counts anew (SpaceTick) */
     const u64 t3 = Ticks();
+    if (ok && clip && lastUs && g_recStartTick > lastTick)
+        g_joinGapMs = (u32)(TicksToUs64(g_recStartTick - lastTick) / 1000u);
     g_clipRoot[0] = 0;   /* (a start that failed before taking it) */
     PreTakeDrop();
+    __atomic_store_n(&g_clipSwitch, false, __ATOMIC_RELEASE);
     g_logHold = false;
     if (!ok)
         LED_SIGNAL(LED_EV_ERROR);
@@ -342,10 +363,33 @@ static void PowerOffLeave(void)
         replay ? "the replay buffer" : "the recording");
 }
 
+/* Once a second while a recording runs: under ten minutes of room on the card, the LED says it, once
+   for a recording (its later parts, after HOME or a full file, do not say it again). */
+static void SpaceTick(void)
+{
+    static u32 checkedAt;
+    static bool told;
+    const u32 sec = g_shared.recSeconds;
+    if (g_ownStart && sec < 2)
+        told = false;
+    if (told || sec == checkedAt)
+        return;
+    checkedAt = sec;
+    if (!space_low(g_shared.sdFreeMb, MIN_SD_FREE_MB, g_allocated, g_written, sec, LOW_SPACE_MIN))
+        return;
+    told = true;
+    Log("SD space for under %u minutes: %lu MB free, %lu MB written in %lu s", LOW_SPACE_MIN, g_shared.sdFreeMb,
+        (u32)(g_written / MB), sec);
+    LedLowSpace();
+}
+
 static void StopRecording(const char *why, bool releaseFirst)
 {
     ShotTick(releaseFirst || g_shutdownSeen ? SHOT_ABORT : SHOT_FINISH);   /* (going down: the recording's file first) */   /* the slots a screenshot holds are the recording's (HOME: at once) */
     g_savedOk = false;
+#if REC_OLD30 == 2
+    const u32 slotsAtStop[2] = {g_slotCount[0], g_slotCount[1]};
+#endif
     const bool replay = g_replay, saveClip = g_replay && g_saveClip;
     const u64 endUs = TicksToUs64(Ticks() - g_recStartTick);
     g_saveClip = false;
@@ -456,6 +500,16 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("recording memory given back at once (ring %s), SYSTEM free %lu KB",
             ringDropped ? "dropped" : "still being written", osGetMemRegionFree(MEMREGION_SYSTEM) / KB);
     }
+#if REC_OLD30 == 2
+    Log("rc216 over12=%lu sdEvents=%lu secondarySkip=%lu repeat=%lu homeSkip=%lu emergency=%lu",
+        g_guard216.overruns, g_guard216.busy, g_guard216.slowed, g_guard216.saved,
+        g_guard216.homeSkips, g_guard216.emergency);
+    Log("rc215 candidate=%u replay=%u pair=%u metro=%u nominal=%u ageUs=%lu slow=%lu defer=%lu/%lu gap100=%lu/%lu guarded=%lu audioFast=%lu",
+        (unsigned)REC_RC, (unsigned)replay, (unsigned)g_captureBudget.replayPair, (unsigned)g_captureBudget.metro,
+        (unsigned)g_captureBudget.nominal, g_captureBudget.peakUs, g_captureBudget.slow,
+        g_captureBudget.deferred[0], g_captureBudget.deferred[1], g_gap100[0], g_gap100[1],
+        g_map.guarded, g_audioCatchups);
+#endif
     if (replay && !saveClip)
     {
         /* the buffer is just left: what is still in memory need not reach the card */
@@ -474,6 +528,13 @@ static void StopRecording(const char *why, bool releaseFirst)
     if (!ringDropped)
         WriterFlushTail();
     g_hoTailMs = (u32)(TicksToUs64(Ticks() - tailTick) / 1000u);
+#if REC_OLD30 == 2
+    if (g_mapPlay)
+        Log("rc218 bursts=%lu topDeferred=%lu bottomDeferred=%lu topRestored=%lu",
+            g_burst.bursts, g_burst.skipped, g_burst.yielded, g_burst.restored);
+    Log("rc217 markerUs=%lu topRecovered=%lu replayYield=%lu mapRelief=%lu",
+        g_io.markerUs, g_topRecovered, g_replayYield, g_mapRelief);
+#endif
     char name[32] = "";
     Result rn = 0;
     const u32 seconds = (u32)(endUs / 1000000u);
@@ -548,7 +609,16 @@ static void StopRecording(const char *why, bool releaseFirst)
         g_shared.state = REC_STATE_IDLE;
         return;
     }
-    WriteEnd();
+    /* Writer has stopped. Batch the many summary lines in one flush
+       instead of opening and flushing recorder.log for each line. */
+    const bool holdWas = g_logHold;
+    g_logHold = true;
+    /* Finish at the stop request or the last media timestamp, never at
+       the time the SD finally finished draining. */
+    const u32 duration = stream_end((u32)endUs, (u32)g_storedUs[0], (u32)g_storedUs[1], g_otherEndUs);
+    const u64 beforeEnd = Ticks();
+    WriteEnd(duration);
+    const u64 afterEnd = Ticks();
 
     /* a recording going on from its replay clip never takes the clip's name (the clip is still an
        .rpl the app has not made a recording of: a buffer started under a second before the press) */
@@ -558,21 +628,46 @@ static void StopRecording(const char *why, bool releaseFirst)
         FormatName(name, sizeof(name), g_recStartMs + 1000ull * ++later);
     char path[96];
     snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
-    FSFILE_SetSize(g_file, g_written);
-    FSFILE_Close(g_file);
+    const u64 beforeTrim = Ticks();
+    const Result trimRc = FSFILE_SetSize(g_file, g_written);
+    const u64 afterTrim = Ticks();
+    const Result closeRc = FSFILE_Close(g_file);
+    const u64 afterClose = Ticks();
+    if (R_SUCCEEDED(g_writeRc))
+        g_writeRc = R_FAILED(trimRc) ? trimRc : closeRc;
     g_file = 0;
-    rn = FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path));
+    /* skip_short: a start and stop within 3 s by the hotkey is not kept. Only a recording of its own:
+       never the end of one that goes on after a pause, a full file or its replay clip. */
+    const bool skipped = g_cfg.skipShort && g_hotkeyStop && g_ownStart && !g_curRoot[0] && endUs < SHORT_REC_US &&
+                         R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS)));
+    rn = skipped ? 0
+       : g_written ? FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path))
+                   : (Result)0xE0000006;
     /* the name taken (two recordings in one second, the clock set back): a second later, up to 9
        (the same yyyymmdd_hhmmss.r3d form the app and the joins know), else the next file made over
        NEXT_FS would take this recording with it */
-    for (u32 i = later + 1; R_FAILED(rn) && i < 10 + later; i++)
+    for (u32 i = later + 1; g_written && R_FAILED(rn) && i < 10 + later; i++)
     {
         FormatName(name, sizeof(name), g_recStartMs + 1000ull * i);
         snprintf(path, sizeof(path), REC_DIR_FS "/%s", name);
         rn = FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path));
     }
-    CloseInfo();   /* saved: nothing to recover */
-    if (R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
+    const u64 afterRename = Ticks();
+    if (g_written && R_FAILED(rn)) {
+        g_recoveryPending = true;
+        if (g_infoFile) FSFILE_Close(g_infoFile);
+        g_infoFile = 0;
+        Log("rename failed: keeping %s for recovery, recording blocked until restart", NEXT_FS);
+    } else {
+        CloseInfo();
+    }
+    /* A header and audio alone are not a successful video. Keep the
+       file for inspection, but do not link it to a good Replay. */
+    if (!skipped && R_SUCCEEDED(g_writeRc) && !g_hasFrame[0] && !g_hasFrame[1] && !g_cfg.audioDebug) {
+        Log("recording has no video frames");
+        g_writeRc = (Result)0xE0000017;
+    }
+    if (!skipped && R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
     {
         g_savedOk = true;
         if (g_curRoot[0] && strcmp(g_curRoot, name) != 0)
@@ -580,8 +675,11 @@ static void StopRecording(const char *why, bool releaseFirst)
             /* after the recording is in place: the app never sees the link before the file */
             char joinPath[96];
             snprintf(joinPath, sizeof(joinPath), REC_DIR_FS "/%.15s.join", name);
-            char link[JOIN_NAME_LEN + 8];
-            const int len = snprintf(link, sizeof(link), "%s%s", g_curRoot, g_curTight ? " tight" : "");
+            char link[JOIN_NAME_LEN + 20];
+            const int len = g_curTight && g_joinGapMs && (g_hasFrame[0] || g_hasFrame[1]) ?
+                snprintf(link, sizeof(link), "%s tight %lu", g_curRoot,
+                         (unsigned long)(g_joinGapMs + g_firstVideoUs / 1000u)) :
+                snprintf(link, sizeof(link), "%s%s", g_curRoot, g_curTight ? " tight" : "");
             const bool linked = WriteSmall(joinPath, link, (u32)len);
             Log("%s continues %s: %s", name, g_curRoot, linked ? "the app joins them" : "LINK NOT WRITTEN (kept apart)");
         }
@@ -590,20 +688,125 @@ static void StopRecording(const char *why, bool releaseFirst)
     }
     g_curRoot[0] = 0;
     g_curTight = false;
+    if (g_old30)
+        Log("old30: polls %lu, held fast %lu, pacer skips %lu/%lu (quiet second %lu), gaps >=50 ms %lu/%lu, >=100 ms %lu/%lu, max ms %lu/%lu",
+            g_oldPolls, g_extraPolls, g_paceSkips[0], g_paceSkips[1], g_stillSkips,
+            g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0] / 1000, g_gapMax[1] / 1000);
+#if REC_OLD30 == 2
+    if (g_old30 || g_timingMetrics)
+        Log("pace30 summary core=%ld gap50=%lu/%lu gap100=%lu/%lu maxUs=%lu/%lu dsp12=%lu pair=%lu guard=%lu",
+            g_convCores[g_convActive], g_gap50[0], g_gap50[1], g_gap100[0], g_gap100[1], g_gapMax[0], g_gapMax[1],
+            g_dspHoles, g_pairs, g_guardSkips);
+    if (g_old30 || g_timingMetrics)
+        Log("pace30 timing firstUs=%lu/%lu gap65near5s=%lu/%lu maxPollUs=%lu atMs=%lu poll50=%lu lendTicks=%lu dspCatchup=%lu",
+            g_earlyGap[0], g_earlyGap[1], g_gapNear5[0], g_gapNear5[1], g_maxPollUs, g_pollAtMax, g_late50,
+            g_lendTicks, g_audioCatchups);
+#endif
+    Log("stop216 stopUs=%lu endUs=%lu drainMs=%lu footerUs=%lu trimUs=%lu closeUs=%lu renameUs=%lu slow80=%lu worstAtMs=%lu worstKB=%lu growAtMs=%lu early=%lu pairSlow=%u",
+        (u32)endUs, duration, g_hoTailMs, TicksToUs(afterEnd-beforeEnd), TicksToUs(afterTrim-beforeTrim),
+        TicksToUs(afterClose-afterTrim), TicksToUs(afterRename-afterClose), g_io.slow, g_io.worstAt,
+        g_io.worstKB, g_io.growAt, g_io.early, (unsigned)g_io.pairSlow);
+#if REC_OLD30 == 2
+    Log("capture218 bgrPair=%u slots=%lu/%lu peakBusy=%lu/%lu noSlot=%lu/%lu ring=%lu/%lu pace=%lu/%lu quiet=%lu",
+        (unsigned)g_bgrPair, slotsAtStop[0], slotsAtStop[1], g_maxBusy[0], g_maxBusy[1],
+        g_noSlotByScreen[0], g_noSlotByScreen[1], g_ringByScreen[0], g_ringByScreen[1],
+        g_paceSkips[0], g_paceSkips[1], g_quietCuts);
+    if (g_bottomDelta)
+        Log("delta219 samples=%lu first=%lu probes=%lu waitSpace=%lu waitCPU=%lu",
+            (u32)g_compact.samples, (u32)g_compact.first, (u32)g_compact.probes,
+            (u32)g_compact.waitKey, (u32)g_compact.waitBusy);
+    for (u32 i = 0; i < g_io.slow && i < 8; i++)
+        Log("sd219 atMs=%lu ms=%lu queuedKB=%lu/%lu", g_io.stalls[i].at, g_io.stalls[i].ms,
+            g_io.stalls[i].beforeKB, g_io.stalls[i].afterKB);
+    Log("pace219 quickRestore=%lu", g_quickRestore);
+    if (g_timingMetrics && g_cfg.audio)
+        Log("sound214 slow=%lu quick=%lu gaps20=%lu low=%lu maxUs=%lu endMs=%lu pollUs=%lu changes=%lu",
+            (u32)g_sound.slow, (u32)g_sound.quick, (u32)g_sound.holes, (u32)g_sound.nearSilent,
+            (u32)g_sound.peakGap, (u32)g_sound.peakAt, (u32)g_sound.peakPoll, (u32)g_sound.peakTicks);
+    if (g_mapPlay || g_idleProbe)
+        Log("budget214 map=%u idle=%u new=%u softSec=%lu hard=%lu held=%lu extra=%lu predicted=%lu backlog=%lu quiet=%lu probes=%lu input=%lu flat=%lu room=%lu pollMs=%lu pollKB=%lu",
+            (unsigned)g_mapPlay, (unsigned)g_idleProbe, (unsigned)g_idleFast,
+            (u32)g_budget.economy, (u32)g_budget.hard, (u32)g_budget.held, (u32)g_budget.debt,
+            (u32)g_budget.forecast, (u32)g_budget.backlog, (u32)g_budget.saves, (u32)g_budget.probes,
+            (u32)g_budget.wakes, g_solidFrames, g_extraRoom, g_slowPollAt, g_slowPollKB);
+    if (g_timingMetrics) Log("wake211 late2=%lu peakUs=%lu", g_wakeLate, g_wakePeak);
+    if ((g_bgrPair || g_smashPair) && g_bottomDelta) {
+        Log("play213 smash=%u ref=%lu guardSec=%lu first=%lu transitions=%lu cadence=%lu quiet=%lu pressure=%lu lateTake=%lu io=%lu",
+            (unsigned)g_smashPair, (u32)g_map.baseline, (u32)g_map.guarded, (u32)g_map.firstGuard,
+            (u32)g_map.transitions, (u32)g_map.cadence, (u32)g_map.quiet, (u32)g_map.pressure,
+            (u32)g_map.recovered, g_io.events);
+        Log("delta212 tries=%lu patches=%lu keys=%lu rejected=%lu savedKB=%llu packUs=%llu peakUs=%lu slow=%lu breaks=%lu",
+            (u32)g_delta.attempts, (u32)g_delta.patches, (u32)g_delta.keys, (u32)g_delta.rejected,
+            (u64)(g_delta.saved / KB), (u64)g_delta.totalUs, (u32)g_delta.peakUs, (u32)g_delta.slow,
+            (u32)g_delta.breaks);
+        for (u32 i = 0; i < g_lastGapN; ++i)
+            Log("gap212 endMs=%lu gapUs=%lu queuedKB=%lu bottomBytes=%lu",
+                g_lastGaps[i].at, g_lastGaps[i].gap, g_lastGaps[i].kb, g_lastGaps[i].cost);
+        Log("map211 ref=%lu guardSec=%lu forecast=%lu shifted=%lu earlyInfo=%lu events=%lu",
+            (u32)g_map.baseline, (u32)g_map.guarded, (u32)g_map.forecast, (u32)g_map.shifted,
+            g_io.earlyInfo, g_io.events);
+        Log("first20s211 delta=%lu initial=%lu motion=%lu tight=%lu busy=%lu other=%lu",
+            (u32)g_sparse.reasons[0], (u32)g_sparse.reasons[1], (u32)g_sparse.reasons[2],
+            (u32)g_sparse.reasons[3], (u32)g_sparse.reasons[4], (u32)g_sparse.reasons[5]);
+        Log("sparse211 activity=%lu/%lu/%lu/%lu runs=%lu sparse=%lu cols=%lu full=%lu oldUs=%lu/%lu newUs=%lu/%lu off=%u",
+            (u32)g_sparse.activity[0], (u32)g_sparse.activity[1], (u32)g_sparse.activity[2], (u32)g_sparse.activity[3],
+            (u32)g_sparse.runs, (u32)g_sparse.sparse, (u32)g_sparse.columns, (u32)g_sparse.full,
+            (u32)g_sparse.us[0], (u32)g_sparse.n[0], (u32)g_sparse.us[1], (u32)g_sparse.n[1], g_sparse.disabled);
+        /* Bounded output even on a persistently slow card. */
+        for (u32 i = 0; i < g_io.events && i < 64;) {
+            char line[128];
+            u32 n = 0;
+            do {
+                n += snprintf(line + n, sizeof(line) - n, " %c%lu+%lu", "WIL"[g_io.timeline[i].kind],
+                              g_io.timeline[i].at, g_io.timeline[i].ms);
+                ++i;
+            } while (n < sizeof(line) - 24 && i < g_io.events && i < 64);
+            Log("io211%s", line);
+        }
+    }
+    Log("queue217 dmaObservedUs=%lu/%lu readyUs=%lu/%lu ready50=%lu/%lu stale=%lu/%lu heldRef=%lu",
+        g_dmaPeak[0], g_dmaPeak[1], g_readyPeak[0], g_readyPeak[1], g_readySlow[0], g_readySlow[1],
+        g_stale[0], g_stale[1], g_refHeld);
+    Log("extent217 slow65=%lu nextMB=%lu", g_io.slowGrows, g_io.step);
+    for (u32 j = 0; j < g_io.slowGrows && j < 16; j++) {
+        const GrowSample *s = &g_io.samples[j];
+        Log("grow217 atMs=%lu ms=%lu addMB=%lu fillKB=%lu", s->at, s->ms, s->mb, s->kb);
+    }
+    Log("compact216 bottom=%u xr=%lu keys=%lu bytes=%lu switches=%lu misses=%lu cardSkips=%lu relief=%lu blockedMs=%lu audioPeak=%lu/%lu",
+        (unsigned)g_bottomDelta, g_compact.frames, g_compact.keys, (u32)g_compact.bytes, g_compact.switches,
+        g_compact.rejected, g_cardSkips, g_cardRelief, g_cardWorst, g_audioPeak, aq ? g_aqCap : 0ul);
+    for (u32 i = 0; i < 8 && g_windows[i].sec; ++i)
+        Log("dip212 end=%lu swaps=%lu wakeTotal=%lu endKB=%lu", g_windows[i].sec,
+            g_windows[i].swaps, g_windows[i].late, g_windows[i].fill);
+    for (u32 j = 0; j < g_sourceN; ++j) {
+        const SourceWindow prev = j ? g_source[j-1] : (SourceWindow){0};
+        const SourceWindow v = g_source[j];
+        Log("src219 end=%lu swaps=%lu gap50=%lu late12=%lu", (j+1u)*6u,
+            v.swaps-prev.swaps, v.gaps-prev.gaps, v.late-prev.late);
+    }
+    for (u32 j = 0; j < g_flowN; ++j) {
+        const FlowSample *v = &g_flow[j];
+        Log("flow216 ms=%lu swaps=%lu/%lu frames=%lu/%lu KB=%lu drops=%lu skipped=%lu peakKB=%lu",
+            v->ms, v->swaps[0], v->swaps[1], v->frames[0], v->frames[1], v->kb, v->drops, v->skipped, v->peak);
+    }
+#endif
+    Log("IO: spaceQueries=%lu spaceMaxUs=%lu recoveryMaxUs=%lu recoveryErrors=%lu logMaxUs=%lu reservedMB=%lu lowSpace=%u",
+        g_freeChecks, g_freeMaxUs, g_infoMaxUs, g_infoFailures, g_logMaxUs, (u32)(g_allocated / MB), (unsigned)g_sdStop);
     C420hBenchEnd(seconds);
     if (g_testVar)
         IdleProbe("recording ends");
-    Log("recording saved: %s, %lu s, %llu KB, frames %lu + %lu, dropped %lu, throttled %lu, ring max %lu KB, "
+    Log("recording %s: %s, %lu s, %llu KB, frames %lu + %lu, dropped %lu, throttled %lu, ring max %lu KB, "
         "file grown %lu times (max %lu ms), audio frames %lu (ring full %lu, queue full %lu, still-writing polls %lu, both-changed %lu, poll gap max %lu us, gaps > 4 ms %lu), "
         "DSP snapshots %lu, DSP off polls %lu, DSP cache rc %08lX, write rc %08lX, rename rc %08lX, reason: %s",
-        name, seconds, g_written / KB, g_shared.framesTop, g_shared.framesBot, g_dropped, g_throttled,
+        skipped ? "not kept (skip_short)" : g_savedOk ? "saved" : "failed", name, seconds, g_written / KB, g_shared.framesTop, g_shared.framesBot, g_dropped, g_throttled,
         g_ringMax / KB, g_growCount, g_growMaxMs, g_audioFrames, g_audioDropped, g_audioQueueFull, g_audioUnstable, g_audioBoth, g_audioMaxGapUs, g_audioGapsOver4ms,
         g_dspSnaps, g_dspOffPolls, (u32)g_dspCacheRc, (u32)g_writeRc, (u32)rn, why);
     if (g_cfg.audio)
         Log("audio: DSP counters %04X/%04X -> %04X/%04X, changed in %lu polls; no new frame for 1 s (silence or a stall) %lu times, the last "
             "frame %lu ms before the end; DSP state while off: last %02X, any %02X",
             g_dspCntFirst[0], g_dspCntFirst[1], g_dspCntPrev[0], g_dspCntPrev[1], g_dspCntChanges, g_audioStalls,
-            g_audioLastFrameTick ? (u32)(TicksToUs64(Ticks() - g_audioLastFrameTick) / 1000u) : 0, g_dspOffLast, g_dspOffOr);
+            g_audioLastFrameTick && TicksToUs64(g_audioLastFrameTick - g_recStartTick) < endUs ?
+                (u32)((endUs - TicksToUs64(g_audioLastFrameTick - g_recStartTick)) / 1000u) : 0, g_dspOffLast, g_dspOffOr);
     {
         /* the card's speed while it wrote (throttling means it was slower than the video) */
         const u64 us = g_writeTicks / (SYSCLOCK_ARM11 / 1000000u);
@@ -664,12 +867,14 @@ static void StopRecording(const char *why, bool releaseFirst)
     LogDrops();
     Log("battery %u%% -> %u%% (%lu -> %lu mV%s) in %lu s", g_batStart.pct, batEnd.pct, g_batStart.mv, batEnd.mv,
         g_batStart.charger || batEnd.charger ? ", ON THE CHARGER" : "", seconds);
-    LogMemory("recording stopped");
     CoresFlush();
     CpuBoost(false);
     SetBoost(false, "recording stopped");
-    snprintf((char *)g_shared.lastFile, sizeof(g_shared.lastFile), "%s", name);
-    g_shared.files++;
+    if (g_savedOk)
+    {
+        snprintf((char *)g_shared.lastFile, sizeof(g_shared.lastFile), "%s", name);
+        g_shared.files++;
+    }
     if (R_FAILED(g_writeRc) || R_FAILED(rn))
         g_shared.lastError = R_FAILED(g_writeRc) ? g_writeRc : rn;
 
@@ -684,9 +889,22 @@ static void StopRecording(const char *why, bool releaseFirst)
     g_shared.state = REC_STATE_IDLE;
     if (R_FAILED(g_shared.lastError))
         LED_SIGNAL(LED_EV_ERROR);
+    else if (skipped)
+    {
+        g_ledSeqLen = 0;
+        LedOff();   /* no "saved" light: it just goes out */
+    }
     else
         LED_SIGNAL(LED_EV_SAVED);
-    PrepareNext();
+    Log(REC_OLD30 == 2 ? "stop: %llu ms to idle, next file via app" :
+        "stop: %llu ms to idle, next file deferred 60 s", (TicksToUs64(Ticks() - g_recStartTick) - endUs) / 1000u);
+    g_logHold = holdWas;
+    if (!holdWas) LogFlush();
+    /* Do not race a return to HOME or the post-recording control sample.
+       A manual restart can still make its own file immediately. */
+    g_nextAfter = Ticks() + 60ull * SYSCLOCK_ARM11;
+    if (g_savedOk || skipped)
+        PrepareNext();
 }
 
 /* The app says why a recording stopped when it is opened next (recorder_take_system_stop). */

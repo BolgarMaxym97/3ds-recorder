@@ -12,6 +12,10 @@ tools/dkp.sh sysmod make          # sysmod/rec3ds.cxi
 tools/dkp.sh app make cia         # app/3ds-recorder.cia and .3dsx
 ```
 
+The standard build has the paced capture, the space kept ready on the SD card and the rest of the 2.2 pipeline
+(`REC_RC=1`, the default in `sysmod/Makefile`). `tools/dkp.sh sysmod make REC_RC=0` builds the older pipeline, only to
+compare the two.
+
 | Folder | What |
 |---|---|
 | `sysmod/` | the recorder: reads the screens and the sound, compresses them (XR32, lossless; C420 for pictures in motion) and writes `.r3d` |

@@ -54,6 +54,7 @@ static volatile bool g_powerOffQuiet;
 /* A recording taking over from the replay buffer (RecFromReplay): its lines stay in memory as during
    a capture (each one written straight costs ~20 ms of the gap between the clip and the recording) */
 static bool g_logHold;
+static volatile bool g_homeLogHold; /* batch idle lines during HOME transitions */
 
 static void LogWrite(const char *text, u32 len)
 {
@@ -113,7 +114,7 @@ static void Log(const char *fmt, ...)
             g_logLen += (u32)n;
         }
     }
-    else if ((g_recording || g_logHold) && g_logLockOk && g_logLen + (u32)n <= LOG_BUF)
+    else if ((g_recording || g_logHold || g_homeLogHold) && g_logLockOk && g_logLen + (u32)n <= LOG_BUF)
     {
         memcpy(g_logBuf + g_logLen, g_logLine, (size_t)n);
         g_logLen += (u32)n;

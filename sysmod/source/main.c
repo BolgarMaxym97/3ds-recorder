@@ -32,9 +32,13 @@
 #include "huff.h"
 #include "convert.h"
 #include "r3d_format.h"
+#include "r3d_games.h"
 #include "shared.h"
+#include "home_idle.h"
 #include "autostart.h"
 #include "front.h"
+#include "write_check.h"
+#include "old30.h"
 #include "plgring.h"
 #include "appletguard.h"
 #include "ledcfg.h"
@@ -118,6 +122,7 @@ static inline u64 ReplayBytesFor(u32 sec)
 #define REPLAY_BYTES    ReplayBytesFor(g_replaySecNow)
 #define REPLAY_DATA_OFF BLOCK          /* the ring's data starts a write block into the file */
 #define REPLAY_CLIP_US  ((u64)g_replaySecNow * 1000000ull)
+#define PROGRAM_LOG_US  3000000ull     /* a started program is looked at this long after pm said so */
 #define REPLAY_RETRY_US 3000000ull     /* between tries to start the buffer */
 #define REPLAY_BEAT_US  4000000ull     /* the app's beat older than this: the app is off the screen */
 #define MAX_REC_US      3600000000ull  /* a recording goes on in a new file after an hour: timeUs (32 bits) wraps at 71.6 min */
@@ -217,6 +222,7 @@ typedef struct {
     u16 audioPollUs;    /* audio_poll_us=N (a test, not in the app): the audio thread's period, 500-5000; 0 default */
     s8 o3dsCore;        /* o3ds_core=0 or 1 (a test, not in the app): the Old 3DS converter always on that core; -1 auto */
     s32 axiQos;         /* axi_qos=<hex> (a test, not in the app): GSPGPU SetAxiConfigQoSMode at a recording's start; -1 none */
+    bool old30;         /* old30=off restores the previous scheduler in the trial build */
     bool o3dsDual;      /* o3ds_dual=on (a test, not in the app): both converters at once on an Old 3DS. Off:
                            MK7 29.6 / 28.3 fps on one (the game's core, .cores), 29.4 / 21.9 on both (2026-12-01) */
     u32 sdLimitKb;   /* sd_limit_kb=N (not in the app, a test): the card takes at most N KB/s, as a slow one would */
@@ -235,6 +241,9 @@ typedef struct {
     bool appMemFix;
     /* ctrpf_capture=off (not in the app): no frames from a CTRPluginFramework menu (CtrpfDma) */
     bool ctrpf;
+    /* zlzr_in_games=off (not in the app): ir:rst is not started again in a game that stopped it, ZL /
+       ZR then work only where it runs already (IrrstKeepAlive); for a game that takes it badly */
+    bool zlzrInGames;
     bool abTest;     /* ab_test=on: each recording takes the next AB_* variant (not in the app) */
     bool replay;     /* replay=on: the replay buffer runs whenever nothing else is recorded */
     u32 saveKey;     /* replay_hotkey: KEY_* mask that saves the buffer's last 30 s as a clip */
@@ -247,9 +256,10 @@ typedef struct {
     bool shotTop, shotBottom;   /* screenshot_screens: both (the default), top or bottom */
     bool recFromReplay;   /* rec_from_replay=on (2.1, off by default): the record hotkey while the replay buffer
                              runs keeps its last replay_sec as the recording's start (RecFromReplay) */
+    bool skipShort;       /* skip_short=on (off by default): a recording stopped with the hotkey within 3 s is not kept */
 } Config;
 
-static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
+static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launchHold = -1, .appMemFix = true, .ctrpf = true, .zlzrInGames = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
                         .mic = false, .micGain = MIC_GAIN_DEFAULT,
                         .audioDebug = false, .maxFileMb = REC_MAX_FILE_MB, .huff = false, .intra = false, .lossless = false, .c420 = -1, .codecArm = -1, .bench = false, .n3dsBoost = true, .abTest = false,
                         .replay = false, .saveKey = KEY_X | KEY_SELECT, .inputs = true, .replaySec = 30, .mainBottom = false,
@@ -273,7 +283,7 @@ static const char *ScreensName(void)
 
 volatile RecShared g_shared __attribute__((aligned(0x1000), used)) = {
     REC_SHARED_MAGIC, REC_SHARED_VERSION, REC_STATE_STARTING, REC_CMD_NONE,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF, 0, { 0 }, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 0 }, 0, { 0 }, 0, 0, 0, 0, { 0 }, REC_AUTO_OFF, 0, { 0 }, 0, 0, 0, 0, 0, 0,
 };
 
 /* ------------------------------------------------------------------ init */
@@ -348,6 +358,7 @@ void __ctru_exit(int rc)
 #include "parts/config.c"
 #include "parts/bigmem.c"
 #include "parts/rec_state.c"
+#include "reserve.h"
 #include "parts/files.c"
 #include "parts/writer.c"
 #include "parts/encode.c"
@@ -364,14 +375,26 @@ void __ctru_exit(int rc)
 #include "parts/mic.c"
 #include "parts/recovery.c"
 #include "parts/plugmem.c"
+#if REC_OLD30 == 2
+#include "parts/reserve.c"
+#endif
 #include "parts/record_start.c"
 #include "parts/record_stop.c"
 #include "parts/loop_helpers.c"
+#if REC_OLD30 == 2
+#include "pace30_idle.h"
+#include "parts/bank.c"
+#include "parts/home_idle.c"
+static bool g_litePost;
+#endif
 
 int main(void)
 {
     svcGetProcessId(&g_ownPid, CUR_PROCESS_HANDLE);
     LightEvent_Init(&g_convEvent, RESET_ONESHOT);
+#if REC_OLD30 == 2
+    LightEvent_Init(&g_writerEvent, RESET_ONESHOT);
+#endif
     LightEvent_Init(&g_packEvent, RESET_ONESHOT);
     LightLock_Init(&g_claimLock);
     LightLock_Init(&g_dropLock);
@@ -541,12 +564,21 @@ int main(void)
     const bool resumeInGame = AfterReboot();
     RecoverCutOff();   /* before PrepareNext: it deletes NEXT_FS */
     for (u32 i = 0; i < 2 && g_cfg.replay && g_sd; i++)   /* before PrepareNext: it leaves room for missing ones */
-        g_rpReady[i] = ReplayFileWhole(i);
+        g_rpReady[i] = ReplayFileWhole(i, REPLAY_FILE_BYTES);
     if (!g_cfg.replay && g_sd)   /* off (the app turns it off after a power-on): the card gets its 512 MB back */
         ReplayRemoveFiles();
     g_shared.state = REC_STATE_IDLE;
     LED_SIGNAL(LED_EV_READY);
-    PrepareNext();
+    if (g_plgTid && !g_recoveryPending && g_sd) {
+        u64 bytes = 0;
+        g_prepFile = TakeLeftFile(&bytes);
+        if (g_prepFile) {
+            g_prepReached = bytes;
+            Log("inherited prepared recording file %llu MB", bytes / MB);
+        }
+    }
+    if (!g_prepFile)
+        PrepareNext();
 
     /* Power-off and reboot (leaving System Settings reboots the console, O3DS 2026-11-07): ptm
        announces it (0x108), then pm asks every process to end (0x100) and kills it a moment later.
@@ -603,7 +635,7 @@ int main(void)
     u32 lastPlg = 0;
     bool reloadPending = false;
     int ledPreview = -1;   /* LED Studio's Preview waits for the reload of its settings */
-    u64 lastSdCheck = 0;
+    u64 lastHomeEvent = 0;
     u64 startedLogAt = 0;    /* an application started: its log line is due at this tick */
     u64 appMemFixAt = 0, appMemFixFrom = 0;   /* AppMemFix is due (an application ended with the limit low) */
     for (;;)
@@ -612,6 +644,9 @@ int main(void)
         u32 nid = 0;
         if (notif && svcWaitSynchronization(notif, 0) == 0 && R_FAILED(srvReceiveNotification(&nid)))
             nid = 0;
+#if REC_OLD30 == 2
+        HomeEvent(nid);
+#endif
         const bool appOnScreen = AppOnScreen();
         if (g_bootTry && Ticks() - g_startTick > BOOT_OK_US * (SYSCLOCK_ARM11 / 1000000u) && Ticks() - lastUpCheck > SYSCLOCK_ARM11)
         {
@@ -648,7 +683,20 @@ int main(void)
             g_frontPid = ApplicationPid();
             front_note(&g_front, g_frontPid, lastAppCheck);
         }
-        ReplayPrepare();
+#if REC_OLD30 == 2
+        /* Only the recorder's live idle UI may borrow the launch quiet
+           window. A HOME notification revokes panelMs immediately. */
+        g_rpPanel = appOnScreen && PanelFresh() && !g_prepThread && !g_recording &&
+            !g_recoveryPending && !g_powerOffQuiet && !g_shutdownSeen && !lidClosed &&
+            !lidResume && !homeResume && !g_inPlg && !home_interrupt(nid);
+        if (g_cfg.replay && !g_frontPid && !g_recording)
+            CardQuietFor(2000000ull);
+#endif
+        /* StopFileWork joined the allocator on lid close. Keep it off
+           the card until ResumeStart has acquired the recording file.
+           Active recordings already prevent new Replay preparation. */
+        if (!lidResume && !homeResume)
+            ReplayPrepare();
         if (ProcessWatch())
             AppletGuardStep(lidClosed);
         if (g_recording)
@@ -699,6 +747,14 @@ int main(void)
            (2 while our launcher plugin is swapped out for HOME, 1 again in the game). */
         if (nid == 0x204)
         {
+            lastHomeEvent = Ticks();
+#if REC_OLD30 == 2
+            /* Keep the clip hotkey and audio alive through the HOME
+               transition without capturing every animated banner. */
+            if (g_recording && g_replay)
+                g_guard216.homeUntil = lastHomeEvent + 2ull * SYSCLOCK_ARM11;
+#endif
+            CardQuietFor(CARD_QUIET_US); /* before any logging or FS operation */
             if (!g_recording && (g_shot.own[0] || g_shot.own[1]))   /* HOME Menu wants memory: an idle screenshot's goes now */
                 ShotTick(SHOT_ABORT);
             /* what runs at that moment: HOME in a replay buffer hung the console twice (N2DS XL and
@@ -707,12 +763,13 @@ int main(void)
                process changes its memory panicked the kernel twice (pc FFF1C1D8 lr FFF14754: the
                applet guard's polling in 0.12, this module's restart by the 1.5.0 update, 2026-11-21),
                and HOME Menu takes its memory right now. */
-            Log("HOME pressed: SYSTEM free %lu KB; %s%s%s, applet guard %d%s",
+            Log("HOME pressed: SYSTEM free %lu KB; %s%s%s, applet guard %d%s, growing=%lu prepMB=%lu",
                 osGetMemRegionFree(MEMREGION_SYSTEM) / KB,
                 g_recording ? g_replay ? "the replay buffer runs" : "a recording runs" : "not recording",
                 g_recording && g_lite ? " (light profile)" : "", g_recording && g_inPlg ? " (in the plugin's memory)" : "",
                 (int)g_guard.st,
-                g_recording && g_lite && !g_inPlg && !ag_lite(&g_guard) ? "; the recording is saved to give HOME Menu its memory" : "");
+                g_recording && g_lite && !g_inPlg && !ag_lite(&g_guard) ? "; the recording is saved to give HOME Menu its memory" : "",
+                g_growing, (u32)(g_prepReached / MB));
             /* not a light recording next to an applet (appletguard.h): that one is the guard's.
                A light replay buffer (no-plugin list) ends as well and starts again in the game. */
             if (g_recording && g_lite && !g_inPlg && !ag_lite(&g_guard))
@@ -764,6 +821,7 @@ int main(void)
                 if (plg == 1 && !g_plgTid && OS_KernelConfig->app_memtype != 0 && OS_KernelConfig->app_memtype < 6)
                     Log("launcher plugin: not ours (no launcher order for this game): another plugin from "
                         "/luma/plugins is in the game; Rosalina's Plugin Loader off frees its memory");
+                const u32 plgWas = lastPlg;
                 lastPlg = plg;
                 g_plgNoGood = false;
                 if (plg == 1)
@@ -777,6 +835,8 @@ int main(void)
                     lidResume = true;
                     resumeAt = Ticks() + SYSCLOCK_ARM11 * 2;
                 }
+                if (plg == 1 && plgWas == 2 && lidResume && resumeAt)   /* it waited in HOME (LauncherAway): the game draws first */
+                    resumeAt = Ticks() + SYSCLOCK_ARM11;
                 if (homeResume && plg == 2)
                     homeSeen = true;
                 if (homeResume && homeSeen && plg == 1)   /* back in the game: new file in 1 s */
@@ -784,6 +844,11 @@ int main(void)
                 if (plg == 3 || plg == 0)   /* the game closes: Rosalina frees the plugin's memory after it */
                 {
                     homeResume = false;
+                    if (plgWas == 2)   /* closed from HOME: the recording that waited for the game does not go on */
+                    {
+                        lidResume = false;
+                        resumeAt = 0;
+                    }
                     PluginTryEnd("closes normally");
                     if (g_recording && g_inPlg)
                     {
@@ -825,7 +890,9 @@ int main(void)
                     homeResume = false;
             }
         }
-        if (lidResume && resumeAt && !lidClosed && Ticks() >= resumeAt)
+        /* the lid opened with HOME Menu in front of an extended-memory game: its memory is there again
+           only in the game, so the recording waits for it */
+        if (lidResume && resumeAt && !lidClosed && Ticks() >= resumeAt && !LauncherAway())
         {
             lidResume = false;
             resumeAt = 0;
@@ -837,7 +904,7 @@ int main(void)
         if (nid == 0x10C)   /* its process is looked at a moment later: nothing of ours in its first instant */
         {
             front_started(&g_front, Ticks());
-            startedLogAt = Ticks() + 3ull * SYSCLOCK_ARM11;
+            startedLogAt = Ticks() + PROGRAM_LOG_US * (SYSCLOCK_ARM11 / 1000000u);
         }
         else if (nid == 0x202 || nid == 0x203 || nid == 0x20C || (nid >= 0x110 && nid <= 0x113))
         {
@@ -845,6 +912,11 @@ int main(void)
                 nid == 0x202 ? "POWER pressed" : nid == 0x203 ? "POWER held (forced power-off)" :
                 nid == 0x20C ? "fatal hardware condition (mcu)" : "an application has ended",
                 g_recording ? g_replay ? "the replay buffer runs" : "a recording runs" : "not recording");
+            if (nid >= 0x110 && nid <= 0x113 && lastHomeEvent)
+            {
+                Log("HOME to application end %llu ms, growing=%lu", TicksToUs64(Ticks()-lastHomeEvent)/1000u, g_growing);
+                lastHomeEvent = 0;
+            }
             if (nid >= 0x110 && nid <= 0x113)
                 g_rpHold = false;   /* the buffer's files are made again (TakeReplayFile) */
             /* pm puts the application memory limit back when the application ends (front.h
@@ -935,6 +1007,7 @@ int main(void)
             LoadConfig();
             if (g_cfg.replaySec != replaySecWas)   /* another length: files of the new size (ReplayPrepare) */
             {
+                ReplayStopWorker();
                 g_rpReady[0] = g_rpReady[1] = false;
                 Log("replay length %lu s -> %lu s: files of %llu MB", replaySecWas, g_cfg.replaySec,
                     ReplayBytesFor(g_cfg.replaySec) / MB);
@@ -958,6 +1031,19 @@ int main(void)
             ledPreview = -1;
         }
 
+#if REC_OLD30 == 2
+        const bool panelBlocked = home_interrupt(nid) || lidClosed || g_shutdownSeen ||
+            cmd == REC_CMD_EXIT || cmd == REC_CMD_RELOAD || lidResume || homeResume || g_powerOffQuiet;
+        PanelJob(cmd == REC_CMD_PREPARE, panelBlocked);
+        PanelAuto(appOnScreen, panelBlocked || cmd || g_inPlg, cmd == REC_CMD_PREPARE, g_isNew3ds);
+        if (g_homeStart && (lidClosed || g_shutdownSeen || cmd == REC_CMD_EXIT))
+            HomeEnd();
+        /* HOME can leave the PID and title unchanged. A pending timer
+           must never start a recording over the menu. */
+        if (g_idleTest.start && (home_interrupt(nid) || lidClosed || g_shutdownSeen ||
+                                 appOnScreen || g_recording || cmd || g_cfg.replay))
+            g_idleTest.start = 0;
+#endif
         if (lidClosed && !g_recording)   /* asleep: no LED, no buttons, no screens until the lid opens */
         {
             ShotTick(SHOT_POLL);   /* (a screenshot written as the lid closed gives its memory back)*/
@@ -972,7 +1058,12 @@ int main(void)
             InputPoll();
         bool toggle = false;
         IrrstTick();
-        const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys();
+        const bool irQuiet = g_lidShut || g_shutdownSeen || g_appletUp || appOnScreen ||
+            (lastHomeEvent && Ticks() - lastHomeEvent < 3ull * SYSCLOCK_ARM11);
+        const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys(irQuiet);
+#if REC_OLD30 == 2
+        HomeTick(pad, g_recording || nid == 0x10c || cmd || (pad & g_cfg.hotkey) == g_cfg.hotkey);
+#endif
         if ((pad & g_cfg.hotkey) == g_cfg.hotkey)
         {
             toggle = !comboHeld;
@@ -1060,11 +1151,15 @@ int main(void)
                 else if (toggle || cmd == REC_CMD_START)
                 {
                     const bool replayNormal = !g_lite;   /* the buffer had its memory: the recording should too */
+                    __atomic_store_n(&g_clipSwitch, true, __ATOMIC_RELEASE);
                     StopRecording("a recording starts", false);
                     if (replayNormal)
                         WaitMemoryBack();
                     if (!StartRecording())
                         LED_SIGNAL(LED_EV_ERROR);
+                    else
+                        g_ownStart = true;
+                    __atomic_store_n(&g_clipSwitch, false, __ATOMIC_RELEASE);
                 }
                 else if (save || cmd == REC_CMD_SAVE_CLIP)
                 {
@@ -1094,9 +1189,13 @@ int main(void)
                 }
                 else
                     noAppSince = 0;
+#if REC_OLD30 == 2
+                if (g_recording && g_replay) g_pollRequested = sleepUs;
+#endif
                 svcSleepThread((u64)(g_recording ? sleepUs : POLL_REC_US) * 1000ull);
                 continue;
             }
+            SpaceTick();
             const char *why = NULL;
             bool goOn = false;   /* the file is full: save it and go on in a new one */
             if (toggle || cmd == REC_CMD_STOP)
@@ -1109,30 +1208,108 @@ int main(void)
             }
             else if (R_FAILED(g_writeRc))
                 why = "SD write error";
-            else if (now - lastSdCheck > 5ull * SYSCLOCK_ARM11)
-            {
-                lastSdCheck = now;
-                g_shared.sdFreeMb = SdFreeMb();
-                if (g_written + 2 * CHUNK_ALLOC >= g_allocated && g_shared.sdFreeMb < MIN_SD_FREE_MB)
-                    why = "SD card full";
-            }
+            else if (g_sdStop)
+                why = "SD reserve reached";
+#if REC_OLD30 == 2
+            const bool post = toggle && ((g_compare && g_trialComplete) || g_litePost) &&
+                              !g_cfg.replay && !g_shutdownSeen;
+            if (why) g_litePost = false;
+#endif
+            g_hotkeyStop = toggle;
             if (why)
                 StopRecording(why, false);
-            if (goOn && !StartRecording()) /* ~1-2 s between the two files */
+            g_hotkeyStop = false;
+#if REC_OLD30 == 2
+            if (post && g_savedOk && !lidClosed && !home_interrupt(nid))
+                IdleBegin(true, ApplicationPid(), ApplicationTid());
+#endif
+            if (goOn && g_savedOk && LauncherAway())   /* the file got full in HOME: a new one, not joined, in the game */
+            {
+                g_pauseRoot[0] = 0;
+                lidResume = true;
+                resumeAt = Ticks();
+            }
+            else if (goOn && g_savedOk && !StartRecording()) /* ~1-2 s between the two files */
                 LED_SIGNAL(LED_EV_ERROR);
             if (cmd == REC_CMD_EXIT)
                 break;
             /* the pad, notifications and the lid are read here too: at most 20 ms late */
+#if REC_OLD30 == 2
+            if (g_recording && g_timingMetrics) {
+                g_pollRequested = sleepUs;
+                g_sleepStart = Ticks();
+            }
+#endif
             svcSleepThread((u64)(g_recording ? sleepUs : POLL_REC_US) * 1000ull);
+#if REC_OLD30 == 2
+            if (g_sleepStart) {
+                const u32 actual = TicksToUs(Ticks() - g_sleepStart);
+                const u32 late = actual > g_pollRequested ? actual - g_pollRequested : 0;
+                g_wakeLate += late >= 2000;
+                if (late > g_wakePeak) g_wakePeak = late;
+                g_sleepStart = 0;
+            }
+#endif
             continue;
         }
 
         if (cmd == REC_CMD_EXIT)
             break;
+#if REC_OLD30 == 2
+        bool measured = false;
+        if (g_idleTest.start && toggle)
+        {
+            if (!g_idleTest.after) toggle = false; /* second press cancels the pending start */
+            g_idleTest.start = 0;
+        }
+        else if (g_idleTest.start)
+        {
+            if (!IdleFinished())
+            {
+                svcSleepThread(POLL_REC_US * 1000ull);
+                continue;
+            }
+            const bool before = !g_idleTest.after;
+            const u32 pid = ApplicationPid();
+            if (!before && (!pid || pid != g_idleTest.pid || ApplicationTid() != g_idleTest.title))
+                Log("pace30 after invalid: process changed");
+            measured = IdleTakeStart(pid, before ? ApplicationTid() : 0);
+            if (before && !measured)
+            {
+                Log("pace30 start cancelled: process changed or timeout (pid %lu -> %lu)", g_idleTest.pid, pid);
+                LED_SIGNAL(LED_EV_ERROR);
+            }
+            toggle = measured;
+        }
+        if (!REC_RC && toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen &&
+            old30_enabled(g_cfg.old30, g_isNew3ds || IsNew3ds(), g_cfg.replay, !g_cfg.lossless, g_cfg.fps) &&
+            !g_cfg.abTest && !g_cfg.audioDebug && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0 && g_cfg.c420 != 0 &&
+            g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && g_convCount == 2)
+        {
+            const u64 tid = ApplicationTid();
+            const u32 pid = ApplicationPid();
+            const bool extended = g_plgTid && (u32)tid == g_plgTid && pid &&
+                (tid == 0x00040000001B5100ull || tid == 0x00040000000EE000ull);
+            if ((!g_trialComplete && tid == 0x0004000000030700ull) || extended ||
+                (pid && tid == 0x000400000005EE00ull && !g_cfg.mainBottom && g_cfg.c420 < 0)) {
+                LED_SIGNAL(LED_EV_READY);
+                IdleBegin(false, pid, tid);
+                continue;
+            }
+        }
+        if (!measured) g_refHz = 0;
+        g_manualRace = measured && g_idleTest.title != 0x000400000005EE00ull;
+#endif
         if ((toggle || cmd == REC_CMD_START) && !g_shutdownSeen && !lidClosed)
         {
             if (!StartRecording())
                 LED_SIGNAL(LED_EV_ERROR);
+            else
+                g_ownStart = true;
+#if REC_OLD30 == 2
+            g_litePost = measured && g_recording && (g_inPlg || g_idleProbe) && !g_replay;
+            g_manualRace = false;
+#endif
             continue;
         }
         /* The clip hotkey with no replay buffer running (Replay off, HOME Menu alone, a game's first
@@ -1154,7 +1331,7 @@ int main(void)
            is nearly empty (PrepMain). */
         if (g_cfg.replay && !g_replayFailed && !g_shutdownSeen && !lidClosed && !lidResume && !homeResume && !appOnScreen &&
             g_frontPid && !ag_lite(&g_guard) &&
-            !FrontQuiet() && Ticks() >= replayAt && (!g_prepThread || g_prepDone || g_prepPaused))
+            !FrontQuiet() && !ReplayFilesSoon() && Ticks() >= replayAt && (!g_prepThread || g_prepDone || g_prepPaused))
         {
             noAppSince = 0;
             if (StartRecordingAs(true))
@@ -1163,7 +1340,18 @@ int main(void)
                 g_shared.replayError = REC_REPLAY_NO_SPACE;
             replayAt = Ticks() + REPLAY_RETRY_US * (SYSCLOCK_ARM11 / 1000000u);
         }
-        svcSleepThread(POLL_IDLE_US * 1000ull);
+#if REC_OLD30 == 2
+        /* Keep the 50 ms idle loop cadence. Between rounds only read
+           the display and D-pad, without extra IPC, FS or process scans. */
+        if (g_homeStart) {
+            for (int i = 0; i < 5; ++i) {
+                svcSleepThread(10000ull * 1000);
+                if (i < 4 && g_homeStart)
+                    HomeTick(~REG32(PAD_VA) & 0xfffu, false);
+            }
+        } else
+#endif
+            svcSleepThread(POLL_IDLE_US * 1000ull);
     }
 
     ShotTick(SHOT_ABORT);   /* no screenshot half written at the exit */
@@ -1174,14 +1362,22 @@ int main(void)
     }
     BootTryDone(NULL);
     /* exit (uninstall / update from the app): nothing may stay behind */
+    bool inherited = false;
     if (g_prepThread || g_prepFile)
     {
         const Handle h = TakePrepared();
-        if (h)
-            FSFILE_Close(h);
+        if (h) {
+            const Result closed = FSFILE_Close(h);
+            inherited = systemEnd && !g_powerOffSeen && g_order.tid && !g_order.skip &&
+                        g_order.done && R_SUCCEEDED(g_order.rc) && R_SUCCEEDED(closed) &&
+                        reserve_partial(g_prepReached, REC_OLD30 == 2 && !g_cfg.replay);
+        }
     }
-    FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));
-    FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, INFO_FS));
+    if (!g_recoveryPending) {
+        if (!inherited)
+            FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, INFO_FS));
+    }
     if (!systemEnd)   /* a power-off keeps them for the next start; an uninstall or update does not */
         ReplayRemoveFiles();
     LedOff();

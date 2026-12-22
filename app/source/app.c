@@ -1,5 +1,6 @@
 /* The app's frame: SD info thread, toasts, navigation, start-up and exit, the worker thread, input routing and drawing per screen. */
 #include "app_int.h"
+#include <errno.h>
 
 /* ------------------------------------------------------------------ state */
 
@@ -142,12 +143,30 @@ RecStatus g_tourSt;
 /* Module state now; with files, also asks the info thread for a fresh SD snapshot. */
 void refresh(App *a, bool files)
 {
-    recorder_poll(&a->st);   /* also tells the module the app is on the screen */
+    const bool prepPage = a->screen == SCR_PANEL ||
+        (a->screen == SCR_SETGROUP && (a->setGroup == GRP_ADVANCED ||
+         (a->setGroup == GRP_REPLAY && a->cfg.replay)));
+    recorder_poll(&a->st, prepPage && !a->quit && !a->pending);   /* also tells the module the app is on the screen */
 #ifdef UI_TOUR
     if (g_tourFake)
         a->st = g_tourSt;
 #endif
     autostart_tick(a);
+    /* Recording errors survive returning to HOME. Report the last SD
+       failure once, even if the user only opens the app after the stop. */
+    static Result notified;
+    if (a->st.readable && a->cfg.guideSeen && a->st.lastError != notified) {
+        notified = a->st.lastError;
+        if (R_FAILED(notified) && (u32)notified != 0xE0000002u && (u32)notified != 0xE0000004u &&
+            (u32)notified != 0xE0000017u) { /* (17: no picture came, nothing wrong with the card) */
+            char msg[256];
+            if ((u32)notified == 0xE0000018u) /* CUT_KEPT_RC (sysmod recovery.c) */
+                snprintf(msg, sizeof(msg), "%s", T(S_MSG_CUT_KEPT));
+            else
+                snprintf(msg, sizeof(msg), T(S_SDT_FAIL), (unsigned long)notified);
+            say_important(a, msg);
+        }
+    }
     if (a->st.replayOn && (a->st.replayError == REC_REPLAY_NO_SPACE || a->st.replayError == REC_REPLAY_WRITE_ERROR) &&
         !a->replayWarned) {
         a->replayWarned = true;
@@ -392,8 +411,34 @@ void app_init(App *a, const char *selfPath)
         go(a, next, 0);
 }
 
+static Thread g_worker;
+static bool g_workOk;
+static char videoKey[24], videoValue[24];
+
+/* Only settings with no immediate side effects. The screen keeps drawing
+   until the worker has persisted the value, then reloads the module. */
+void save_video_setting(App *a, const char *key, const char *value)
+{
+    app_log("setting: %s=%s (worker)", key, value);
+    snprintf(videoKey, sizeof(videoKey), "%s", key);
+    snprintf(videoValue, sizeof(videoValue), "%s", value);
+    a->pending = ACT_CONFIG;
+    a->busy = T(S_STATE_SAVING);
+}
+
 void app_exit(App *a)
 {
+    if (a->pending == ACT_CONFIG) {
+        if (g_worker) {
+            threadJoin(g_worker, U64_MAX);
+            threadFree(g_worker);
+            g_worker = NULL;
+        } else
+            g_workOk = config_set(videoKey, videoValue);
+        if (g_workOk)
+            recorder_command(REC_CMD_RELOAD);
+        a->pending = ACT_NONE;
+    }
     led_flush(a);
     if (a->screen == SCR_PHONE)
         server_stop();
@@ -419,18 +464,20 @@ void app_exit(App *a)
 /* Blocking actions (install + start the module, stop it: up to 15 s while a recording is saved,
    uninstall) run on a worker thread, so the screens keep drawing and the spinner turns. The UI
    only waits for it; it reads no module state meanwhile. */
-static Thread g_worker;
 static volatile bool g_workDone;
 static int g_workAct;
 static Result g_workRc;
 static const char *g_workStep;
-static bool g_workOk;
 static const App *g_workApp;
 
 static void worker_main(void *arg)
 {
     (void)arg;
-    if (g_workAct == ACT_START)
+    if (g_workAct == ACT_CONFIG) {
+        errno = 0;
+        g_workOk = config_set(videoKey, videoValue);
+        g_workRc = g_workOk ? 0 : (Result)(errno ? errno : EIO);
+    } else if (g_workAct == ACT_START)
         g_workRc = recorder_install_and_start(&g_workStep);
     else if (g_workAct == ACT_STOP)
         g_workOk = recorder_stop();
@@ -476,7 +523,15 @@ static bool run_pending(App *a)
     a->busy = NULL;
     char buf[512];   /* the longest message (S_MSG_START_NAND_LUMA, Ukrainian) is ~370 bytes */
     app_log("action %d done: rc %08lX, ok %d, step '%s'", act, (unsigned long)g_workRc, g_workOk, g_workStep);
-    if (act == ACT_START) {
+    if (act == ACT_CONFIG) {
+        if (g_workOk) {
+            app_config_load(a);
+            recorder_command(REC_CMD_RELOAD);
+        } else {
+            snprintf(buf, sizeof(buf), T(S_SDT_FAIL), (unsigned long)g_workRc);
+            say(a, buf);
+        }
+    } else if (act == ACT_START) {
         g_infoModuleWanted = true; /* the module file may have been installed */
         refresh(a, true);
         if (R_SUCCEEDED(g_workRc)) {

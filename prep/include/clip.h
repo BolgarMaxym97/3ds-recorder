@@ -61,7 +61,7 @@ void clip_rec(const R3dClip *c, uint64_t off, R3dRecHeader *h);
 static inline int clip_is_video(uint32_t m)
 {
     return m == R3D_MAGIC_FRAME || m == R3D_MAGIC_XFRAME || m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME ||
-           m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME;
+           m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME;
 }
 static inline uint32_t clip_stored(const R3dRecHeader *h)
 {

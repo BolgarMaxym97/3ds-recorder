@@ -37,7 +37,7 @@ static volatile bool g_auto = true; /* convert=auto: every recording; manual: on
 static char g_forget[20];           /* under g_lock */
 static LightEvent g_forgotten;
 static volatile u32 g_hold;
-static volatile bool g_quit, g_suspended;
+static volatile bool g_quit, g_suspended, g_asleep;
 static bool g_new3ds;
 static aptHookCookie g_hook;
 static bool g_hooked;
@@ -196,7 +196,8 @@ static bool recording(void)
         at = now;
         RecStatus st;
         recorder_status(&st);
-        was = st.running && (st.state == REC_STATE_RECORDING || st.state == REC_STATE_SAVING);
+        was = st.running && (st.state == REC_STATE_RECORDING || st.state == REC_STATE_SAVING ||
+                             (st.prepSupported && st.prepState == PREP_WORKING));
     }
     return was;
 }
@@ -505,7 +506,9 @@ static bool is_rec_name(const char *n)
 }
 
 /* The oldest link on the card: the continuation's name and the first file's. */
-static bool find_join(char *next, char *first, bool *tight)
+#include "replay_gap.h"
+
+static bool find_join(char *next, char *first, bool *tight, u32 *gap)
 {
     Handle dir = 0;
     if (R_FAILED(FSUSER_OpenDirectory(&dir, recorder_archive(), fsMakePath(PATH_ASCII, REC_FILES_FS))))
@@ -540,8 +543,9 @@ static bool find_join(char *next, char *first, bool *tight)
     char link[96];
     prepare_path(link, sizeof(link), best, "join");
     FILE *f = fopen(link, "rb");
-    char buf[32] = {0};
+    char buf[48] = {0};
     const size_t n = f ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
+    *gap = replay_gap_ms(buf, n);
     if (f)
         fclose(f);
     *tight = n >= 25 && memcmp(buf + 19, " tight", 6) == 0;   /* rec_from_replay: goes on from its clip (join.h) */
@@ -648,7 +652,8 @@ static bool join_one(void)
 {
     char first[20], next[20];
     bool tight = false;
-    if (!find_join(next, first, &tight))
+    u32 gap = 0;
+    if (!find_join(next, first, &tight, &gap))
         return false;
     char a[96], b[96], part[96], old[96], mark[96], link[96];
     prepare_path(link, sizeof(link), next, "join");
@@ -747,6 +752,8 @@ static bool join_one(void)
             rc = JOIN_STOPPED;
         } else if ((delete_outputs(first, 4), delete_outputs(next, 4), r3d_join_commit(a, b, part, old, mark) == 0)) {
             joined(first, next, link);
+            if (tight && gap)
+                app_log("Replay %s to %s: capture gap %lu ms", first, next, (unsigned long)gap);
             app_log("join %s + %s: one recording now, %llu MB, %llu s", first, next, (unsigned long long)(need >> 20),
                     (unsigned long long)((osGetTime() - t0) / 1000));
         } else {
@@ -913,7 +920,7 @@ static void job_close(PrepJob **job)
 
 static bool held(void)
 {
-    return g_hold || g_suspended || recording();
+    return g_hold || g_suspended || g_asleep || recording();
 }
 
 /* Old 3DS: the app's share of core 1, where the producer runs next to the system (SD card,
@@ -1112,10 +1119,15 @@ static void thread_main(void *arg)
 static void on_apt(APT_HookType hook, void *param)
 {
     (void)param;
-    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP)
+    /* Waking the shell must not resume conversion behind HOME. */
+    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONEXIT)
         g_suspended = true;
-    else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP)
+    else if (hook == APTHOOK_ONRESTORE)
         g_suspended = false;
+    else if (hook == APTHOOK_ONSLEEP)
+        g_asleep = true;
+    else if (hook == APTHOOK_ONWAKEUP)
+        g_asleep = false;
 }
 
 void prepare_set_auto(bool on) { g_auto = on; }
@@ -1133,6 +1145,7 @@ void prepare_start(bool new3ds, bool slices, bool autoAll)
     LightEvent_Init(&g_wgo, RESET_ONESHOT);
     LightEvent_Init(&g_wdone, RESET_ONESHOT);
     g_quit = g_helperQuit = false;
+    g_suspended = g_asleep = false;
     s32 prio = 0x30;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
     /* the producer's thread: core 2 on a New 3DS, else core 1, where an application gets no

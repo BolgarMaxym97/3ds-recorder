@@ -9,9 +9,11 @@
 #include "codec.h"
 #include "huff.h"
 #include "r3d_format.h"
+#include "r3d_games.h"
 #include "recfile.h"
 #include "recorder.h"
 #include "shots_core.h"
+#include "titles.h"
 
 #define MAX_ITEMS 1000
 #define SCAN_LIMIT (8u << 20)      /* bytes read from the start looking for the first keyframes */
@@ -22,6 +24,7 @@ static Thread g_thread;
 static LightLock g_lock;
 static LightEvent g_wake;
 static volatile bool g_quit, g_hold;
+static u64 g_ownTid;                /* this app: not a game to name a recording after */
 
 /* shared with the UI, under g_lock */
 static GalList g_list;
@@ -89,7 +92,7 @@ static bool read_at(Handle f, u64 off, void *buf, u32 len)
 static bool plausible(const R3dRecHeader *h)
 {
     const u32 m = h->magic;
-    return (m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME ||
+    return (m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME ||
             m == R3D_MAGIC_FRAME || m == R3D_MAGIC_AUDIO) &&
            h->len < MAX_RECORD && (h->screen & 0x3F) <= R3D_STREAM_AUDIO && h->timeUs < 6u * 3600u * 1000000u;
 }
@@ -136,6 +139,17 @@ static void read_info(GalItem *it)
         }
         free(buf);
     }
+    /* the programs that ran: the list before the end record, else what the header names */
+    R3dGame games[R3D_GAMES_MAX];
+    u8 tail[R3D_GAMES_TAIL];
+    u32 n = 0;
+    const u64 body = it->ended ? bytes - sizeof(fh) - sizeof(end) : 0;
+    const u32 take = body < sizeof(tail) ? (u32)body : (u32)sizeof(tail);
+    if (take && rec_at(&f, bytes - sizeof(end) - take, tail, take))
+        n = r3d_games_get(tail, take, games);
+    if (!n)
+        r3d_games_note(games, &n, fh.titleId, 0);
+    it->gameCount = (u8)r3d_games_rank(games, n, it->durationMs * 1000u, g_ownTid, it->games, GAL_GAMES);
     recfile_close(&f);
 }
 
@@ -157,7 +171,7 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
         clip_rec(&f.clip, off, &h);
         off += sizeof(h);
         const u32 m = h.magic;
-        const bool delta = m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME;
+        const bool delta = m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME;
         if (m == R3D_MAGIC_PAD || m == R3D_MAGIC_AUDIO || m == R3D_MAGIC_DSPMEM || m == R3D_MAGIC_INPUT || m == R3D_MAGIC_VOICE ||
             (m != R3D_MAGIC_FRAME && !delta && m != R3D_MAGIC_END && r3d_skippable(m, h.len))) {   /* the buttons, a newer type */
             off += h.len;
@@ -169,7 +183,7 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
         const u32 stored = delta ? (h.len + 15) & ~15u : h.len;
         const u32 cols = sc == 0 ? 400 : 320, words = cols * 240;
         const bool key = m == R3D_MAGIC_FRAME || (h.screen & R3D_SCREEN_KEY);
-        if (key && (want & (1 << sc)) && !(found & (1 << sc)) && h.cols == cols) {
+        if (key && m != R3D_MAGIC_DFRAME && (want & (1 << sc)) && !(found & (1 << sc)) && h.cols == cols) {
             if (!payload && !(payload = malloc(MAX_RECORD)))
                 break;
             int bad = !rec_at(&f, off, payload, h.len);
@@ -656,6 +670,8 @@ static bool do_next_item(void)
             read_shot_info(&copy);
         else
             read_info(&copy);
+        for (int i = 0; i < copy.gameCount; i++)
+            titles_learn(copy.games[i]);
         LightLock_Lock(&g_lock);
         GalItem *it = find(name);
         if (it) {
@@ -670,6 +686,8 @@ static bool do_next_item(void)
             it->durationMs = copy.durationMs;
             it->dropped = copy.dropped;
             it->parts = copy.parts;
+            memcpy(it->games, copy.games, sizeof(it->games));
+            it->gameCount = copy.gameCount;
             it->info = true;
             g_list.version++;
         }
@@ -720,6 +738,9 @@ void gal_start(void)
     g_want[0] = g_deleteName[0] = 0;
     g_deleteDone = false;
     g_quit = g_hold = false;
+    titles_retry();
+    if (R_FAILED(APT_GetProgramID(&g_ownTid)))
+        g_ownTid = 0;
     g_frame = malloc(400 * 240 * 2);
     g_work[0] = malloc(GAL_TEX_W * GAL_TEX_H * 2);
     g_work[1] = malloc(GAL_TEX_W * GAL_TEX_H * 2);

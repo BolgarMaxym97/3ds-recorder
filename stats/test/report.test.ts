@@ -281,6 +281,12 @@ describe("extract", () => {
     expect(extract("video drops: ring full 0, dropped 9\n")).toMatchObject({ recordings: 0, dropped: 0 });
   });
 
+  it("ignores legacy failed writes and renames without losing the next line", () => {
+    const take = "recording saved: take.r3d, 0 KB, dropped 7, ";
+    expect(extract(take + "write rc E0000006\n" + take + "rename rc D8400001\n" +
+      take + "write rc 00000000, rename rc 00000000")).toMatchObject({ recordings: 1, dropped: 7 });
+  });
+
   it("handles no log", () => {
     expect(extract(null)).toEqual({ titles: null, starts: 0, recordings: 0, dropped: 0, hangs: 0 });
   });

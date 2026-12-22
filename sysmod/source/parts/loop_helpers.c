@@ -24,6 +24,14 @@ static u32 SeeApplication(s64 *tidOut)
     return pid;
 }
 
+/* An extended-memory game with our launcher plugin has HOME Menu in front (status 2: the plugin's
+   memory is swapped out): a recording that goes on waits until the game is back (1). */
+static bool LauncherAway(void)
+{
+    const u32 mode = OS_KernelConfig->app_memtype;
+    return mode != 0 && mode < 6 && g_plgTid && (*(const volatile u32 *)0x1FF800F0 & 0xFFFFu) == 2;
+}
+
 /* A moment after pm said an application started (0x10C): which one, at what processor speed and
    with how much memory, whatever the recorder is doing. In a recording UpdateBoost says it too;
    the replay buffer and the idle recorder said nothing, and a report about a game that did not
@@ -37,7 +45,7 @@ static u32 LogStarted(void)
         Log("program started: gone again 3 s later (%s)", CpuState());
         return 0;
     }
-    CardQuietFor(CARD_QUIET_US);   /* (it started 3 s ago and is still loading) */
+    CardQuietLaunch(PROGRAM_LOG_US);   /* (it started 3 s ago and is still loading) */
     Log("program started: pid %lu title %016llX (%s; application memory %lu KB, free %ld KB; SYSTEM free %lu KB; %s)",
         pid, (u64)tid, CpuState(), OS_KernelConfig->memregion_sz[0] / KB,
         (s32)osGetMemRegionFree(MEMREGION_APPLICATION) / (s32)KB, osGetMemRegionFree(MEMREGION_SYSTEM) / KB,

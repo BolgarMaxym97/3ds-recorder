@@ -14,11 +14,12 @@ u32 replay_need_mb(int sec)
 #define GROUP_VIEW 7   /* rows on the screen at once; a longer page scrolls with the focus */
 static const int GROUP_ROWS[GRP_PAGES][GROUP_MAX] = {
     [GRP_RECORDING] = {ROW_HOTKEY, ROW_FPS, ROW_SCREENS, ROW_MAIN_SCREEN, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_MIC,
-                       ROW_INPUTS, ROW_AUTOSTART},
+                       ROW_INPUTS, ROW_SKIP_SHORT, ROW_AUTOSTART},
     [GRP_REPLAY] = {ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_REPLAY_LEN, ROW_REC_FROM_REPLAY},
     [GRP_SHOTS] = {ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS},
     [GRP_LEDS] = {ROW_LED},
-    [GRP_APP] = {ROW_UPDATES, ROW_CONVERT, ROW_MP4_INPUTS, ROW_GAL_DAYS, ROW_LID, ROW_STATS, ROW_SDTEST, ROW_UNINSTALL},
+    [GRP_APP] = {ROW_UPDATES, ROW_CONVERT, ROW_MP4_INPUTS, ROW_GAL_DAYS, ROW_LID, ROW_STATS, ROW_SDTEST, ROW_ADVANCED, ROW_UNINSTALL},
+    [GRP_ADVANCED] = {ROW_PREP_SD},
     [GRP_MIC] = {ROW_MIC_ON, ROW_MIC_VOL, ROW_GAME_VOL, ROW_MIC_FILTER},
 };
 
@@ -225,30 +226,30 @@ static void choose(App *a, int row, int opt)
         if (FPS_VALUE[opt] != a->cfg.fps) {
             char v[8];
             snprintf(v, sizeof(v), "%d", FPS_VALUE[opt]);
-            apply_setting(a, "fps", v);
+            save_video_setting(a, "fps", v);
         }
         break;
     case ROW_SCREENS:
         if (opt != a->cfg.screens) {
             static const char *const V[3] = {"both", "top", "bottom"};
-            apply_setting(a, "screens", V[opt]);
+            save_video_setting(a, "screens", V[opt]);
         }
         break;
     case ROW_SHOT_SCREENS:
         if (opt != a->cfg.shotScreens) {
             static const char *const V[3] = {"both", "top", "bottom"};
-            apply_setting(a, "screenshot_screens", V[opt]);
+            save_video_setting(a, "screenshot_screens", V[opt]);
         }
         break;
     case ROW_QUALITY:
         if ((opt == 1) != a->cfg.lossless)
-            apply_setting(a, "quality", opt == 1 ? "lossless" : "auto");
+            save_video_setting(a, "quality", opt == 1 ? "lossless" : "auto");
         break;
     case ROW_LED: {
         static const char *const V[3] = {"pulse", "solid", "off"};
         static const int L[3] = {2, 1, 0};
         if (L[opt] != a->cfg.led)
-            apply_setting(a, "led", V[opt]);
+            save_video_setting(a, "led", V[opt]);
         break;
     }
     case ROW_CONVERT:
@@ -261,7 +262,7 @@ static void choose(App *a, int row, int opt)
         if (!bottom_fps_on(a))
             say(a, T(S_MSG_MAIN_BOTH));
         else if ((opt == 1) != a->cfg.mainBottom)
-            apply_setting(a, "main_screen", opt == 1 ? "bottom" : "top");
+            save_video_setting(a, "main_screen", opt == 1 ? "bottom" : "top");
         break;
     }
 }
@@ -275,7 +276,7 @@ static void step_replay_len(App *a, int dir, bool wrap)
         return;
     char v[8];
     snprintf(v, sizeof(v), "%d", REPLAY_SEC[i]);
-    apply_setting(a, "replay_sec", v);
+    save_video_setting(a, "replay_sec", v);
 }
 
 static void set_mp4_inputs(App *a, bool on)
@@ -304,7 +305,7 @@ static void step_bottom_fps(App *a, int dir, bool wrap)
     } while (BOTTOM_FPS[i] && BOTTOM_FPS[i] >= a->cfg.fps);
     char v[8];
     snprintf(v, sizeof(v), "%d", BOTTOM_FPS[i]);
-    apply_setting(a, "bottom_fps", v);
+    save_video_setting(a, "bottom_fps", v);
 }
 
 /* Launch On Startup: the module sets it up when it reads the setting; its answer comes through
@@ -335,7 +336,7 @@ static void set_stats(App *a, bool on)
 static void set_mic(App *a, bool on)
 {
     if (on != a->cfg.mic)
-        apply_setting(a, "mic", on ? "on" : "off");
+        save_video_setting(a, "mic", on ? "on" : "off");
 }
 
 static void set_mic_filter(App *a, bool on)
@@ -346,11 +347,22 @@ static void set_mic_filter(App *a, bool on)
     voice_apply(a);
 }
 
+static bool prep_available(const App *a)
+{
+    return a->st.prepSupported && a->st.state == REC_STATE_IDLE && !a->cfg.replay && !a->st.replayOn;
+}
+
 static void settings_activate(App *a, int row)
 {
     Seg g;
     if (row_seg(a, row, &g)) {
         choose(a, row, (g.sel + 1) % g.n);
+    } else if (row == ROW_ADVANCED) {
+        a->setGroup = GRP_ADVANCED;
+        go(a, SCR_SETGROUP, 0);
+    } else if (row == ROW_PREP_SD) {
+        if (prep_available(a) && !recorder_command(REC_CMD_PREPARE))
+            say(a, T(S_PH_RETRY));
     } else if (row == ROW_MIC) {
         a->setGroup = GRP_MIC;
         go(a, SCR_SETGROUP, 0);
@@ -362,7 +374,9 @@ static void settings_activate(App *a, int row)
     else if (row == ROW_REPLAY_LEN)
         step_replay_len(a, 1, true);
     else if (row == ROW_INPUTS)
-        apply_setting(a, "inputs", a->cfg.inputs ? "off" : "on");
+        save_video_setting(a, "inputs", a->cfg.inputs ? "off" : "on");
+    else if (row == ROW_SKIP_SHORT)
+        save_video_setting(a, "skip_short", a->cfg.skipShort ? "off" : "on");
     else if (row == ROW_MP4_INPUTS)
         set_mp4_inputs(a, !a->cfg.mp4Inputs);
     else if (row == ROW_SDTEST)
@@ -370,11 +384,11 @@ static void settings_activate(App *a, int row)
     else if (row == ROW_UPDATES)
         go(a, SCR_UPDATE, 2);
     else if (row == ROW_SOUND)
-        apply_setting(a, "audio", a->cfg.audio ? "off" : "on");
+        save_video_setting(a, "audio", a->cfg.audio ? "off" : "on");
     else if (row == ROW_AUTOSTART)
         set_autostart(a, !a->cfg.autostart);
     else if (row == ROW_LID)
-        apply_setting(a, "lid_work", a->cfg.lidWork ? "off" : "on");
+        save_video_setting(a, "lid_work", a->cfg.lidWork ? "off" : "on");
     else if (row == ROW_STATS)
         set_stats(a, !a->cfg.stats);
     else if (row == ROW_HOTKEY || row == ROW_REPLAY_HOTKEY || row == ROW_SHOT_HOTKEY)
@@ -459,15 +473,17 @@ void update_setgroup(App *a, const Input *in)
     else if (dir) {
         const bool on = dir > 0;
         if (row == ROW_SOUND && on != a->cfg.audio)
-            apply_setting(a, "audio", on ? "on" : "off");
+            save_video_setting(a, "audio", on ? "on" : "off");
         else if (row == ROW_INPUTS && on != a->cfg.inputs)
-            apply_setting(a, "inputs", on ? "on" : "off");
+            save_video_setting(a, "inputs", on ? "on" : "off");
+        else if (row == ROW_SKIP_SHORT && on != a->cfg.skipShort)
+            save_video_setting(a, "skip_short", on ? "on" : "off");
         else if (row == ROW_MP4_INPUTS)
             set_mp4_inputs(a, on);
         else if (row == ROW_AUTOSTART)
             set_autostart(a, on);
         else if (row == ROW_LID && on != a->cfg.lidWork)
-            apply_setting(a, "lid_work", on ? "on" : "off");
+            save_video_setting(a, "lid_work", on ? "on" : "off");
         else if (row == ROW_STATS)
             set_stats(a, on);
         else if (row == ROW_REPLAY && on != a->cfg.replay)
@@ -515,7 +531,9 @@ void update_setgroup(App *a, const Input *in)
             panel_activate(a, 0);
     }
     if ((d & KEY_B) || hit(SET_BACK, in)) {
-        if (a->setGroup == GRP_MIC)   /* a page under Recording */
+        if (a->setGroup == GRP_ADVANCED)
+            open_group_at(a, GRP_APP, ROW_ADVANCED);
+        else if (a->setGroup == GRP_MIC)   /* a page under Recording */
             open_group_at(a, GRP_RECORDING, ROW_MIC);
         else if (a->setFromHome) /* back to the card whose gear opened it */
             go(a, SCR_PANEL, a->setGroup == GRP_REPLAY ? FOCUS_REPLAY_GEAR : a->setGroup == GRP_SHOTS ? FOCUS_SHOT_GEAR : FOCUS_REC_GEAR);
@@ -586,7 +604,9 @@ void draw_settings_top(App *a)
     snprintf(s2, sizeof(s2), "≈ %lu %s", (unsigned long)perMin, T(S_MB));
     snprintf(s3, sizeof(s3), T(S_MINUTES), (unsigned)(perMin ? a->sdFreeMb / perMin : 0));
     const int row = set_focus_row(a);
-    if (row == ROW_AUTOSTART)   /* what the row does, while it is in focus */
+    if (row == ROW_PREP_SD || row == ROW_ADVANCED)
+        snprintf(note, sizeof(note), "%s", T(S_PREP_SD_NOTE));
+    else if (row == ROW_AUTOSTART)   /* what the row does, while it is in focus */
         snprintf(note, sizeof(note), "%s", T(S_AUTOSTART_NOTE));
     else if (row == ROW_LID)
         snprintf(note, sizeof(note), "%s", T(S_LID_WORK_NOTE));
@@ -604,6 +624,8 @@ void draw_settings_top(App *a)
         snprintf(note, sizeof(note), "%s", T(S_REPLAY_LEN_NOTE));
     else if (row == ROW_INPUTS)
         snprintf(note, sizeof(note), "%s", T(S_INPUTS_NOTE));
+    else if (row == ROW_SKIP_SHORT)
+        snprintf(note, sizeof(note), "%s", T(S_SKIP_SHORT_NOTE));
     else if (row == ROW_MP4_INPUTS)
         snprintf(note, sizeof(note), "%s", T(S_MP4_INPUTS_NOTE));
     else if (row == ROW_SDTEST)
@@ -661,7 +683,7 @@ static const Str GROUP_NAME[GRP_COUNT] = {S_TILE_RECORDER, S_GAL_CLIP, S_SHOTS, 
 
 static const char *group_name(int group)
 {
-    return group == GRP_LANG ? language_label() : group == GRP_MIC ? T(S_MIC) : T(GROUP_NAME[group]);
+    return group == GRP_LANG ? language_label() : group == GRP_ADVANCED ? T(S_ADVANCED) : group == GRP_MIC ? T(S_MIC) : T(GROUP_NAME[group]);
 }
 
 /* what a group holds now, one line under its name */
@@ -749,6 +771,7 @@ void draw_setgroup_bottom(App *a)
         [ROW_GAL_DAYS] = S_GAL_DAYS,       [ROW_REC_FROM_REPLAY] = S_REC_FROM_REPLAY,
         [ROW_MIC] = S_MIC,                 [ROW_MIC_ON] = S_MIC_ON,       [ROW_MIC_VOL] = S_MIC_VOL,
         [ROW_GAME_VOL] = S_GAME_VOL,       [ROW_MIC_FILTER] = S_MIC_FILTER,
+        [ROW_ADVANCED] = S_ADVANCED, [ROW_SKIP_SHORT] = S_SKIP_SHORT, [ROW_PREP_SD] = S_PREP_SD,
     };
     settings_header(group_name(a->setGroup));
     /* the page's mode on the right of the title: its switch (Recorder: the module, Replay) */
@@ -767,12 +790,16 @@ void draw_setgroup_bottom(App *a)
     for (int i = top; i < top + shown; i++) {
         const int r = GROUP_ROWS[a->setGroup][i];
         const Rect row = set_row_n(i - top, shown);
-        const bool off = ((r == ROW_BOTTOM_FPS || r == ROW_MAIN_SCREEN) && !bottom_fps_on(a)) ||
+        const bool off = (r == ROW_PREP_SD && !prep_available(a)) ||
+                         ((r == ROW_BOTTOM_FPS || r == ROW_MAIN_SCREEN) && !bottom_fps_on(a)) ||
                          (r == ROW_REC_FROM_REPLAY && !a->cfg.replay) ||   /* (it only works with Replay on) */
                          ((r == ROW_MIC_VOL || r == ROW_GAME_VOL || r == ROW_MIC_FILTER) && !a->cfg.mic);
         if (r != ROW_UNINSTALL)
             ui_card(row.x, row.y, row.w, row.h, 6, COL_SURFACE);
-        const Str name = r == ROW_BOTTOM_FPS && a->cfg.mainBottom ? S_TOP_FPS : NAME[r];   /* the second screen's rate */
+        const Str name = r == ROW_PREP_SD && !off && a->st.prepState == PREP_WORKING ? S_CANCEL :
+                         r == ROW_PREP_SD && !off && a->st.prepState == PREP_FAILED ? S_PH_RETRY :
+                         r == ROW_PREP_SD && !off && a->st.prepState == PREP_READY ? S_PREP_EXTRA :
+                         r == ROW_BOTTOM_FPS && a->cfg.mainBottom ? S_TOP_FPS : NAME[r];   /* the second screen's rate */
         ui_text(row.x + 9, row.y + 7, 9.5f, FONT_BOLD, r == ROW_UNINSTALL ? COL_ERR : off ? COL_FAINT : COL_TEXT, T(name));
         Seg g;
         if (row_seg(a, r, &g)) {
@@ -796,11 +823,12 @@ void draw_setgroup_bottom(App *a)
             ui_icon(ICON_NEXT, row.x + row.w - 11, row.y + row.h / 2, 9, off ? COL_FAINT : COL_MUTED);
         } else if (r == ROW_SOUND || r == ROW_AUTOSTART || r == ROW_LID || r == ROW_STATS || r == ROW_INPUTS ||
                    r == ROW_MP4_INPUTS || r == ROW_REPLAY || r == ROW_SHOTS || r == ROW_GAL_DAYS || r == ROW_REC_FROM_REPLAY ||
-                   r == ROW_MIC_ON || r == ROW_MIC_FILTER)
+                   r == ROW_MIC_ON || r == ROW_MIC_FILTER || r == ROW_SKIP_SHORT)
             ui_toggle_c(row.x + row.w - 38, row.y + (row.h - 18) / 2,
                         r == ROW_SOUND ? a->cfg.audio : r == ROW_AUTOSTART ? a->cfg.autostart
                                                      : r == ROW_LID      ? a->cfg.lidWork
                                                      : r == ROW_INPUTS   ? a->cfg.inputs
+                                                     : r == ROW_SKIP_SHORT ? a->cfg.skipShort
                                                      : r == ROW_MP4_INPUTS ? a->cfg.mp4Inputs
                                                      : r == ROW_REPLAY   ? a->cfg.replay
                                                      : r == ROW_SHOTS    ? a->cfg.shots
@@ -817,6 +845,11 @@ void draw_setgroup_bottom(App *a)
         } else if (r == ROW_MIC) {   /* on / off, and the page under it */
             ui_text_right(row.x + row.w - 20, row.y + 7, 9.5f, FONT_BOLD, a->cfg.mic ? COL_TEXT : COL_MUTED, T(a->cfg.mic ? S_FR_ON : S_FR_OFF));
             ui_icon(ICON_NEXT, row.x + row.w - 9, row.y + row.h / 2, 10, COL_MUTED);
+        } else if (r == ROW_PREP_SD) {
+            char amount[32];
+            snprintf(amount, sizeof(amount), "%lu MiB", (unsigned long)a->st.prepMb);
+            ui_text_right(row.x + row.w - 10, row.y + 7, 9, FONT_BOLD, off ? COL_FAINT : COL_MUTED,
+                          off ? "—" : a->st.prepMb ? amount : "A");
         } else if (r == ROW_UPDATES) {
             /* the version there is: the new one in green with a dot, else this one */
             const bool fresh = update_shown();

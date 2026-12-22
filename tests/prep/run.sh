@@ -17,7 +17,9 @@ check() {   # name, host_prep options
     local name="$1"; shift
     rm -f "$OUT/$name".*
     "$REPO/build/host_prep" "$IN" "$OUT/$name" "$@" 2>"$OUT/$name.log" || { cat "$OUT/$name.log"; exit 1; }
-    ffmpeg -v error -i "$OUT/$name.mp4" -f null - 2>"$OUT/$name.decode" || true
+    # Preserve VFR ticks. Rounding to the nominal frame rate in the null
+    # muxer can collapse distinct timestamps on real two-screen takes.
+    ffmpeg -v error -i "$OUT/$name.mp4" -fps_mode passthrough -enc_time_base demux -f null - 2>"$OUT/$name.decode" || true
     [ ! -s "$OUT/$name.decode" ] || { echo "$name: decode errors"; cat "$OUT/$name.decode"; exit 1; }
     local f a
     f=$(frames "$OUT/$name.mp4")

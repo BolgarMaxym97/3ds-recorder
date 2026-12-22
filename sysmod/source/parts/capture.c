@@ -338,6 +338,12 @@ static CapResult Capture(int sc, u32 pa, u32 fmt, u32 stride, u32 timeUs, bool i
     slot->packed = 0;
     slot->startTick = Ticks();
     __atomic_store_n(&slot->state, 1, __ATOMIC_RELEASE);
+#if REC_OLD30 == 2
+    if (g_bottomDelta && g_maxBusy[sc] < g_slotCount[sc]) {
+        const u32 occupied = BusySlots(sc);
+        if (occupied > g_maxBusy[sc]) g_maxBusy[sc] = occupied;
+    }
+#endif
     if (running + 1 > g_dmaMaxRunning)
         g_dmaMaxRunning = running + 1;
     LightEvent_Signal(&g_convEvent);
@@ -348,11 +354,17 @@ typedef struct {
     u32 lastAddr, lastSel, lastFmt, lastStride;
     u64 lastNewUs, lastCapUs;   /* last swap seen; last capture slot (taken or throttled) */
     u64 lastRealUs;             /* last frame actually captured */
-    u64 modeUs;                 /* when its mode (format, stride, VRAM / FCRAM) last changed */
+    u64 modeUs;                 /* screenshots always wait for the initial format too */
+    u64 settleUntil;            /* only real mode transitions need a settling interval */
+    bool initialGuard;
+    u32 firstA, firstB;
     bool vram;
     bool hasCap;
     u8 throttleN;               /* capture slots while throttled */
     bool pend;                  /* a swap since the last capture slot that was not captured */
+#if REC_OLD30 == 2
+    bool idleDeferred;
+#endif
     bool busy;                  /* that swap's capture found the slots busy: it is tried again */
     bool precise;               /* that swap was seen within a poll of happening (lastNewUs is its time) */
     u64 swapGapUs;              /* time between the last two swaps */
@@ -364,6 +376,19 @@ typedef struct {
     u64 nextDueUs;              /* above 30 fps (New 3DS): the next capture's time on its own grid */
 } Track;
 static Track g_track[2];
+#if REC_OLD30 == 2
+/* Cumulative samples: no filesystem work on the capture path. */
+typedef struct { u32 ms, swaps[2], frames[2], kb, drops, skipped, peak; } FlowSample;
+static FlowSample g_flow[8];
+static u32 g_flowN, g_flowPeak;
+/* Match the six-second controls. No file I/O in the capture loop.
+   A slow poll also hides swaps, so report it alongside source stalls. */
+typedef struct { u32 swaps, gaps, late; } SourceWindow;
+static SourceWindow g_source[20];
+static u32 g_prevSecond, g_windowCount;
+static struct { u32 sec, swaps, late, fill; } g_windows[8];
+static u32 g_sourceN, g_sourceGaps;
+#endif
 
 static bool IsVram(u32 pa) { return pa >= VRAM_PA && pa < VRAM_PA + VRAM_SIZE; }
 #define THROTTLE_HARD_PCT 85u        /* ring this full: the bottom screen pauses */
@@ -379,7 +404,8 @@ static bool IsVram(u32 pa) { return pa >= VRAM_PA && pa < VRAM_PA + VRAM_SIZE; }
 #define LATE_BEFORE_US    6000u       /* and this long before the next (the DMA's time and a poll) */
 #define FAST_SWAP_US      30000u      /* swaps closer than this: the game draws faster than the recording */
 #define SWAP_STALE_US     150000u     /* a frame captured longer than this after its swap gets the capture's time */
-static u64 g_lastPollUs;
+static u64 g_lastPollUs, g_fastUntil;
+static u32 g_oldPolls, g_extraPolls, g_stillSkips, g_paceSkips[2];
 
 /*
  * The pacer: when the SD card is behind, each screen keeps an even share of its frames, set from
@@ -469,21 +495,43 @@ static void FpsStepDown(u64 nowUs)
         const u64 up = g_fpsUpUs ? g_fpsUpUs : FPS_UP_US;
         g_fpsUpUs = up * 2u < FPS_UP_MAX_US ? up * 2u : FPS_UP_MAX_US;
     }
+    const u32 cutBeforeStep = g_paceCut;
     g_paceCut = 0;
     g_fpsBadSince = 0;
     g_fpsDrops = g_dropped;
     if (logIt)
         Log("fps lowered to %lu (from %lu) at %lu s: the card or the converter was behind (pacer cut %lu, %lu dropped)",
-            g_fpsCap, from, (u32)(nowUs / 1000000u), g_paceCut, g_dropped);
+            g_fpsCap, from, (u32)(nowUs / 1000000u), cutBeforeStep, g_dropped);
 }
+
+#if REC_OLD30 == 2
+#include "pace30_trial.h"
+#else
+#include "old30_trial.h"
+#endif
 
 static u32 PaceRate(int sc)
 {
     const bool both = g_cfg.top && g_cfg.bottom;
     const bool second = sc == SecondScreen();
+    /* No rate to borrow from a screen that is not swapping. */
+    if (g_old30 && old30_priority(g_trialMode) && both && (!g_cfg.bottomFps || g_cfg.bottomFps >= g_cfg.fps) &&
+        g_track[SecondScreen()].swaps >= 2 && g_track[SecondScreen()].swapGapUs < 50000 &&
+        g_lastPollUs <= g_track[SecondScreen()].lastNewUs + 50000)
+        return old30_rate(g_paceCut, second);
     const u32 cut = !both ? g_paceCut / 2u : second ? g_paceCut * 2u / 3u : g_paceCut / 3u;
     const u32 most = !both || !second ? PACE_FULL / 2u : PACE_FULL * 5u / 8u;
-    return PACE_FULL - (cut < most ? cut : most);
+    const u32 base = PACE_FULL - (cut < most ? cut : most);
+#if REC_OLD30 == 2
+    if (g_bgrPair && g_bottomDelta && both &&
+        __atomic_load_n(&g_bottomCost, __ATOMIC_ACQUIRE) >= 32768) {
+        const u32 move = map_shift(g_paceCut, g_paceFill / (g_ringSize / 100u), g_cardCap);
+        return second ? base - move : base + move;
+    }
+    if (g_fastPair && g_lend && g_fpsCap >= 30)
+        return second ? base - g_lend : base + g_lend;
+#endif
+    return base;
 }
 
 static void PaceUpdate(u64 nowUs, u32 fill)
@@ -517,7 +565,45 @@ static void PaceUpdate(u64 nowUs, u32 fill)
         }
         g_paceWaiting = waiting;
     }
-    const s32 step = pct > 80u ? 48 : pct > 65u ? 24 : pct > 45u && rising ? 12 : pct < 30u ? -12 : pct < 50u && !rising ? -4 : 0;
+#if REC_OLD30 == 2
+    if (g_lite && (!g_replay || g_captureBudget.replayPair) && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps) {
+        const u64 read = __atomic_load_n(&g_r, __ATOMIC_ACQUIRE);
+        if (g_mapPlay && g_cardProgressUs)
+            burst_poll(&g_burst, nowUs, (u32)((nowUs - g_cardProgressUs) / 1000u),
+                       read != g_cardRead || fill < g_block);
+        if (read != g_cardRead || fill < g_block || !g_cardProgressUs) {
+            g_cardRead = read;
+            g_cardProgressUs = nowUs;
+        }
+        const u32 blocked = (u32)((nowUs - g_cardProgressUs) / 1000u);
+        if (g_mapPlay) card_stall(&g_guard216, nowUs, blocked, fill / KB);
+        if (blocked > g_cardWorst) g_cardWorst = blocked;
+        u32 cap = compact_cap(pct, blocked);
+        if (g_bgrPair && g_bottomDelta) {
+            const u32 cost = __atomic_load_n(&g_bottomCost, __ATOMIC_ACQUIRE);
+            const u32 predicted = map_cap(cap, fill / KB, blocked, cost, g_map.protect);
+            g_map.forecast += predicted < cap;
+            g_map.shifted += cost >= 32768 && map_shift(g_paceCut, pct, g_cardCap) > 0;
+            cap = predicted;
+        }
+        const u32 light = g_bottomDelta ? __atomic_load_n(&g_lightFrames, __ATOMIC_RELAXED) : 0;
+        u32 waiting = 0;
+        if (light >= 3 && cap > g_cardCap && !blocked && pct < 32)
+            for (u32 i = 0; i < 2 * MAX_SLOTS; ++i)
+                waiting += __atomic_load_n(&g_slots[i].state, __ATOMIC_ACQUIRE) == 2;
+        const u32 next = compact_restore(g_cardCap, cap, pct, blocked, light, waiting);
+        if (next > g_cardCap) ++g_cardRelief;
+        if (next > g_cardCap + 32u) ++g_quickRestore;
+        g_cardCap = next;
+    }
+#endif
+    s32 step = pct > 80u ? 48 : pct > 65u ? 24 : pct > 45u && rising ? 12 : pct < 30u ? -12 : pct < 50u && !rising ? -4 : 0;
+#if REC_OLD30 == 2
+    if ((g_bottomDelta || g_captureBudget.replayPair) && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps) {
+        const u32 wait = (u32)((nowUs - g_cardProgressUs) / 1000u);
+        step = compact_step(pct, rising, wait, g_paceCut);
+    }
+#endif
     const s32 cut = (s32)g_paceCut + step;
     g_paceCut = cut < 0 ? 0u : cut > (s32)PACE_CUT_MAX ? PACE_CUT_MAX : (u32)cut;
     if (g_paceCut > g_paceCutMax)
@@ -525,12 +611,83 @@ static void PaceUpdate(u64 nowUs, u32 fill)
     g_paceCutSum += g_paceCut;
     g_paceTicks++;
     FpsStepDown(nowUs);
+#if REC_OLD30 == 2
+    if (g_old30 || g_fastPair)
+        g_pressureTicks = pace_pressure(g_pressureTicks, g_paceWaiting, g_paceFill / (g_ringSize / 100u));
+    if (g_fastPair)
+    {
+        /* Only move budget while both screens are active. A game rendering
+           at 30 on a 60 Hz panel cannot donate the same number of slots. */
+        bool active = g_pressureTicks >= 3 && g_fpsCap >= 30 && pct < 70;
+        for (int i = 0; active && i < 2; ++i)
+            active = g_track[i].swaps >= 3 && g_track[i].swapGapUs < 24000 &&
+                     nowUs - g_track[i].lastNewUs < 24000;
+        g_lend = active ? pace_shift(g_paceCut) : 0;
+        g_lendTicks += g_lend != 0;
+    }
+#endif
 }
 
 /* Whether this capture of the screen is kept. */
 static bool PaceTake(int sc)
 {
-    g_paceAcc[sc] += PaceRate(sc);
+    u32 rate = PaceRate(sc);
+#if REC_OLD30 == 2
+    /* Only thin exact XR32 repeats under load. A changed frame restores
+       normal cadence; never assume that a reused buffer is unchanged. */
+    if (g_bottomDelta && sc == 1 && sc == SecondScreen() && g_cfg.top && !g_cfg.bottomFps &&
+        g_paceCut && rate > 128 && __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED) >= 20) {
+        if (g_paceAcc[sc] + 128 < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
+            ++g_quietCuts;
+        rate = 128;
+    }
+    if (sc == 1 && g_idleFast && g_captureBudget.monitor && g_fpsCap >= 30 && g_inOn && g_inHave) {
+        const u32 next = quiet_cap(rate, g_pressureTicks,
+            __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED), g_paceUs < g_budget.inputUntil);
+        if (next < rate && g_paceAcc[sc] + next < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
+            ++g_guard216.slowed;
+        rate = next;
+    }
+    if (sc == SecondScreen() && g_cardCap < rate) {
+        if (g_paceAcc[sc] + g_cardCap < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)
+            g_cardSkips++;
+        rate = g_cardCap;
+    }
+#endif
+    /* A quiet second screen at the default rate: probe at 15 fps under
+       pressure, and return to normal on the first changed frame. */
+#if REC_OLD30 == 2
+    if (g_old30 && sc == SecondScreen() && (g_adapt || g_protect))
+    {
+        const bool still = g_adapt && g_paceCut && __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED) >= 20;
+        const u32 before = rate;
+        const bool sustained = g_adapt && g_pressureTicks >= 3;
+        rate = pace_limit(rate, sustained ? g_paceWaiting : 0,
+                          sustained ? g_paceFill / (g_ringSize / 100u) : 0, g_protect, still);
+        if (rate < before && g_paceAcc[sc] + rate < PACE_FULL && g_paceAcc[sc] + before >= PACE_FULL)
+        {
+            g_guardSkips++;
+            g_stillSkips += still;
+        }
+    }
+#else
+    if (g_old30 && g_trialMode == 'D' && sc == SecondScreen() && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
+        g_paceCut && rate > PACE_FULL / 2 && __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED) >= 20)
+    {
+        rate = PACE_FULL / 2;
+        g_stillSkips += g_paceAcc[sc] + rate < PACE_FULL;
+    }
+#endif
+#if REC_OLD30 == 2
+    if (!sc && g_mapPlay && rate < PACE_FULL && g_paceAcc[sc] + rate < PACE_FULL) {
+        const u32 kb = RingFill() / KB;
+        const u32 wait = (u32)((g_paceUs - g_cardProgressUs) / 1000u);
+        rate = primary_recover(rate, kb, g_paceCut, g_cardCap, wait, BusySlots(0),
+                                g_map.protect || g_budget.half || g_paceUs < g_guard216.until);
+        g_topRecovered += g_paceAcc[sc] + rate >= PACE_FULL;
+    }
+#endif
+    g_paceAcc[sc] += rate;
     if (g_paceAcc[sc] < PACE_FULL)
         return false;
     g_paceAcc[sc] -= PACE_FULL;
@@ -583,12 +740,99 @@ static u32 PollScreens(void)
     /* (main_screen=bottom: the top one is the second, at that rate) */
     const bool bothScreens = g_cfg.top && g_cfg.bottom;
     const int second = SecondScreen();
-    const u32 fpsNow = g_fpsCap ? g_fpsCap : g_cfg.fps;
-    const u32 bottomFps = bothScreens && g_cfg.bottomFps && g_cfg.bottomFps < fpsNow ? g_cfg.bottomFps : fpsNow;
     const u32 fill = RingFill();
+    const u32 fpsNow = g_fpsCap ? g_fpsCap : g_cfg.fps;
+#if REC_OLD30 == 2
+    if ((g_old30 || g_timingMetrics || g_captureBudget.replayPair) && g_lastPollUs)
+    {
+        const u32 elapsed = (u32)(nowUs - g_lastPollUs);
+        /* Preserve raw diagnostics, but do not abort a core trial
+           because we intentionally slept until a 30 Hz refresh. */
+        g_guard216.overruns += poll_overrun(elapsed, g_pollRequested);
+        g_pollLate += elapsed >= 12000;
+        g_late50 += elapsed >= 50000;
+        if (g_mapPlay && elapsed >= 25000) {
+            g_budget.reliefUntil = nowUs + 220000;
+            if (elapsed > g_maxPollUs) {
+                g_slowPollAt = (u32)(nowUs / 1000);
+                g_slowPollKB = fill / KB;
+            }
+        }
+        if (elapsed > g_maxPollUs)
+        {
+            g_maxPollUs = elapsed;
+            g_pollAtMax = (u32)(nowUs / 1000);
+        }
+    }
+    if ((g_timingMetrics || g_captureBudget.replayPair) && g_inPlg && nowUs >= (g_windowCount + 1ull) * 1000000ull) {
+        const u32 swaps = g_track[1-second].swaps;
+        const u32 count = swaps - g_prevSecond;
+        g_prevSecond = swaps;
+        ++g_windowCount;
+        if (g_mapPlay || g_smashPair) {
+            /* Never treat the scheduled part of a nap as game load. */
+            const u32 lateCount = g_mapPlay ? g_guard216.overruns : g_pollLate;
+            const u32 late = lateCount - g_map.late;
+            g_map.late = lateCount;
+            if (g_windowCount > 1) {
+                if (g_mapPlay && hold_sample(&g_budget, late, g_map.protect || g_budget.half)) {
+                    g_map.guarded += g_map.protect;
+                    g_budget.economy += g_budget.half;
+                    g_map.low = g_map.good = 0;
+                } else {
+                    if (g_mapPlay) {
+                        const bool valid = g_map.baseline >= 29 && g_map.baseline <= 31;
+                        play_budget(&g_budget, count, late, valid);
+                        if (valid && count >= 20 && count <= 25 && late <= 5) {
+                            g_budget.reliefUntil = nowUs + 750000;
+                            ++g_budget.hard;
+                        }
+                    }
+                    play_speed(&g_map, g_windowCount, count, g_smashPair, late);
+                }
+            }
+        }
+        if (g_windowCount > 1 && count >= 20 && count < (g_mapPlay ? 28u : 55u)) {
+            for (u32 i = 0; i < 8; ++i) {
+                if (g_windows[i].sec) continue;
+                g_windows[i].sec = g_windowCount;
+                g_windows[i].swaps = count;
+                g_windows[i].late = g_wakeLate;
+                g_windows[i].fill = fill / KB;
+                break;
+            }
+        }
+    }
+    if (g_timingMetrics && g_sourceN < 20 && nowUs >= (g_sourceN + 1u) * 6000000ull) {
+        g_source[g_sourceN++] = (SourceWindow){ g_track[1-second].swaps, g_sourceGaps, g_pollLate };
+    }
+    if (g_timingMetrics && (g_lite || g_isNew3ds) && g_flowN < 8) {
+        const u32 live = fill;
+        if (live > g_flowPeak) g_flowPeak = live;
+        if (nowUs >= (g_flowN + 1u) * 10000000ull) {
+            g_flow[g_flowN++] = (FlowSample){(u32)(nowUs / 1000), {g_track[0].swaps, g_track[1].swaps},
+                {g_shared.framesTop, g_shared.framesBot}, (u32)(__atomic_load_n(&g_w, __ATOMIC_ACQUIRE) / KB),
+                g_dropped, g_throttled, g_flowPeak / KB};
+            g_flowPeak = 0;
+        }
+    }
+    if (g_compare && nowUs - g_speedAt >= 1000000ull) PaceSpeed(nowUs);
+#endif
+    if (g_trialDue && nowUs >= g_trialDue)
+        TrialStep(nowUs);
+    const u32 normalSecond = bothScreens && g_cfg.bottomFps && g_cfg.bottomFps < fpsNow ? g_cfg.bottomFps : fpsNow;
+    const u32 bottomFps = old30_second_fps(g_trialMode, normalSecond);
+    /* use the same occupancy snapshot for timing and pacing */
     u64 wakeUs = nowUs + 20000u;
     if (g_paced)
         PaceUpdate(nowUs, fill);
+#if REC_OLD30 == 2
+    if (g_old30)
+    {
+        if (fill > g_peakFill) g_peakFill = fill;
+        if (g_paceWaiting > g_peakWait) g_peakWait = g_paceWaiting;
+    }
+#endif
     for (int sc = 0; sc < 2; sc++)
     {
         if (sc == 0 ? !g_cfg.top : !g_cfg.bottom)
@@ -603,10 +847,19 @@ static u32 PollScreens(void)
         const bool modeChanged = fmt != t->lastFmt || stride != t->lastStride || IsVram(cur) != t->vram;
         if (modeChanged)   /* a mode change (800 px, 3D, a program's own) */
         {
+            /* Only shorten the first guard for a stable pair of addresses.
+               A real mode transition always takes the full guard. */
+            t->initialGuard = g_inPlg && !g_replay && !t->hasCap && !t->lastStride &&
+                              a && b && a != b && !unsettled && !FrontQuiet();
+            t->firstA = a;
+            t->firstB = b;
             t->lastFmt = fmt;
             t->lastStride = stride;
             t->vram = IsVram(cur);
+            /* The first observation is not a transition. Keep the full
+               guard for actual changes and for launches in light profiles. */
             t->modeUs = nowUs;
+            t->settleUntil = (t->hasCap || g_lite || g_replay || FrontQuiet()) ? nowUs + MODE_SETTLE_US : 0;
             if (!g_replay)   /* the buffer runs for hours: the log's lines are for recordings */
                 Log("%s screen: format %03lX stride %lu at %s pa %08lX, %lu s", sc ? "bottom" : "top", fmt, stride,
                     IsVram(cur) ? "VRAM" : "FCRAM", cur, (u32)(nowUs / 1000000u));
@@ -620,6 +873,8 @@ static u32 PollScreens(void)
             t->lastAddr = cur;
             t->lastSel = sel;
             t->swapGapUs = nowUs - t->lastNewUs;
+            if (g_old30 && old30_fast(g_trialMode) && !modeChanged && (!bothScreens || sc != second))
+                g_fastUntil = old30_hold(g_fastUntil, nowUs, t->swapGapUs);
             t->lastNewUs = nowUs;
             t->pend = true;
             t->busy = false;
@@ -627,6 +882,10 @@ static u32 PollScreens(void)
             t->swapUs = vb_swap_time(&t->vb, nowUs, t->precise);
             if (!modeChanged)
             {
+#if REC_OLD30 == 2
+                if (sc != second && t->swaps && t->swapGapUs >= 50000) ++g_sourceGaps;
+                if (g_old30 && t->swaps && t->swapGapUs >= 25000) g_swStall[sc]++;
+#endif
                 if (!t->swaps++)
                     t->firstSwapUs = t->swapUs;
                 t->swapsUs = (u32)(t->swapUs - t->firstSwapUs);
@@ -662,7 +921,33 @@ static u32 PollScreens(void)
                           phase >= LATE_AFTER_US && phase <= VBLANK_US - LATE_BEFORE_US;
         if (!(due && capture_trigger(isNew, isStatic, late, t->pend, nowUs - t->lastNewUs, STATIC_GAP_US)))
             continue;
-        if (t->hasCap && nowUs - t->modeUs < MODE_SETTLE_US)
+#if REC_OLD30 == 2
+        if (sc == 1 && (g_mapPlay || g_idleProbe || g_captureBudget.metro)) {
+            if (g_inOn && g_inHave && (g_inLast.tx != R3D_TOUCH_NONE ||
+                (g_inputUntil && (s32)(g_inputUntil - (u32)nowUs) > 0))) {
+                g_budget.inputUntil = nowUs + 50000;
+                ++g_budget.wakes;
+            }
+            if (g_idleProbe && g_inOn && g_inHave && isStatic && !t->pend && !modeChanged &&
+                t->hasCap && nowUs >= g_budget.inputUntil &&
+                idle_defer(__atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED),
+                           nowUs - t->lastRealUs, g_idleFast, g_pressureTicks >= 3 || g_paceCut)) {
+                if (!t->idleDeferred) ++g_budget.probes;
+                t->idleDeferred = true;
+                continue;
+            }
+            t->idleDeferred = false;
+        }
+#endif
+        if (t->initialGuard) {
+            if (a != t->firstA || b != t->firstB || unsettled || FrontQuiet())
+                t->initialGuard = false;
+            else if (compact_settled(nowUs - t->modeUs, t->swaps, unsettled, hold)) {
+                t->initialGuard = false;
+                t->settleUntil = 0;
+            }
+        }
+        if (t->hasCap && nowUs < t->settleUntil)
             continue;   /* the screen's mode just changed: let it settle */
         /* not taken, still due: the first capture after them is at once (no lastCapUs, no pend change) */
         if (front_hold_fcram(hold, true, IsVram(cur)))
@@ -697,8 +982,67 @@ static u32 PollScreens(void)
         const bool lowBottom = sc == second && bottomFps < fpsNow;
         if (g_paced)
         {
-            if (!lowBottom && !PaceTake(sc))
-            {
+            bool take;
+#if REC_OLD30 == 2
+            if (g_replay && g_guard216.homeUntil && g_guard216.homeUntil > Ticks() && !modeChanged &&
+                t->lastFrameUs && frameUs - t->lastFrameUs < (sc == second ? 120000u : 60000u)) {
+                ++g_guard216.homeSkips;
+                ++g_throttled;
+                continue;
+            }
+            if (g_captureBudget.monitor && !modeChanged && t->lastFrameUs) {
+                u32 busy = 0, oldest = 0;
+                for (int screen = 0; screen < 2; ++screen) {
+                    for (u32 i = 0; i < g_slotCount[screen]; ++i) {
+                        const Slot *s = &g_slots[screen * MAX_SLOTS + i];
+                        if (!__atomic_load_n(&s->state, __ATOMIC_ACQUIRE)) continue;
+                        ++busy;
+                        const u32 age = pending_age((u32)nowUs, s->timeUs);
+                        if (age > oldest) oldest = age;
+                    }
+                }
+                const bool touch = sc && g_captureBudget.metro && nowUs < g_budget.inputUntil &&
+                                   busy < 2 && oldest < 45000 && frameUs - t->lastFrameUs >= 60000;
+                if (!touch && defer_capture(&g_captureBudget, nowUs, frameUs - t->lastFrameUs, sc, busy, oldest)) {
+                    ++g_throttled;
+                    continue;
+                }
+            }
+            if (sc == 1 && fps == 30 && !lowBottom &&
+                (g_mapPlay || g_captureBudget.replayPair || (g_smashPair && g_map.protect))) {
+                take = !t->lastFrameUs || play_take(&g_map, frameUs - t->lastFrameUs,
+                    fill / (g_ringSize / 100u), g_cardCap, g_paceCut,
+                    __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED), g_smashPair);
+                if (take && g_mapPlay && t->lastFrameUs) {
+                    const u64 gap = frameUs - t->lastFrameUs;
+                    const u32 wait = (u32)((nowUs - g_cardProgressUs) / 1000u);
+                    const u32 top = BusySlots(0), bottom = BusySlots(1);
+                    const bool input = nowUs < g_budget.inputUntil;
+                    const bool yield = !modeChanged && g_captureBudget.replayPair &&
+                                       replay_yield(top, bottom, gap, input);
+                    const bool relief = !modeChanged && !yield && g_map.protect &&
+                                        map_relief(g_map.low, gap, input || !g_inOn || !g_inHave);
+                    g_replayYield += yield;
+                    g_mapRelief += relief;
+                    take = !yield && !relief &&
+                           (modeChanged || !burst_bottom(&g_burst, nowUs, gap, input)) &&
+                           !card_defer(&g_guard216, nowUs, gap, fill / KB, top, bottom, input) &&
+                           play_extra(&g_budget, nowUs, gap,
+                                __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED)) &&
+                           play_room(&g_budget, gap, fill / KB, wait, top, bottom);
+                }
+            } else
+#endif
+                take = lowBottom || PaceTake(sc);
+#if REC_OLD30 == 2
+            if (!sc && g_mapPlay && nowUs < g_burst.until && !modeChanged && t->lastFrameUs &&
+                g_ringMirror && g_ringSize == PLG_RING_BYTES && !g_cfg.mic && !g_cfg.abTest) {
+                take = burst_top(&g_burst, take, (RingFill() + KB - 1u) / KB,
+                                 BusySlots(0), BusySlots(1), frameUs - t->lastFrameUs);
+            }
+#endif
+            if (!take) {
+                if (g_old30 || g_bottomDelta) g_paceSkips[sc]++;
                 g_throttled++;
                 continue;
             }
@@ -736,16 +1080,36 @@ static u32 PollScreens(void)
         if (cap == CAP_QUEUED)
         {
             t->lastRealUs = nowUs;
+#if REC_OLD30 == 2
+            if (sc == 1 && g_mapPlay && g_budget.half)
+                g_budget.alternate = frameUs - t->lastFrameUs < 90000;
+#endif
             t->lastFrameUs = frameUs;
         }
         else if (cap == CAP_BUSY && !isStatic)
             t->pend = t->busy = true;
     }
     g_lastPollUs = nowUs;
+    if (g_old30)
+        g_oldPolls++;
+#if REC_OLD30 == 2
+    if (g_compare) return POLL_REC_US;
+#endif
     /* a game faster than the recording: every poll, so its swaps' times are known (late captures) */
     for (int sc = 0; sc < 2; sc++)
         if ((sc == 0 ? g_cfg.top : g_cfg.bottom) && g_track[sc].hasCap && g_track[sc].swapGapUs < FAST_SWAP_US)
             return POLL_REC_US;
+    if (g_old30 && nowUs < g_fastUntil && !g_paceCut && fill < g_ringSize / 2 &&
+        wakeUs > nowUs + POLL_REC_US)
+    {
+        g_extraPolls++;
+        return POLL_REC_US;
+    }
     const u64 after = TicksToUs64(Ticks() - g_recStartTick);
-    return wakeUs > after + POLL_REC_US ? (u32)(wakeUs - after) : POLL_REC_US;
+    const u32 nap = wakeUs > after + POLL_REC_US ? (u32)(wakeUs - after) : POLL_REC_US;
+#if REC_OLD30 == 2
+    if (g_mapPlay && nowUs < 2000000 && nap > 5000) return 5000;
+    if (g_bgrPair && g_bottomDelta && nap > 8000) return 8000;
+#endif
+    return nap;
 }

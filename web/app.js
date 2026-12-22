@@ -378,6 +378,17 @@
       opts.smooth = false; // Smooth 60 needs the fast encoder
       $('smooth').closest('.opt').hidden = true;
       $('pcOnly').hidden = false;
+      for (const id of ['scale', 'layout', 'quality', 'eq']) {
+        const group = $(id);
+        group.setAttribute('aria-describedby', 'pcOnly');
+        group.addEventListener('pointerdown', (e) => {
+          if (!e.target.closest('button:disabled')) return;
+          const tip = $('pcOnly');
+          tip.scrollIntoView({ block: 'nearest' });
+          if (tip.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+            tip.animate([{ opacity: .45 }, { opacity: 1 }], 350);
+        });
+      }
     }
     // a 60 fps recording (New 3DS) has nothing to fill in: Smooth 60 would load ~33 MB for nothing
     if ((info.fps || 30) >= 60) $('smooth').closest('.opt').hidden = true;
@@ -413,7 +424,12 @@
     report(`rec ${info.name} ${info.size} B ${info.ms} ms ok ${info.ok} closed ${info.closed} | prep ${info.prep} ${info.prepPct} mp4 ${info.mp4}`);
     setLang(info.lang); // the console's language
     document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
-    if (info.name !== name || !info.ok) { fail(t('notFound')); return; }
+    if (info.name !== name || !info.ok) {
+      // A share can change while the page is open. Never silently
+      // download a different recording from an old link.
+      fail(t('notFound'), main);
+      return;
+    }
     $('console').textContent = info.console || '';
     if (info.kind === 'shot') { shotMain(); return; }
     $('steps').hidden = false; // (hidden until the page knows it is a recording, not a screenshot)

@@ -436,14 +436,3 @@ static bool ShotKeyOk(void)
             return false;
     return true;
 }
-
-/* Memory regions and the application memory mode (kernel config page, APPMEMTYPE at 0x1FF80030):
-   an app that needs another mode (the Homebrew Launcher, New 3DS titles) waits for SYSTEM memory. */
-static void LogMemory(const char *when)
-{
-    /* signed: with the launcher plugin's 2 MB taken from it, the game's region can show "below 0" */
-    Log("memory (%s): app mode %u, APPLICATION free %ld KB, SYSTEM free %lu KB, BASE free %lu KB%s", when,
-        *(const volatile u8 *)0x1FF80030, (s32)osGetMemRegionFree(MEMREGION_APPLICATION) / (s32)KB,
-        osGetMemRegionFree(MEMREGION_SYSTEM) / KB, osGetMemRegionFree(MEMREGION_BASE) / KB,
-        "");
-}

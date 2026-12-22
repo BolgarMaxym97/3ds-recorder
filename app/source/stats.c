@@ -25,6 +25,7 @@ static StatsState g_state;
 static char g_shown[STATS_ID_LEN + 2];
 static Thread g_thread;
 static volatile bool g_enabled, g_stop;
+static bool g_net, g_left;   /* the thread is in a network call; the app closed without it (under g_lock) */
 static bool g_noState;           /* stats.ini could not be read */
 static httpcContext g_ctx;
 static bool g_ctxOpen;
@@ -158,13 +159,27 @@ static Piece Collect(const char *path, const char *oldPath, const StatsMark *mar
     return p;
 }
 
+/* The app closes without this thread only while it waits for the network (stats_stop): coming back
+   from there after that, it must not touch the card, which is no longer mounted. */
+static void NetDone(void)
+{
+    LightLock_Lock(&g_lock);
+    g_net = false;
+    const bool left = g_left;
+    LightLock_Unlock(&g_lock);
+    if (left)
+        threadExit(0);
+}
+
 /* One POST; the HTTP status, 0 when it did not get an answer. */
 static u32 Post(const char *path, const char *type, const void *data, size_t len, const char *dumpName)
 {
     u32 status = 0;
+    g_net = true;
     LightLock_Lock(&g_lock);
     if (g_stop || !g_enabled || R_FAILED(httpcOpenContext(&g_ctx, HTTPC_METHOD_POST, path, 0))) {
         LightLock_Unlock(&g_lock);
+        NetDone();
         return 0;
     }
     g_ctxOpen = true;
@@ -181,6 +196,7 @@ static u32 Post(const char *path, const char *type, const void *data, size_t len
     g_ctxOpen = false;
     httpcCloseContext(&g_ctx);
     LightLock_Unlock(&g_lock);
+    NetDone();
     return status;
 }
 
@@ -337,21 +353,29 @@ static void Run(void *arg)
     for (int i = 0; i < 20 && !g_stop; i++)
         svcSleepThread(100 * 1000 * 1000);
     u32 wifi = 0;
+    g_net = true;
     if (!g_stop && R_SUCCEEDED(acInit())) {
         ACU_GetWifiStatus(&wifi);
         acExit();
     }
+    NetDone();
     if (g_stop || !g_enabled || !wifi)
         return;
     /* POST data goes through httpc's shared memory (with 0 every POST fails: 0xD8A0A003, 3ds-ua):
        room for the whole report */
-    if (R_FAILED(httpcInit(NET_HTTPC_SHM)))
+    g_net = true;
+    const Result rc = httpcInit(NET_HTTPC_SHM);
+    NetDone();
+    if (R_FAILED(rc))
         return;
     LogDumpDates();
     if (SendReport())
         SendDump();
     if (!g_stop)   /* the app is closing and may not have waited for this thread: its services go with it */
+    {
+        g_net = true;
         httpcExit();
+    }
 }
 
 void stats_start(bool enabled)
@@ -379,7 +403,18 @@ void stats_stop(void)
     if (g_ctxOpen)
         httpcCancelConnection(&g_ctx);
     LightLock_Unlock(&g_lock);
-    if (R_SUCCEEDED(threadJoin(g_thread, 3ull * 1000 * 1000 * 1000)))
-        threadFree(g_thread);
+    /* 3 s for the network. The card is waited for however long it takes: unmounted under a read, the
+       app crashed on its way out (D1 dump 5106, 2.1.0). (A timeout is no error code: compared with 0.) */
+    while (threadJoin(g_thread, 3ull * 1000 * 1000 * 1000) != 0) {
+        LightLock_Lock(&g_lock);
+        g_left = g_net;
+        const bool left = g_left;
+        LightLock_Unlock(&g_lock);
+        if (left) {
+            g_thread = NULL;
+            return;
+        }
+    }
+    threadFree(g_thread);
     g_thread = NULL;
 }

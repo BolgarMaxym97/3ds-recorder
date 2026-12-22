@@ -105,6 +105,12 @@ static void RingCommit(u32 advance)
         memcpy(g_ring, g_ring + g_ringSize, pos + advance - g_ringSize);
     __atomic_store_n(&g_w, g_w + advance, __ATOMIC_RELEASE);
     const u32 fill = RingFill();
+#if REC_OLD30 == 2
+    /* A single producer publishes complete blocks. A concurrent drain may
+       make this hint redundant. The writer always rechecks its own cursor. */
+    if ((g_bottomDelta || g_captureBudget.replayPair) && fill >= g_block && fill - g_block < advance)
+        LightEvent_Signal(&g_writerEvent);
+#endif
     if (fill > g_ringMax)
         g_ringMax = fill;
 }
@@ -128,6 +134,10 @@ static void PollAudio(void)
     if (g_audioLastPollTick)
     {
         const u32 gap = TicksToUs(tick - g_audioLastPollTick);
+#if REC_OLD30 == 2
+        if (g_compareAudio) g_audioRecover = gap > 4200 && gap < 20000;
+        if ((g_mapPlay || g_old30) && g_compareAudio) sound_late(&g_sound, gap);
+#endif
         if (gap > g_audioMaxGapUs)
             g_audioMaxGapUs = gap;
         if (gap > 4000)
@@ -182,6 +192,23 @@ static void PollAudio(void)
     g_dspCntPrev[1] = cnt[1];
     if (done[0] || done[1])
     {
+#if REC_OLD30 == 2
+        /* Audio thread only. Compare the last two accepted PCM blocks
+           before either is replaced. Unchanged silence is absent in R3D. */
+        if (g_timingMetrics && tick - g_audioLastFrameTick >= SYSCLOCK_ARM11 / 50u) {
+            const u32 elapsed = TicksToUs(tick - g_audioLastFrameTick);
+            ++g_sound.holes;
+            if (sound_low(g_audioLast[0], AUDIO_FRAME) && sound_low(g_audioLast[1], AUDIO_FRAME))
+                ++g_sound.nearSilent;
+            if (elapsed > g_sound.peakGap) {
+                g_sound.peakGap = elapsed;
+                g_sound.peakAt = (u32)(TicksToUs64(tick - g_recStartTick) / 1000u);
+                g_sound.peakPoll = g_audioGapSinceFrame;
+                g_sound.peakTicks = g_dspCntChanges - g_sound.previousTicks;
+            }
+        }
+        g_sound.previousTicks = g_dspCntChanges;
+#endif
         g_audioLastFrameTick = tick;
         g_audioInStall = false;
     }
@@ -202,11 +229,16 @@ static void PollAudio(void)
         g_audioActive[r] = false;
         memcpy(g_audioLast[r], g_audioCur[r], AUDIO_BYTES);
         const u32 head = g_aqHead;
-        if (head - __atomic_load_n(&g_aqTail, __ATOMIC_ACQUIRE) >= g_aqCap)
+        const u32 queued = head - __atomic_load_n(&g_aqTail, __ATOMIC_ACQUIRE);
+        if (queued >= g_aqCap)
         {
             g_audioQueueFull++;
             continue;
         }
+#if REC_OLD30 == 2
+        const u32 depth = queued + 1u;
+        if (depth > g_audioPeak) g_audioPeak = depth;
+#endif
         AudioItem *it = &g_aq[head % g_aqCap];
         it->timeUs = TicksToUs(g_audioStartTick[r] - g_recStartTick);
         it->region = r;
@@ -218,7 +250,7 @@ static void PollAudio(void)
         memcpy(it->pcm, g_audioCur[r], AUDIO_BYTES);
         __atomic_store_n(&g_aqHead, head + 1, __ATOMIC_RELEASE);
     }
-    if (g_aqHead - g_aqTail >= 16)
+    if (g_aqHead - g_aqTail >= (g_bottomDelta ? 8u : 16u))
         LightEvent_Signal(PackerOn() ? &g_packEvent : &g_convEvent);
 }
 
@@ -271,6 +303,20 @@ static u32 AudioPollUs(void)
         return g_cfg.audioPollUs;
     if (g_isNew3ds || g_audioActive[0] || g_audioActive[1])
         return AUDIO_POLL_US;
+#if REC_OLD30 == 2
+    /* A late wake-up on Old: take just the next
+       reading sooner. Never enter the permanent 1 ms mode on Old. */
+    if ((g_mapPlay || g_old30) && g_compareAudio && sound_quick(&g_sound)) {
+        g_audioRecover = false;
+        return AUDIO_POLL_US;
+    }
+    if (g_compareAudio && g_audioLastPollTick && g_audioRecover)
+    {
+        g_audioRecover = false;
+        g_audioCatchups++;
+        return AUDIO_POLL_US;
+    }
+#endif
     return AUDIO_POLL_O3DS_US;
 }
 
@@ -293,8 +339,9 @@ static void AudioMain(void *arg)
                 PollAudio();
         }
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        const u64 sleepNs = !active ? 20ull * 1000 * 1000 : g_cfg.audioDebug ? 250ull * 1000 : AudioPollUs() * 1000ull;
         g_audioInPoll = false;
-        svcSleepThread(!active ? 20ull * 1000 * 1000 : g_cfg.audioDebug ? 250ull * 1000 : AudioPollUs() * 1000ull);
+        svcSleepThread(sleepNs);
     }
 }
 
@@ -350,7 +397,18 @@ static void DrainAudioImpl(void)
             h->screen = R3D_STREAM_AUDIO;
             h->srcFormat = (u8)it->region;
             h->cols = AUDIO_FRAME;
+            NoteEnd(it->timeUs + (u32)((AUDIO_FRAME * 1000000000ull + R3D_AUDIO_RATE_MHZ - 1) / R3D_AUDIO_RATE_MHZ));
             RingCommit(adv);
+#if REC_OLD30 == 2
+            /* Timestamp discontinuities, including silence. Not a count of audible losses. */
+            if (g_old30 || g_timingMetrics)
+            {
+                const u32 gap = it->timeUs - g_dspPrevious;
+                if (g_audioFrames && gap >= 12000 && gap < 0x80000000u)
+                    g_dspHoles++;
+                g_dspPrevious = it->timeUs;
+            }
+#endif
             g_audioFrames++;
         }
         else

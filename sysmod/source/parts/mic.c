@@ -712,6 +712,7 @@ static void DrainMic(void)
         h->screen = R3D_STREAM_VOICE;
         h->srcFormat = MIC_DIV - 1u;
         h->cols = MIC_CHUNK;
+        NoteEnd(g_micWrittenUs);
         RingCommit(adv);
         g_micRecords++;
     }

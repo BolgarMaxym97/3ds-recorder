@@ -265,10 +265,10 @@ static void LedKeep(bool replay)
 
 /* A short signal (ready, saved, error) as LED Studio set it; nothing when it is switched off (the
    lasting light, if any, stays). */
-static void LedSignal(int ev)
+static void LedPlay(const LedEvent *e)
 {
     LedcfgStep st[6];
-    const int n = ledcfg_signal(&g_cfg.ledEv[ev], st);
+    const int n = ledcfg_signal(e, st);
     if (!n)
         return;
     LedStep steps[6];
@@ -276,7 +276,20 @@ static void LedSignal(int ev)
         steps[i] = (LedStep){ st[i].r, st[i].g, st[i].b, st[i].ms };
     LedSequence(steps, (u32)n);
 }
+static void LedSignal(int ev) { LedPlay(&g_cfg.ledEv[ev]); }
 #define LED_SIGNAL(x) LedSignal(x)
+
+/* The card is getting full while a recording runs: orange three times, as bright and as fast as the
+   error light (nothing when that is off), then the recording's light again (LedTick). */
+static void LedLowSpace(void)
+{
+    LedEvent e = g_cfg.ledEv[LED_EV_ERROR];
+    e.pattern = LED_PAT_BLINK3;
+    e.r = LEDCFG_LOW_R;
+    e.g = LEDCFG_LOW_G;
+    e.b = LEDCFG_LOW_B;
+    LedPlay(&e);
+}
 
 /* LED Studio's Preview (the app, REC_CMD_LED_PREVIEW + event): the event on the real LED; a lasting
    light for 4 s, then back to what was lit. */

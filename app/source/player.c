@@ -215,7 +215,7 @@ static void skip(u32 n)
 
 static bool is_frame(u32 m)
 {
-    return m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME ||
+    return m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME ||
            m == R3D_MAGIC_XFRAME || m == R3D_MAGIC_FRAME;
 }
 
@@ -230,7 +230,7 @@ static bool plausible(const R3dRecHeader *h)
         return h->len <= 4096 && h->cols == 160;
     if (m == R3D_MAGIC_INPUT || (!is_frame(m) && m != R3D_MAGIC_END && r3d_skippable(m, h->len)))   /* the buttons; a newer type: stepped over */
         return (h->len & 15u) == 0 && h->len <= (1u << 20);
-    return (m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME ||
+    return (m == R3D_MAGIC_YFRAME || m == R3D_MAGIC_HFRAME || m == R3D_MAGIC_DFRAME || m == R3D_MAGIC_QFRAME || m == R3D_MAGIC_CFRAME || m == R3D_MAGIC_XFRAME ||
             m == R3D_MAGIC_FRAME) &&
            h->len <= MAX_RECORD &&
            (h->screen & 0x3F) <= 1 && (h->cols == 400 || h->cols == 320);
@@ -238,7 +238,7 @@ static bool plausible(const R3dRecHeader *h)
 
 static u32 stored_len(const R3dRecHeader *h)
 {
-    return h->magic == R3D_MAGIC_YFRAME || h->magic == R3D_MAGIC_HFRAME || h->magic == R3D_MAGIC_QFRAME ||
+    return h->magic == R3D_MAGIC_YFRAME || h->magic == R3D_MAGIC_HFRAME || h->magic == R3D_MAGIC_DFRAME || h->magic == R3D_MAGIC_QFRAME ||
                        h->magic == R3D_MAGIC_CFRAME ||
                        h->magic == R3D_MAGIC_XFRAME
                ? (h->len + 15) & ~15u
@@ -457,7 +457,7 @@ static void video_frame(const R3dRecHeader *h, const u8 *payload, bool publish)
     const bool key = h->magic == R3D_MAGIC_FRAME || (h->screen & R3D_SCREEN_KEY);
     if (!key && !g_haveKey[sc])
         return; /* after a seek: wait for this screen's keyframe */
-    if (h->magic == R3D_MAGIC_CFRAME && publish) {
+    if (h->magic == R3D_MAGIC_CFRAME && publish && !(h->screen & R3D_SCREEN_RETAIN)) {
         /* A picture on its own: straight into the texture's memory, not into g_cur and from there
            (a copy of the whole frame less, 60 times a second with both screens at 30). g_cur no
            longer holds the picture: the next frame must be a keyframe, and after C420 it is. */
@@ -486,6 +486,8 @@ static void video_frame(const R3dRecHeader *h, const u8 *payload, bool publish)
             memcpy(g_cur[sc], payload, words * 2);
     } else if (h->magic == R3D_MAGIC_YFRAME)
         bad = codec_xr32_decode(payload, h->len, g_cur[sc], words, key);
+    else if (h->magic == R3D_MAGIC_DFRAME)
+        bad = key || codec_d420_apply(payload, h->len, g_cur[sc], cols);
     else if (h->magic == R3D_MAGIC_QFRAME)
         bad = codec_q565_decode(payload, h->len, g_cur[sc], words);
     else if (h->magic == R3D_MAGIC_CFRAME)
@@ -783,7 +785,7 @@ static bool decode_due(u32 now)
     if (q->h.timeUs > now + DUE_US)
         return false;
     const int qsc = q->h.screen & 0x3F;
-    if (q->h.magic == R3D_MAGIC_CFRAME && qsc <= 1) {
+    if (q->h.magic == R3D_MAGIC_CFRAME && !(q->h.screen & R3D_SCREEN_RETAIN) && qsc <= 1) {
         /* Behind: C420 frames are thinned evenly (every second one of the bottom screen, then of
            the top one too) instead of dropped in runs as they fall late. Back to all of them
            after THIN_CALM_US without a late frame. */
@@ -808,7 +810,7 @@ static bool decode_due(u32 now)
            XR32 frame after it is a keyframe, so it is not decoded either; any other frame is
            decoded for the ones after it. The sound went dry 355 times in a 40 s recording with
            every late frame decoded and shown (O3DS 0.12.0, 2026-11-11). */
-        if (q->h.magic != R3D_MAGIC_CFRAME)
+        if (q->h.magic != R3D_MAGIC_CFRAME || (q->h.screen & R3D_SCREEN_RETAIN))
             video_frame(&q->h, q->data, false);
         g_framesLate++;
         queue_pop();

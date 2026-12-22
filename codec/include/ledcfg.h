@@ -33,6 +33,10 @@ static const char *const LEDCFG_KEY[LED_EV_COUNT] = {"led_ready", "led_rec", "le
                                                           "led_shot"};
 static const char *const LEDCFG_PAT[LED_PAT_COUNT] = {"solid", "breathe", "glow", "blink2", "blink3"};
 static const char *const LEDCFG_SPEED[3] = {"slow", "normal", "fast"};
+/* the orange of "the card is getting full" (the module blinks it as the error light is set) */
+#define LEDCFG_LOW_R 0xFF
+#define LEDCFG_LOW_G 0x60
+#define LEDCFG_LOW_B 0x00
 /* brightness 1-5 as the MCU's 0-255; 1 is the replay buffer's faint blue of 1.7 (0x28) */
 static const uint8_t LEDCFG_LEVEL[6] = {0, 0x28, 0x50, 0x82, 0xBE, 0xFF};
 

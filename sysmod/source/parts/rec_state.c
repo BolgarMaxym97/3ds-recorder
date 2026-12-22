@@ -12,6 +12,9 @@ typedef struct {
     u8 screen, isStatic, wide;   /* wide: the top screen's 800 px mode, 800 columns DMA'd */
     u32 fmt, stride, size, timeUs;
     u64 startTick;
+#if REC_OLD30 == 2
+    u64 readyTick;
+#endif
     u32 pa;               /* the framebuffer it was read from (a game's new frame is usually in the other one) */
     u8 packed;            /* EncodeSlot packed it to RGB565 in place (Q565): what a screenshot then reads (ShotKeep) */
     volatile u8 claimed;  /* two converters (g_dual): one of them encodes it */
@@ -86,7 +89,7 @@ static const char *const AB_NAMES[AB_VARIANTS] = { "default", "lossless", "throt
 #define C420_LEAVE_PCT   25u
 #define C420_CALM_FRAMES 8u
 static bool   g_c420On;
-static bool   g_c420Always;              /* every frame C420, no reference frames (g_prev is NULL) */
+static bool   g_c420Always;              /* plugin C420 profile, optional bottom reference */
 static bool   g_c420Mode[2];             /* this screen's frames go out as C420 now */
 static u32    g_c420Hot[2], g_c420Calm[2];
 static bool   g_sampled[2];              /* g_samples holds the last frame's sample */
@@ -111,6 +114,56 @@ static u32    g_lastCodec;               /* the codec of the frame EncodeFrame j
 static u64    g_waitUs[2];               /* capture start to encode start, summed: the converter's lag */
 static u32    g_waitN[2];                /* frames in g_waitUs */
 static u32    g_waitMaxUs[2];
+#include "compact.h"
+static Compact g_compact;
+static bool g_bottomDelta;
+static u32 g_otherEndUs; /* single ring producer, read only after drain */
+static void NoteEnd(u32 us)
+{
+    if (us > g_otherEndUs) g_otherEndUs = us;
+}
+static u32 g_joinGapMs, g_firstVideoUs;
+static bool   g_old30;
+#if REC_OLD30 == 2
+#include "pace30.h"
+static bool g_bgrPair;
+#include "map_pace.h"
+#include "guard214.h"
+#include "rc215.h"
+#include "rc216.h"
+#include "rc217.h"
+#include "rc218.h"
+static CardBurst g_burst;
+static u32 g_topRecovered, g_replayYield, g_mapRelief;
+static Guard216 g_guard216;
+static CaptureBudget g_captureBudget;
+static PlayBudget g_budget;
+static SoundWatch g_sound;
+static bool g_mapPlay, g_idleProbe, g_idleFast;
+static u32 g_solidFrames, g_extraRoom, g_slowPollAt, g_slowPollKB;
+static u32 g_inputUntil;
+#include "map_delta.h"
+static MapDelta g_delta;
+static MapPace g_map;
+static bool g_smashPair;
+static u32 g_lastGapN;
+static struct { u32 at, gap, kb, cost; } g_lastGaps[10];
+static SparseTrial g_sparse;
+static u32 g_pollRequested, g_wakeLate, g_wakePeak, g_bottomCost;
+static u64 g_sleepStart;
+static u32 g_noSlotByScreen[2], g_ringByScreen[2], g_maxBusy[2], g_quietCuts;
+static u32 g_dmaPeak[2], g_readyPeak[2], g_readySlow[2], g_stale[2], g_refHeld;
+static volatile u32 g_pairs, g_sdBusyMs, g_dspHoles;
+static u32 g_dspPrevious;
+static volatile bool g_pairOn;
+static bool g_manualRace, g_timingMetrics, g_fastPair, g_compareAudio, g_audioRecover;
+static u32 g_pressureTicks, g_lend, g_lendTicks, g_maxPollUs, g_late50, g_gapNear5[2];
+static u64 g_cardProgressUs, g_cardRead;
+static u32 g_cardCap, g_cardSkips, g_cardWorst, g_cardRelief, g_audioPeak;
+static u32 g_earlyGap[2], g_pollAtMax, g_audioCatchups;
+#endif
+static u32    g_secondRepeats;   /* published by VideoStored, sampled by PollScreens */
+static u32    g_gap50[2], g_gap100[2], g_gapMax[2];   /* frame timestamps, microseconds */
 static bool   g_paced;                   /* the pacer (PaceUpdate) instead of the throttle steps */
 static u32    g_abNext, g_abVariant;
 /* throttled bottom screen: 2 captures in every 3 (both screens; 1: 1 in 2). In Mario Kart 7 (O3DS
@@ -123,8 +176,8 @@ static u32 g_audioReserveBytes = AUDIO_RESERVE;   /* half in the plugin's small 
 static volatile bool g_audioReserve;   /* audio on: video leaves AUDIO_RESERVE of ring free */
 static u32    g_ringSize;
 static volatile u64 g_w, g_r;
-static volatile bool g_writerActive;   /* a file is open and the writer drains the ring */
-static volatile bool g_writerBusy;     /* writer inside an iteration (set before it checks g_writerActive) */
+static _Atomic bool g_writerActive;   /* a file is open and the writer drains the ring */
+static _Atomic bool g_writerBusy;     /* writer inside an iteration (set before it checks g_writerActive) */
 static Handle g_file;
 static u64    g_written, g_allocated;
 static volatile Result g_writeRc;
@@ -187,6 +240,12 @@ static void Drop(int kind, int screen, Result rc)
     const u32 nowUs = TicksToUs(Ticks() - g_recStartTick);
     LightLock_Lock(&g_dropLock);
     g_drops[kind]++;
+#if REC_OLD30 == 2
+    if ((unsigned)screen < 2) {
+        g_noSlotByScreen[screen] += kind == DROP_NO_SLOT;
+        g_ringByScreen[screen] += kind == DROP_RING;
+    }
+#endif
     if (kind <= DROP_DMA_ERROR || kind == DROP_DMA_LIMIT)
         g_dropped++;
     DropBurst *b = NULL;
@@ -212,6 +271,10 @@ static void Drop(int kind, int screen, Result rc)
     LightLock_Unlock(&g_dropLock);
 }
 static LightEvent g_convEvent;
+#if REC_OLD30 == 2
+static LightEvent g_writerEvent;
+static u32 g_lightFrames, g_quickRestore;
+#endif
 
 /* prepared file */
 static Thread g_prepThread;

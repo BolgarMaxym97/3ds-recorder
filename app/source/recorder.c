@@ -1,6 +1,7 @@
 #include "recorder.h"
 #include "recfile.h"
 
+#include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -375,12 +376,12 @@ int recorder_take_recovered(char *name, size_t cap)
     return n;
 }
 
-static void Status(RecStatus *out, bool beat);
+static void Status(RecStatus *out, bool beat, bool panel);
 
-void recorder_status(RecStatus *out) { Status(out, false); }
-void recorder_poll(RecStatus *out) { Status(out, true); }
+void recorder_status(RecStatus *out) { Status(out, false, false); }
+void recorder_poll(RecStatus *out, bool panel) { Status(out, true, panel); }
 
-static void Status(RecStatus *out, bool beat)
+static void Status(RecStatus *out, bool beat, bool panel)
 {
     memset(out, 0, sizeof(*out));
     Handle m = OpenModule();
@@ -391,6 +392,13 @@ static void Status(RecStatus *out, bool beat)
     if (s) {
         out->readable = true;
         out->state = s->state;
+        if (s->version >= 7) {
+            out->prepSupported = true;
+            out->prepState = s->prepState;
+            out->prepMb = s->prepMb;
+            if (beat)
+                s->panelMs = panel ? (u32)(svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000u)) : 0;
+        }
         out->recSeconds = s->recSeconds;
         out->recKb = s->recKb;
         out->framesTop = s->framesTop;
@@ -559,6 +567,14 @@ bool recorder_command(u32 cmd)
         return false;
     volatile RecShared *s = MapShared(m);
     if (s) {
+        if (cmd == REC_CMD_PREPARE) {
+            if (s->version != 7 || s->state != REC_STATE_IDLE || s->cmd || s->replayOn) {
+                UnmapShared();
+                svcCloseHandle(m);
+                return false;
+            }
+            s->panelMs = BeatNowMs();
+        }
         s->cmd = cmd;
         UnmapShared();
     }
@@ -773,6 +789,14 @@ Result recorder_install_and_start(const char **step)
         *step = "luma_old";
         return -4;
     }
+    /* Do not install, stop or replace a module on the wrong volume. */
+    if (!recorder_luma_sd_mode()) {
+        if (ModuleRunning() && recorder_module_file() == MODULE_SAME)
+            return 0;
+        *step = "CTRNAND";
+        app_log("start refused: Luma STARTED FROM CTRNAND, module path on SD");
+        return (Result)0xC8804478;
+    }
     app_log("start: checking the module file");
     InstallLauncher();
     if (recorder_module_file() != MODULE_SAME) {
@@ -793,7 +817,7 @@ Result recorder_install_and_start(const char **step)
         return -3;
     }
     *step = "start";
-    app_log("start: launching");
+    app_log("start: launching, Luma source %s", recorder_luma_sd_mode() ? "SD or unknown" : "CTRNAND");
     const Result rc = WithPmApp(LaunchFn, NULL);
     app_log("start: launched, rc %08lX", (unsigned long)rc);
     return rc;
@@ -888,6 +912,30 @@ static void RemoveAutostart(void)
     RemoveAutostartFile("/luma/titles/0004013020002202/exheader.bin");
 }
 
+/* The space the module keeps ready for recordings (hidden, up to ~900 MB). They hold no recording.
+   By prefix: a title's own ones (tools/prepare_reserves.py) as well. */
+static void RemoveReserves(void)
+{
+    char names[8][64];
+    size_t n;
+    unsigned rounds = 0;
+    do { /* collected first: nothing is deleted from a directory while it is being read */
+        n = 0;
+        DIR *d = opendir(REC_SDMC(REC_PATH_RECORDINGS));
+        if (!d)
+            return;
+        for (struct dirent *e; n < 8 && (e = readdir(d));)
+            if (strncmp(e->d_name, ".reserve218-", 12) == 0 && strlen(e->d_name) < sizeof(names[0]))
+                strcpy(names[n++], e->d_name);
+        closedir(d);
+        for (size_t i = 0; i < n; i++) {
+            char path[128];
+            snprintf(path, sizeof(path), REC_PATH_RECORDINGS "/%.63s", names[i]);
+            FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, path));
+        }
+    } while (n == 8 && ++rounds < 8);
+}
+
 bool recorder_uninstall(bool recordings, const char *selfPath)
 {
     recorder_stop();
@@ -900,13 +948,14 @@ bool recorder_uninstall(bool recordings, const char *selfPath)
                                         REC_APP_LOG_FS, REC_APP_LOG_OLD_FS, STATS_INI_FS,
                                         REC_LAUNCH_FS, REC_PATH_PLG_BY_US, REC_PATH_ORDER_TMP, REC_LAUNCH_FS ".new", REC_CXI_FS ".new",
                                         REC_PATH_AUTOSTART, REC_PATH_BOOT_TRY, REC_PATH_AUTO_BLOCK,
-                                        REC_PATH_NO_PLG, REC_PATH_PLG_TRY,
+                                        REC_PATH_NO_PLG, REC_PATH_PLG_TRY, REC_PATH_IR_TRY, REC_PATH_TITLES,
                                         REC_PATH_NEXT, REC_PATH_INFO,
                                         /* the replay buffer's 2 x 256 MB: the module removes them only when it exits
                                            cleanly (not after a power-off, nor when it was not running) */
                                         REC_PATH_REPLAY0, REC_PATH_REPLAY1};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
         FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, files[i]));
+    RemoveReserves();
     if (recordings)
         FSUSER_DeleteDirectoryRecursively(g_sd, fsMakePath(PATH_ASCII, REC_FILES_FS));
     else

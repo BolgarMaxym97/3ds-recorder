@@ -25,6 +25,7 @@ static bool IsNew3ds(void);
 static void LoadConfig(void)
 {
     g_cfgKeys = 0;
+    g_cfg.old30 = REC_OLD30 != 0;
     ledcfg_defaults(g_cfg.ledEv, (int)g_cfg.led);   /* (no file: 1.7's lights) */
     FILE *f = fopen(CONFIG_SD, "r");
     if (!f)
@@ -95,6 +96,8 @@ static void LoadConfig(void)
             g_cfg.replay = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "rec_from_replay") == 0)
             g_cfg.recFromReplay = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(p, "skip_short") == 0)
+            g_cfg.skipShort = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "screenshots") == 0)
             g_cfg.shots = strcasecmp(v, "off") != 0;
         else if (strcasecmp(p, "screenshot_screens") == 0)
@@ -154,6 +157,8 @@ static void LoadConfig(void)
         }
         else if (strcasecmp(p, "o3ds_core") == 0)
             g_cfg.o3dsCore = strcmp(v, "0") == 0 ? 0 : strcmp(v, "1") == 0 ? 1 : -1;
+        else if (strcasecmp(p, "old30") == 0)
+            g_cfg.old30 = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "o3ds_dual") == 0)
             g_cfg.o3dsDual = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "axi_qos") == 0)
@@ -168,6 +173,8 @@ static void LoadConfig(void)
             g_cfg.appMemFix = strcasecmp(v, "off") != 0;
         else if (strcasecmp(p, "ctrpf_capture") == 0)
             g_cfg.ctrpf = strcasecmp(v, "off") != 0;
+        else if (strcasecmp(p, "zlzr_in_games") == 0)
+            g_cfg.zlzrInGames = strcasecmp(v, "off") != 0;
         else if (strcasecmp(p, "launch_hold") == 0)
             g_cfg.launchHold = strcasecmp(v, "on") == 0 ? 1 : strcasecmp(v, "off") == 0 ? 0 : -1;
         else if (strcasecmp(p, "codec_bench") == 0)

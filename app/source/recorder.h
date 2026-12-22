@@ -68,6 +68,8 @@ typedef struct {
     char lastShot[32];
     u32 clipMissWhy;         /* the clip hotkey saved nothing since the app last looked (recorder_poll):
                                 REC_CLIP_MISS_* (shared.h), 0 not (or a module older than 2.0.3) */
+    bool prepSupported;
+    u32 prepState, prepMb;
 } RecStatus;
 
 typedef struct {
@@ -93,7 +95,7 @@ void recorder_status(RecStatus *out);
 /* The same from the UI's loop, which also tells the module that the app is on the screen (the
    replay buffer pauses meanwhile: shared.h appBeat). Not from background threads: they run while
    the app is suspended too. */
-void recorder_poll(RecStatus *out);
+void recorder_poll(RecStatus *out, bool panel);
 /* The same beat from a thread, every second, so that a UI loop that stands still a few seconds does
    not let the replay buffer start over the app: started before the UI loop, stopped after it;
    recorder_beat_round() at each round of it. */

@@ -74,6 +74,7 @@
     X(S_DELETING, "Deleting…") \
     X(S_MSG_SYSTEM_STOP, "Recording of %s stopped because the console restarted or turned off (System Settings restart it on exit). It is saved.") \
     X(S_MSG_GAME_STOP, "Recording of %s is saved. On Old 3DS a game that needs extra memory restarts the console when it closes, and the recording stops there.") \
+    X(S_MSG_CUT_KEPT, "A cut-off recording could not be repaired. Its file stays on the SD card, in the recordings folder (.cut).") \
     X(S_MSG_RECOVERED, "Recording of %s was cut off (power or a crash): what reached the card is saved.") \
     X(S_MSG_SOON, "This comes in a later update.") \
     X(S_FR_EYEBROW, "Checks before recording") \
@@ -107,7 +108,7 @@
     X(S_H1, "How to record") \
     X(S_H1_BODY, "1. Open this app: the recorder starts by itself, the LED glows blue for a moment.\n2. Go to HOME and start a game. You can close the app: the recorder keeps running.\n3. Press %s: recording starts, the LED breathes red.\n4. The whole console is recorded: game, HOME, other apps, with sound, into one file.\n5. Press %s again: the recording is saved, the LED blinks green twice.") \
     X(S_H2, "What the LED means") \
-    X(S_H2_BODY, "Blue for 1.5 s: the recorder started and is ready.\nRed, breathing: recording.\nFaint blue, steady: Replay keeps the last seconds.\nGreen twice: a recording or a clip is saved.\nRed three times: an error, or Replay does not run there (see 8); open this app.\nViolet glow: a screenshot is saved.\nNo light and the hotkey does nothing: the recorder is off, or the console was just turned on (see 3).") \
+    X(S_H2_BODY, "Blue for 1.5 s: the recorder started and is ready.\nRed, breathing: recording.\nFaint blue, steady: Replay keeps the last seconds.\nGreen twice: a recording or a clip is saved.\nRed three times: an error, or Replay does not run there (see 8); open this app.\nOrange three times: under 10 minutes of recording fit on the SD card.\nViolet glow: a screenshot is saved.\nNo light and the hotkey does nothing: the recorder is off, or the console was just turned on (see 3).") \
     X(S_H3, "After turning the console on") \
     X(S_H3_BODY, "With Settings → Recorder → Launch On Startup the recorder starts with the console by itself (see 9). Without it, the recorder starts when you open this app: after each power-on open the app once, that is all. Leaving the app does not stop it; to stop it until the app is opened again, switch Recorder off on the panel. Leaving System Settings or starting a DS or GBA game restarts the console like turning it off: a recording is saved and stops there, and the recorder starts again when you open this app (or by itself with Launch On Startup). Closing the lid saves a recording; it goes on when the lid opens and becomes one recording again (see 10).") \
     X(S_H4, "Getting a recording off") \
@@ -186,6 +187,10 @@
     X(S_INPUTS_NOTE, "Record Buttons: the buttons, the Circle Pad and the touch screen go into each recording (a few KB a minute). They show only where you ask: Y in the player, Settings → App → Buttons In Video, the converter page, r3d2video.") \
     X(S_MP4_INPUTS, "Buttons In Video") \
     X(S_MP4_INPUTS_NOTE, "Buttons In Video: the MP4s this app makes show the buttons pressed, beside the bottom screen (in a corner with one screen). For recordings made with Record Buttons on; MP4s already made stay as they are.") \
+    X(S_ADVANCED, "Advanced") \
+    X(S_PREP_SD, "Prepare SD card") \
+    X(S_PREP_EXTRA, "Reserve more") \
+    X(S_PREP_SD_NOTE, "The recorder prepares space automatically while open. For manual preparation, start the recorder and turn Replay off. Stay on this page until it finishes.") \
     X(S_SDTEST, "Test SD Card") \
     X(S_SDTEST_NOTE, "Test SD Card: writes 96 MB the way the recorder does, shows how fast the card is and what that is enough for, then deletes them.") \
     X(S_UPDATES, "Updates") \
@@ -474,6 +479,13 @@
     X(S_MIC_NOTE, "Microphone: your voice goes into normal recordings (not Replay clips), so you can talk over the game. In HOME Menu it sounds a bit muffled. A program that uses the microphone (3DS Sound, a voice chat) has it until you close it; your voice is there only while it listens. The voice stays in the recording on the SD card; Share Statistics never sends it.") \
     X(S_MIC_VOL_NOTE, "Voice and game volume: how the player and new MP4s mix them. The recording keeps both as they were, so you can change these later; the converter page has its own. The game is quieter only in recordings with a voice.") \
     X(S_MIC_FILTER_NOTE, "Noise Filter: takes the steady hiss out of the voice in the player and new MP4s. Button clicks stay.") \
+    X(S_SKIP_SHORT, "Skip Short Recordings") \
+    X(S_SKIP_SHORT_NOTE, "Skip Short Recordings: a recording you stop with the hotkey within 3 seconds of its start is not kept, and the LED goes out without the green light. Recordings that go on from Replay are always kept.") \
+    X(S_GAL_SELECT, "Select") \
+    X(S_GAL_SELECTED, "Selected: %d · %s") \
+    X(S_DEL_N_TITLE, "Delete the selected files?") \
+    X(S_DEL_N_BODY, "Selected: %d · %s. The files are removed from the SD card.") \
+    X(S_DELETED_N, "Deleted: %d of %d.") \
     X(S_REPLAY_NOTE, "Replay: while a game runs, the recorder keeps its last seconds, and the clip hotkey saves them as a clip (it turns up in the Gallery). Off: the clip hotkey saves nothing (the LED blinks red three times). The LED glows faint blue while it keeps them.")
 
 typedef enum {

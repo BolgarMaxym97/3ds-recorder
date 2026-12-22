@@ -4,7 +4,14 @@
 
 /* ------------------------------------------------------------------ converter */
 
-static u32 RingFill(void) { return (u32)(g_w - g_r); }
+static u32 RingFill(void)
+{
+    /* A reader on a third core can see a newer drain than its producer
+       snapshot. Read the consumer first and saturate transient overfill. */
+    const u64 read = __atomic_load_n(&g_r, __ATOMIC_ACQUIRE);
+    const u64 fill = __atomic_load_n(&g_w, __ATOMIC_ACQUIRE) - read;
+    return fill > g_ringSize ? g_ringSize : (u32)fill;
+}
 
 static void RingCommit(u32 advance);
 
@@ -36,7 +43,12 @@ static bool PackerOn(void) { return g_stageN != 0; }
 static bool StagesIdle(void) { return g_stHead == g_stTail; }
 
 /* Ring bytes free for a new record: what the writer has not reached, less what staged frames hold. */
-static u32 RingFree(void) { return g_ringSize - RingFill() - g_reserved; }
+static u32 RingFree(void)
+{
+    const u32 room = g_ringSize - RingFill();
+    const u32 pending = __atomic_load_n(&g_reserved, __ATOMIC_ACQUIRE);
+    return pending < room ? room - pending : 0;
+}
 
 /* Writes the pad record that fills the ring's tail. */
 static void PutPad(u32 pos, u32 padBytes)
@@ -58,6 +70,56 @@ static void VideoStored(int sc, u64 at, const R3dRecHeader *h)
     /* the record's time in 64 bits: it is not later than now, and less than a wrap earlier */
     const u64 now = TicksToUs64(Ticks() - g_recStartTick);
     const u64 us = now - (u32)((u32)now - h->timeUs);
+#if REC_OLD30 == 2
+    if (g_old30 || g_timingMetrics || g_captureBudget.monitor || g_captureBudget.replayPair)
+#else
+    if (g_old30)
+#endif
+    {
+        if (g_hasFrame[sc] && us > g_storedUs[sc])
+        {
+            const u32 gap = (u32)(us - g_storedUs[sc]);
+#if REC_OLD30 == 2
+            if (!sc && gap >= 100000 && (g_bgrPair || g_smashPair) && g_lastGapN < 10) {
+                const u32 i = g_lastGapN++;
+                g_lastGaps[i].at = (u32)(us / 1000);
+                g_lastGaps[i].gap = gap;
+                g_lastGaps[i].kb = RingFill() / KB;
+                g_lastGaps[i].cost = __atomic_load_n(&g_bottomCost, __ATOMIC_RELAXED);
+            }
+            if (!g_earlyGap[sc]) g_earlyGap[sc] = gap;
+            if (gap >= 65000 && g_storedUs[sc] >= 4900000)
+                g_gapNear5[sc] += (g_storedUs[sc] + 100000) % 5000000 <= 200000;
+#endif
+            g_gap50[sc] += gap >= 50000;
+            g_gap100[sc] += gap >= 100000;
+            if (gap > g_gapMax[sc])
+                g_gapMax[sc] = gap;
+        }
+        if ((g_old30 || g_bottomDelta
+#if REC_OLD30 == 2
+             || g_idleProbe
+#endif
+            ) && sc == SecondScreen())
+        {
+            /* Both full screens need exactly two zero runs in XR32. A
+               literal takes at least six bytes. Never guess by address. */
+            const bool same = h->magic == R3D_MAGIC_YFRAME && h->len == 4 && !(h->screen & R3D_SCREEN_KEY);
+#if REC_OLD30 == 2
+            if ((g_bgrPair || g_smashPair) && g_bottomDelta && sc == 1)
+                __atomic_store_n(&g_bottomCost, h->len, __ATOMIC_RELEASE);
+            if (g_bottomDelta && sc == 1) {
+                const bool small = h->magic == R3D_MAGIC_YFRAME && h->len && h->len <= 8192 &&
+                                   !(h->screen & R3D_SCREEN_KEY);
+                const u32 count = __atomic_load_n(&g_lightFrames, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_lightFrames, small ? (count < 3 ? count + 1 : 3) : 0, __ATOMIC_RELAXED);
+            }
+#endif
+            const u32 n = __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_secondRepeats, old30_repeat_count(n, same), __ATOMIC_RELAXED);
+        }
+    }
+    if (!g_hasFrame[0] && !g_hasFrame[1]) g_firstVideoUs = h->timeUs;
     g_storedUs[sc] = us;
     g_hasFrame[sc] = true;
     g_lastFmt[sc] = h->srcFormat;
@@ -256,7 +318,7 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
     if (g_intraOn && busy && sameSize)
         g_intraBusy++;
     else if (g_intraOn && sameSize && g_codecFrames[sc] && !(fmt & WIDE_FMT) && (fmt & 7u) == FB_RGB565 &&
-             codec_changed_pct(g_prev[sc], src, cols, rows, stride) > Q565_CHANGED_PCT)
+             codec_prefer_q565(g_prev[sc], src, cols, rows, stride))
     {
         const u32 len = g_q565ArmBad ? (u32)codec_q565_encode(src, cols, rows, stride, dst, cap)
                                      : (u32)codec_q565_encode_arm(src, cols, rows, stride, dst, cap);
@@ -282,9 +344,44 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
         const u32 f = fmt & 7u, bpp = f == FB_RGBA8 ? 4u : f == FB_BGR8 ? 3u : 2u;
         const u32 colStride = fmt & WIDE_FMT ? 2u * stride : stride;
         const bool known = sameSize && g_sampled[sc];
-        const u32 pct = g_c420Always ? 100u : codec_sample_changed(g_samples[sc], src, cols, rows, colStride, bpp, !known);
+        const bool hybrid = g_bottomDelta && sc == 1;
+        const bool sample565 = hybrid && f == FB_BGR8 && !(fmt & WIDE_FMT) && cols == 320 && rows == 240 && stride >= 720;
+        const u32 pct = sample565 ? compact_sample565(g_samples[sc], src, stride, !known) :
+                        g_c420Always && !hybrid ? 100u : codec_sample_changed(g_samples[sc], src, cols, rows, colStride, bpp, !known);
         g_sampled[sc] = true;
-        if (g_c420Always)
+        if (hybrid) {
+            const bool tracking = g_codecFrames[sc] != 0;
+#if REC_OLD30 == 2
+            if (g_bgrPair && sample565) {
+                ++g_sparse.activity[pct <= 2 ? 0 : pct <= 16 ? 1 : pct < 25 ? 2 : 3];
+                g_sparse.candidate = tracking && pct <= 2 && stride == 720;
+            } else {
+                g_sparse.candidate = false;
+            }
+#endif
+            const bool tight = cap < codec_xr32_max_size(words) ||
+                               (!tracking && compact_key_blocked(&g_compact, RingFill(), g_ringSize));
+            const bool bgr = f == FB_BGR8 && !(fmt & WIDE_FMT) && known;
+            if (!known || (fmt & WIDE_FMT) || (f != FB_BGR8 && f != FB_RGB565))
+                g_compact.quiet = g_compact.calm = 0;
+#if REC_OLD30 == 2
+            const u32 prevWaitKey = g_compact.waitKey, prevWaitBusy = g_compact.waitBusy;
+#endif
+            const bool delta = bgr ? compact_bgr(&g_compact, tracking, pct, tight, busy)
+                : f == FB_RGB565 && !(fmt & WIDE_FMT) && known &&
+                  compact_delta(&g_compact, tracking, pct, tight, busy);
+#if REC_OLD30 == 2
+            if (g_bgrPair && sample565 && TicksToUs64(Ticks() - g_recStartTick) < 20000000ull) {
+                const unsigned why = delta ? 0 : !known ? 1 : pct >= 25 || (!tracking && pct > 16) ? 2 :
+                                     g_compact.waitKey != prevWaitKey || (tracking && tight) ? 3 :
+                                     g_compact.waitBusy != prevWaitBusy ? 4 : 5;
+                ++g_sparse.reasons[why];
+            }
+#endif
+            if (delta != tracking) g_compact.switches++;
+            g_c420Mode[sc] = !delta;
+        }
+        else if (g_c420Always)
             g_c420Mode[sc] = true;
         else if (!known)
         {
@@ -313,28 +410,76 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
         }
         if (g_c420Mode[sc])
         {
-            const u32 len = fmt & WIDE_FMT ? (u32)codec_c420_encode_conv(src, cols, rows, 2u * stride, fmt, WideColumn, dst)
-                            : f == FB_RGB565 ? (u32)codec_c420_encode(src, cols, rows, stride, dst)
-                            : f == FB_BGR8 && g_c420Arm && codec_c420_arm_fits(src, rows, stride, dst)
-                                ? (__atomic_fetch_add(&g_c420ArmFrames, 1u, __ATOMIC_RELAXED), (u32)codec_c420_encode_bgr8_arm(src, cols, rows, stride, dst))
-                            : f == FB_BGR8 || f == FB_RGBA8 ? (u32)codec_c420_encode_888(src, cols, rows, stride, bpp, dst)
-                            : (u32)codec_c420_encode_conv(src, cols, rows, stride, fmt, fb_column_to_rgb565, dst);
+            u8 *output = dst;
+#if REC_OLD30 == 2
+            const bool patch = REC_MAP_PATCH && g_bgrPair && sample565 && stride == 720 && !g_replay &&
+                               g_prev[sc] && cap >= MAP_BYTES && !PackerOn();
+            if (patch && !g_delta.bypass)
+                output = map_target(&g_delta, g_prev[sc]);
+            else if (sc == 1) {
+                g_delta.chain = 0;
+                if (g_delta.bypass) --g_delta.bypass;
+            }
+            u32 flat = 0;
+            if (g_mapPlay && f == FB_BGR8 && !(fmt & WIDE_FMT) && stride == 720 &&
+                tiled_bgr(src, words * 3u)) {
+                u32 block;
+                codec_c420_encode_888(src, 2, 2, stride, 3, (u8 *)&block);
+                for (u32 k = 0; k < words; k += 4) memcpy(output + k, &block, 4);
+                flat = words;
+                ++g_solidFrames;
+            }
+            const u32 len = flat ? flat :
+#else
+            const u32 len =
+#endif
+                            fmt & WIDE_FMT ? (u32)codec_c420_encode_conv(src, cols, rows, 2u * stride, fmt, WideColumn, output)
+                            : f == FB_RGB565 ? (u32)codec_c420_encode(src, cols, rows, stride, output)
+                            : f == FB_BGR8 && g_c420Arm && codec_c420_arm_fits(src, rows, stride, output)
+                                ? (__atomic_fetch_add(&g_c420ArmFrames, 1u, __ATOMIC_RELAXED), (u32)codec_c420_encode_bgr8_arm(src, cols, rows, stride, output))
+                            : f == FB_BGR8 || f == FB_RGBA8 ? (u32)codec_c420_encode_888(src, cols, rows, stride, bpp, output)
+                            : (u32)codec_c420_encode_conv(src, cols, rows, stride, fmt, fb_column_to_rgb565, output);
             if (len)
             {
-                C420hBench(sc, dst, cols, len);
-                if (g_c420Keep[sc] && len <= cols * rows)
-                    memcpy(g_c420Keep[sc], dst, len);
+                C420hBench(sc, output, cols, len);
+                if (g_c420Keep[sc] && len <= cols * rows) {
+#if REC_OLD30 == 2
+                    /* Only this path has an independent, fixed-size key
+                       for every frame. No delta can depend on a skipped key. */
+                    if (sc == 1 && g_captureBudget.replayPair &&
+                        replay_repeat(g_c420Keep[sc], output, len,
+                            (u32)(TicksToUs64(Ticks() - g_recStartTick) - g_storedUs[sc]),
+                            g_hasFrame[sc] && g_lastC420[sc] && g_lastFmt[sc] == (u8)fmt &&
+                            !PackerOn())) {
+                        ++g_guard216.saved;
+                        return 0; /* EncodeSlot leaves the cursor unchanged */
+                    }
+#endif
+                    memcpy(g_c420Keep[sc], output, len);
+                }
                 g_codecFrames[sc] = 0;   /* the next XR32 frame is a keyframe */
                 g_codecWords[sc] = words;
                 g_c420Frames[sc]++;
                 g_lastCodec = 1;
+#if REC_OLD30 == 2
+                if (output != dst) {
+                    const u64 start = Ticks();
+                    const u32 rejects = g_delta.rejected;
+                    const u32 used = map_store(&g_delta, g_prev[sc], dst, magic, key);
+                    map_cost(&g_delta, TicksToUs(Ticks() - start), rejects != g_delta.rejected);
+                    return used;
+                }
+#endif
                 *magic = R3D_MAGIC_CFRAME;
                 *key = true;
                 return len;
             }
         }
     }
-    if (!g_prev[sc])
+#if REC_OLD30 == 2
+    if (sc == 1) g_delta.chain = 0; /* XR32 reclaims the entire reference. */
+#endif
+    if (!g_prev[sc] || (g_bottomDelta && sc == 1 && cap < codec_xr32_max_size(words)))
     {
         /* no reference frame (g_c420Always) and C420 could not take this frame: an empty record,
            which readers skip as damaged */
@@ -359,8 +504,21 @@ static u32 EncodeFrame(int sc, const u8 *src, u32 fmt, u32 cols, u32 stride, u8 
     {
         if ((fmt & 7u) == FB_BGR8 && g_colArm)
             __atomic_fetch_add(&g_colArmFrames, 1u, __ATOMIC_RELAXED);   /* two converters on an Old 3DS */
-        len = (u32)codec_xr32_encode_conv(g_prev[sc], src, cols, rows, stride, fmt, ColumnToRgb565, *key, dst);
+#if REC_OLD30 == 2
+        if (g_bgrPair && g_bottomDelta && sc == 1 && !*key && g_sparse.candidate &&
+            cols == 320 && rows == 240 && !(fmt & WIDE_FMT) &&
+            (fmt & 7u) == FB_BGR8 && stride == 720 && !g_sparse.disabled) {
+            const unsigned mode = sparse_mode(&g_sparse);
+            uint32_t equal = 0;
+            const u64 begin = Ticks();
+            len = mode ? (u32)codec_xr32_sparse_bottom(g_prev[sc],src,stride,fmt,ColumnToRgb565,dst,&equal)
+                       : (u32)codec_xr32_encode_conv(g_prev[sc],src,cols,rows,stride,fmt,ColumnToRgb565,0,dst);
+            sparse_measure(&g_sparse,mode,len,equal,TicksToUs(Ticks()-begin));
+        } else
+#endif
+            len = (u32)codec_xr32_encode_conv(g_prev[sc], src, cols, rows, stride, fmt, ColumnToRgb565, *key, dst);
     }
+    if (g_bottomDelta && sc == 1) compact_result(&g_compact, len, *key);
     g_codecFrames[sc]++;
     g_codecWords[sc] = words;
     *magic = R3D_MAGIC_YFRAME;
@@ -375,7 +533,21 @@ static void EncodeSlot(Slot *s, bool busy)
     const u32 cols = sc == 0 ? 400 : 320, rows = 240, words = cols * rows;
     /* no reference frame (g_c420Always, the launcher plugin's memory): every frame is C420 or an
        empty record, so no room for XR32's worst case (~192 KB against 96 KB) is held back */
-    const u32 maxLen = g_prev[sc] ? ((u32)codec_xr32_max_size(words) + 15u) & ~15u
+    /* When a full XR32 key cannot fit, emit an independent C420 frame
+       instead. Never let the unbounded XR32 writer see the smaller cap. */
+    const bool shortCap = g_bottomDelta && sc == 1 &&
+                          RingFree() < (u32)codec_xr32_max_size(words) + 32u +
+                                       (g_audioReserve ? g_audioReserveBytes : 0u);
+#if REC_OLD30 == 2
+    /* Preserve an active delta chain instead of adding a full C420 frame
+       to a congested ring. No sample or reference has been mutated yet. */
+    if (shortCap && g_codecFrames[sc] && sc == SecondScreen()) {
+        ++g_refHeld;
+        Drop(DROP_RING, sc, 0);
+        return;
+    }
+#endif
+    const u32 maxLen = g_prev[sc] && !shortCap ? ((u32)codec_xr32_max_size(words) + 15u) & ~15u
                                   : ((u32)codec_c420_size(cols, rows) + 15u) & ~15u;
     const u32 need = sizeof(R3dRecHeader) + maxLen;
     const u32 audio = g_audioReserve ? g_audioReserveBytes : 0u;
@@ -384,7 +556,22 @@ static void EncodeSlot(Slot *s, bool busy)
     /* with the packer the place in the ring is not known yet: room for the worst pad too */
     const u32 padBytes = !PackerOn() && tail < need && !g_ringOver ? tail : 0;
     const u32 room = PackerOn() ? (g_ringOver ? need : 2u * need) : padBytes + need;
-    if (RingFree() < room + audio)
+    const u32 freeBytes = RingFree();
+    u32 reserve = audio;
+#if REC_OLD30 == 2
+    /* Keep enough space for every queued audio item, even if the
+       152-item queue fills completely. Only a primary C420 may borrow
+       the surplus, never a staged frame, a microphone or a delta. */
+    _Static_assert(COMPACT_BGR_QUEUE * (sizeof(R3dRecHeader) + AUDIO_BYTES + AUDIO_TRAILER)
+                   <= 104u * KB, "reserve must fit the entire PCM queue");
+    if (g_mapPlay && !sc && !g_cfg.mic && !PackerOn() && g_ringMirror &&
+        g_aqCap == COMPACT_BGR_QUEUE && audio == 128u * KB &&
+        freeBytes < room + audio && freeBytes >= room + 104u * KB) {
+        reserve = 104u * KB;
+        ++g_extraRoom;
+    }
+#endif
+    if (freeBytes < room + reserve)
     {
         /* SD behind: video gives way, audio keeps AUDIO_RESERVE. No keyframe needed after
            a skipped frame: the encoder's reference (g_prev) is the last frame it stored. */
@@ -436,9 +623,16 @@ static void EncodeSlot(Slot *s, bool busy)
     }
     u8 *payload = g_ring + pos + sizeof(R3dRecHeader);
     hd.len = EncodeFrame(sc, src, fmt, cols, stride, payload, maxLen, &magic, &key, busy);
+#if REC_OLD30 == 2
+    if (!hd.len && g_captureBudget.replayPair && sc == 1) return;
+#endif
     g_lastLen = hd.len;
     hd.magic = magic;
     hd.screen = (u8)(sc | (key ? R3D_SCREEN_KEY : 0));
+#if REC_OLD30 == 2
+    if (sc == 1 && magic == R3D_MAGIC_CFRAME && g_bgrPair && g_delta.chain)
+        hd.screen |= R3D_SCREEN_RETAIN;
+#endif
     const u32 stored = (hd.len + 15u) & ~15u;
     memset(payload + hd.len, 0, stored - hd.len);
     *(R3dRecHeader *)(g_ring + pos) = hd;

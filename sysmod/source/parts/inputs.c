@@ -81,22 +81,19 @@ static Result HidOpen(void)
     return rc;
 }
 
-/* ZL / ZR (New 3DS) are not in the PAD register: ir:rst has them, in its own shared memory (libctru
-   irrst.c irrstScanInput: the latest of 8 entries, each { held, pressed, released, C-stick }, the held
-   word at 6 + index * 4; ticks in words 0-3, the index in word 4). Opened only while a hotkey holds ZL or
-   ZR (IrrstWanted), so nothing changes for anyone else; New 3DS only. ir:rst is the system's and
-   games use it for the C-stick: the module calls Initialize only while no game runs and the entries
-   stand still (nobody else has it going: IrrstKeepAlive), at most a few times, and never Shutdown
-   while a game runs. It stays initialized into the next game, so ZL / ZR work in every game (the
-   user's choice for 2.0.0; ir:rst and ir:USER, infrared, exclude each other: 3dbrew IR Services). What
-   happens goes to the log, with the game's title (Share Statistics: no New 3DS here to test on).
+#include "ir_watch.h"
+static IrWatch g_irWatch;
+static u32 g_irPid;
+static u64 g_irTid;
+
+/* New 3DS ZL and ZR live in ir:rst shared memory, not in PAD.
+   Only configured hotkeys require this mapping.
    No ir:rst session is kept: the port takes 2 sessions (3dbrew IR Services, 8.0.0+), and one held here
    made HOME Menu wait for ir:rst forever (2.0.1: HOME froze the console with ZL / ZR in a hotkey, the
    app or a game holding the other one). A session is opened only for one request (GetHandles, then the
    shared memory stays mapped; Initialize; Shutdown) and closed at once; a full port fails at once
    (srvSetBlockingPolicy) and the request waits for a later turn. */
 #define IRRST_SHM_VA   0x10010000u
-#define IRRST_INIT_TRIES 3u    /* Initialize again at most this often in a row without the entries moving */
 #define IRRST_OPEN_TRIES 24u   /* ir:rst not there yet (an early start): tried again every 5 s, this often */
 #define IRRST_LOG_MAX  10u     /* "still while a game runs" lines per start (one per game) */
 #define IRRST_PORT_FULL 0xD0401834u   /* srv: the port has no free session (the blocking policy) */
@@ -138,13 +135,18 @@ static Result IrrstRequest(u32 header, u32 a1, u32 a2, Handle *out, Handle *out2
 static u32 ApplicationPid(void);
 static u64 ApplicationTid(void);
 
+static u32 g_irHeldPid;   /* the game our Initialize was made in and still holds, 0: none */
+static void IrTryEnd(void);
 static void IrrstClose(void)
 {
+    if (!g_shutdownSeen)
+        IrTryEnd();
     if (g_irShm)
     {
         /* IRRST:Shutdown, as libctru irrstExit: our Initialize undone, but only with no game running
            (it may use the C-stick through the same ir:rst: a Shutdown would stop it there) */
-        const bool app = g_irInitByUs && ApplicationPid() != 0;
+        const u32 pid = g_irInitByUs ? ApplicationPid() : 0;
+        const bool app = pid && pid != g_irHeldPid;   /* (started by us in this very game: taken back) */
         Result rc = 0;
         if (g_irInitByUs && !app)
             rc = IrrstRequest(IPC_MakeHeader(0x3, 0, 0), 0, 0, NULL, NULL);
@@ -153,7 +155,10 @@ static void IrrstClose(void)
         svcUnmapMemoryBlock(g_irMem, IRRST_SHM_VA);
     }
     g_irShm = NULL;
+    g_irWatch = (IrWatch){0};
+    g_irSeen = 0;
     g_irInitByUs = false;
+    g_irHeldPid = 0;
     if (g_irMem)
         svcCloseHandle(g_irMem);
     g_irMem = 0;
@@ -161,9 +166,7 @@ static void IrrstClose(void)
 
 static Result IrrstInitialize(void);
 
-/* The shared memory only: Initialize is IrrstKeepAlive's (when the entries stand still and no game runs,
-   so a game or the app that has ir:rst going is never sent a second Initialize). Not there yet (an
-   early start with the console): tried again every 5 s. */
+/* Do not initialize on open. First watch for an existing stream. */
 static void IrrstOpen(void)
 {
     if (g_irShm || g_irOpenTries >= IRRST_OPEN_TRIES)
@@ -230,63 +233,212 @@ static Result IrrstInitialize(void)
     return IrrstRequest(IPC_MakeHeader(0x2, 2, 0), 10, 0, NULL, NULL);
 }
 
-/* A game (or this app) that used the C-stick shuts ir:rst down when it ends, and the entries stop.
-   Their tick (word 0) not moving for 2 s while no game runs: Initialize (again), at most
-   IRRST_INIT_TRIES times until they move. While a game runs nothing is sent (its own use of ir:rst,
-   the C-stick or infrared, is not disturbed): a game that shut ir:rst down has no ZL / ZR then. A
-   game started while our Initialize holds, or with the entries still, is logged with its title (once
-   per game, IRRST_LOG_MAX a start): the field's answer to how games take it. */
-static void IrrstKeepAlive(void)
+/* A request inside a game is written down first (REC_PATH_IR_TRY: the titles, 8 bytes each) and
+   crossed out after 60 good seconds, or when the game ends. A title still there at the next start
+   crashed or was powered off right after it: never tried in that title again. */
+#define IR_TRY_MS   60000u
+#define IR_UNDO_MS   2000u   /* entries still this long after our Initialize: taken back */
+static u64  g_irBad[16];
+static u32  g_irBadN;
+static u64  g_irTryTid, g_irTryAt;   /* the request under way, 0: none */
+static bool g_irTryUndo;
+
+static bool IrTryWrite(u64 tid)
 {
-    static u32 lastTick, tries, logged, lastPid;
-    static u64 lastMoved;
-    static bool movedLogged;
-    const u64 now = osGetTime();
-    if (g_irShm[0] != lastTick) {
-        lastTick = g_irShm[0];
-        lastMoved = now;
-        tries = 0;
-        if (!movedLogged) {
-            movedLogged = true;
-            Log("ZL/ZR: ir:rst entries moving%s", g_irInitByUs ? " (our Initialize)" : "");
-        }
-        return;
-    }
-    if (now - lastMoved < 2000)
-        return;
-    lastMoved = now;
-    const u32 pid = ApplicationPid();
-    if (pid) {   /* a game runs: not touched */
-        if (pid != lastPid && logged < IRRST_LOG_MAX) {
-            logged++;
-            Log("ZL/ZR: ir:rst entries still while %016llX runs (no ZL / ZR there; initialized by us: %s)",
-                (unsigned long long)ApplicationTid(), g_irInitByUs ? "yes" : "no");
-        }
-        lastPid = pid;
-        return;
-    }
-    lastPid = 0;
-    if (tries >= IRRST_INIT_TRIES)
-        return;
-    const Result rc = IrrstInitialize();
-    if ((u32)rc == IRRST_PORT_FULL)
-        return;   /* the app and HOME Menu have both sessions: again in 2 s, not counted */
-    tries++;
-    if (R_SUCCEEDED(rc))
-        g_irInitByUs = true;
-    movedLogged = false;   /* the next "moving" says whether it worked */
-    Log("ZL/ZR: ir:rst entries still, no game runs: initialized (%08lX, try %lu)", rc, tries);
+    const FS_Path p = fsMakePath(PATH_ASCII, REC_PATH_IR_TRY);
+    u64 all[17];
+    u32 n = g_irBadN, done = 0;
+    memcpy(all, g_irBad, n * sizeof(u64));
+    if (tid)
+        all[n++] = tid;
+    FSUSER_DeleteFile(g_sd, p);
+    if (!n)
+        return true;
+    Handle f = 0;
+    if (R_FAILED(FSUSER_OpenFile(&f, g_sd, p, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+        return false;
+    const Result rc = FSFILE_Write(f, &done, 0, all, n * sizeof(u64), FS_WRITE_FLUSH);
+    return R_SUCCEEDED(FSFILE_Close(f)) && R_SUCCEEDED(rc) && done == n * sizeof(u64);
 }
 
-/* ZL / ZR held now, 0 when ir:rst is not open or its entries are not valid (libctru irrstScanInput) */
-static u32 IrrstKeys(void)
+static bool IrBlocked(u64 tid)
 {
-    if (!g_irShm)
+    static bool loaded;
+    if (!loaded)
+    {
+        loaded = true;
+        Handle f = 0;
+        u32 got = 0;
+        if (R_SUCCEEDED(FSUSER_OpenFile(&f, g_sd, fsMakePath(PATH_ASCII, REC_PATH_IR_TRY), FS_OPEN_READ, 0)))
+        {
+            if (R_FAILED(FSFILE_Read(f, &got, 0, g_irBad, sizeof(g_irBad))))
+                got = 0;
+            FSFILE_Close(f);
+        }
+        g_irBadN = got / sizeof(u64);
+    }
+    if (g_irBadN >= sizeof(g_irBad) / sizeof(g_irBad[0]))
+        return true;   /* the list is full: this console does not take it well at all */
+    for (u32 i = 0; i < g_irBadN; i++)
+        if (g_irBad[i] == tid)
+            return true;
+    return false;
+}
+
+static void IrTryEnd(void)
+{
+    if (g_irTryTid)
+        IrTryWrite(0);
+    g_irTryTid = 0;
+}
+
+/* Whether a program has ir:USER open: the Circle Pad Pro's service, through which such games read a
+   New 3DS's C-stick. It and ir:rst shut each other out (3dbrew), and every exheader looked at lists
+   it, used or not, so the open session is what tells. Luma's list of sessions by name, under its own
+   lock; not PROCESSOP_GET_ALL_HANDLES, which walks a running game's handles without one. Any answer
+   but "none" counts as open. */
+#define IR_NO_SESSION 0x09401BFEu
+static bool IrUserOpen(void)
+{
+    Handle h = 0;
+    const Result rc = svcControlService(0 /* steal client session: a copy */, &h, "ir:USER");
+    if (R_SUCCEEDED(rc) && h)
+        svcCloseHandle(h);
+    return (u32)rc != IR_NO_SESSION;
+}
+
+/* While our Initialize holds in a game: four times a second, and when the game opens ir:USER ours is taken
+   back at once and the title noted, never to be tried again. */
+static void IrYieldTick(u64 now)
+{
+    static u64 at;
+    static u64 noteTid;
+    if (noteTid && !g_shutdownSeen && (!g_recording || g_replay))   /* no card work during a recording */
+    {
+        if (g_irBadN < sizeof(g_irBad) / sizeof(g_irBad[0]))
+            g_irBad[g_irBadN++] = noteTid;
+        noteTid = 0;
+        g_irTryTid = 0;
+        IrTryWrite(0);
+    }
+    if (!g_irHeldPid)
+        return;
+    if (g_irHeldPid != g_irWatch.pid)
+    {
+        g_irHeldPid = 0;   /* the game has ended */
+        return;
+    }
+    if (g_shutdownSeen || now - at < 250)
+        return;
+    at = now;
+    if (!IrUserOpen())
+        return;
+    const Result rc = IrrstRequest(IPC_MakeHeader(0x3, 0, 0), 0, 0, NULL, NULL);
+    if ((u32)rc == IRRST_PORT_FULL)
+        return;   /* again in 250 ms */
+    Log("ZL/ZR: %016llX opens ir:USER: our Initialize taken back (%08lX), never tried there again", (unsigned long long)g_irTid, (u32)rc);
+    g_irInitByUs = false;
+    g_irHeldPid = 0;
+    g_irTryUndo = false;
+    noteTid = g_irTid;
+}
+
+/* Each turn while a request in a game is under way. */
+static void IrTryTick(u64 now)
+{
+    if (!g_irTryTid)
+        return;
+    if (g_irTryUndo && now - g_irTryAt >= IR_UNDO_MS)
+    {
+        g_irTryUndo = false;
+        if (!g_irWatch.live && ApplicationPid() == g_irWatch.pid)
+        {
+            const Result rc = IrrstRequest(IPC_MakeHeader(0x3, 0, 0), 0, 0, NULL, NULL);
+            g_irInitByUs = false;
+            g_irHeldPid = 0;
+            Log("ZL/ZR: still no entries in %016llX: our Initialize taken back (%08lX), no ZL / ZR there", g_irTryTid, (u32)rc);
+        }
+    }
+    if ((g_irTid != g_irTryTid || now - g_irTryAt >= IR_TRY_MS) && !g_shutdownSeen && (!g_recording || g_replay))
+        IrTryEnd();
+}
+
+/* The app or a previous game can stop ir:rst on exit (ir_may_start: when it is started again). */
+static void IrrstKeepAlive(u64 now, bool quiet)
+{
+    static u32 logged, loggedPid;
+    /* Reuse ProcessWatch's snapshots. Verify the target once just
+       before an IPC, never rescan every process on every idle poll. */
+    const u32 pid = g_irWatch.pid;
+    const u64 tid = g_irTid;
+    const bool blocked = pid && g_cfg.zlzrInGames && IrBlocked(tid);
+    if (pid && pid != loggedPid && logged < IRRST_LOG_MAX) {
+        ++logged;
+        loggedPid = pid;
+        Log("ZL/ZR: ir:rst entries still while %016llX runs (%s)", (unsigned long long)tid,
+            !g_cfg.zlzrInGames ? "no ZL / ZR there" : blocked ? "a request there went wrong before: left alone" :
+            g_irWatch.owned ? "stopped in the game: left alone" : "one request after 15 s");
+    }
+    if (pid && !g_cfg.zlzrInGames)   /* a game's own input is never touched (config: zlzr_in_games) */
+        return;
+    /* no card work for it during a recording */
+    if (pid && g_recording && !g_replay)
+        return;
+    if (!ir_may_start(&g_irWatch, now, tid, quiet, blocked) ||
+        ApplicationPid() != pid || g_irShm[0] != g_irWatch.tick)
+        return;
+    if (pid && IrUserOpen()) {
+        ++g_irWatch.attempts;
+        Log("ZL/ZR: ir:USER is open in %016llX: left alone, no ZL / ZR there", (unsigned long long)tid);
+        return;
+    }
+    if (pid && !IrTryWrite(tid)) {
+        ++g_irWatch.attempts;   /* not written down: not tried */
+        IrTryWrite(0);
+        return;
+    }
+    const Result rc = IrrstInitialize();
+    if ((u32)rc == IRRST_PORT_FULL) ++g_irWatch.full;
+    else ++g_irWatch.attempts;
+    if (R_SUCCEEDED(rc)) g_irInitByUs = true;
+    if (pid) {
+        g_irTryTid = tid;
+        g_irTryAt = now;
+        g_irTryUndo = R_SUCCEEDED(rc);
+        g_irHeldPid = R_SUCCEEDED(rc) ? pid : 0;
+        if (R_FAILED(rc))
+            IrTryEnd();
+    }
+    Log("ZL/ZR: recovery title=%016llX rc=%08lX try=%lu full=%lu",
+        (unsigned long long)tid, (u32)rc, (u32)g_irWatch.attempts, (u32)g_irWatch.full);
+}
+
+static u32 IrrstKeys(bool quiet)
+{
+    if (!g_irShm) return 0;
+    const u64 now = Ticks() / (SYSCLOCK_ARM11 / 1000u);
+    ir_app(&g_irWatch, now, g_irPid);
+    IrYieldTick(now);
+    IrTryTick(now);
+    const bool wasLive = g_irWatch.live;
+    if (!ir_sample(&g_irWatch, now, g_irShm[0])) {
+        if (!quiet && ir_check_due(&g_irWatch, now)) IrrstKeepAlive(now, quiet);
         return 0;
-    IrrstKeepAlive();
+    }
+    if (!wasLive && g_irWatch.notices < IRRST_LOG_MAX) {
+        ++g_irWatch.notices;
+        if (!g_irWatch.attempts && !g_irSeen)
+            Log("ZL/ZR: ir:rst entries moving");
+        else if (g_irWatch.attempts)
+            Log("ZL/ZR: ir:rst entries moving after recovery");
+    }
+    if (!wasLive) {
+        if (!g_irWatch.pid) g_irWatch.attempts = 0;
+        g_irWatch.full = 0;
+    }
     u32 id = g_irShm[4];
     if (id > 7)
-        id = 7;
+        return 0;
     if (id == 0)
     {   /* the ticks of the latest and the one before: equal or negative, nothing written yet */
         const s64 t0 = (s64)((u64)g_irShm[0] | (u64)g_irShm[1] << 32);
@@ -294,11 +446,11 @@ static u32 IrrstKeys(void)
         if (t0 == t1 || t0 < 0 || t1 < 0)
             return 0;
     }
-    const u32 k = g_irShm[6 + id * 4] & (KEY_ZL | KEY_ZR);
+    const u32 k = ir_filter(&g_irWatch, g_irShm[6 + id * 4] & (KEY_ZL | KEY_ZR));
     if (k & ~g_irSeen)
     {
         g_irSeen |= k;
-        Log("ZL/ZR: %s seen held", (k & KEY_ZL) ? "ZL" : "ZR");
+        Log("ZL/ZR: %s seen held", k == (KEY_ZL | KEY_ZR) ? "ZL+ZR" : (k & KEY_ZL) ? "ZL" : "ZR");
     }
     return k;
 }
@@ -334,6 +486,20 @@ static bool InputChanged(const R3dInputSample *a, const R3dInputSample *b)
     return a->keys != b->keys || a->tx != b->tx || a->ty != b->ty || dx > 2 || dx < -2 || dy > 2 || dy < -2 ||
            (a->cx == 0) != (b->cx == 0) || (a->cy == 0) != (b->cy == 0);
 }
+
+#if REC_OLD30 == 2
+/* Never acquire a HID session or keep a mapping alive for diagnostics.
+   With no mapping HOME measures the D-pad only. */
+static bool HomeStick(void)
+{
+    if (!g_cfg.inputs || !g_hidShm) return false;
+    const u32 i = g_hidShm[4];
+    if (i > 7) return false;
+    const u32 cp = g_hidShm[13 + 4 * i];
+    const s16 x = (s16)cp, y = (s16)(cp >> 16);
+    return x > 40 || x < -40 || y > 40 || y < -40;
+}
+#endif
 
 /* Main thread, every loop while recording: the pad readings since the last poll. */
 static void InputPoll(void)
@@ -377,6 +543,10 @@ static void InputPoll(void)
             us = g_inBeatUs;   /* never before the sample queued last */
         g_inQ[head % INPUT_Q] = (InputItem){us, smp};
         __atomic_store_n(&g_inHead, head + 1, __ATOMIC_RELEASE);
+#if REC_OLD30 == 2
+        if ((g_mapPlay || g_idleProbe || g_captureBudget.metro) && (touched || (g_inHave && smp.keys != g_inLast.keys)))
+            g_inputUntil = nowUs + 240000u;
+#endif
         g_inLast = smp;
         g_inHave = true;
         g_inBeatUs = us;
@@ -416,6 +586,7 @@ static void DrainInputs(void)
             h->magic = R3D_MAGIC_INPUT;
             h->len = stored;
             h->timeUs = first;
+            NoteEnd(g_inQ[(tail + n - 1u) % INPUT_Q].us);
             h->screen = R3D_STREAM_INPUT;
             h->srcFormat = 0;
             h->cols = (u16)n;

@@ -326,8 +326,30 @@ static void both(const uint16_t *p, const uint16_t *c, const char *name)
     tiles_roundtrip(p, c, name);
 }
 
+static void threshold_tests(void)
+{
+    static uint16_t prev[400*240], cur[400*256];
+    /* Every count on both screens, including the exact >40% boundary,
+       in encounter order and reverse, with padding at the end of columns. */
+    for (unsigned cols=320;cols<=400;cols+=80) {
+        unsigned n=cols/4*30;
+        for (int rev=0;rev<2;rev++) {
+            memset(cur,0,sizeof(cur));
+            for (unsigned i=0;i<=n;i++) {
+                int old=codec_changed_pct(prev,(const uint8_t *)cur,cols,240,512)>Q565_CHANGED_PCT;
+                CHECK(codec_prefer_q565(prev,(const uint8_t *)cur,cols,240,512)==old);
+                if (i<n) {
+                    unsigned j=rev ? n-1-i : i;
+                    cur[j/30*4*256+3+(j%30)*8]=1;
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
+    threshold_tests();
     q565_tests();
     c420_tests();
     c420_888_tests();

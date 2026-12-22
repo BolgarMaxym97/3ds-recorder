@@ -93,7 +93,9 @@ export function extract(recLog: string | null): Extracted {
   for (const match of log.matchAll(/program started: pid \d+ title ([0-9A-F]{16})/g)) titles.add(match[1]);
   let recordings = 0;
   let dropped = 0;
-  for (const match of log.matchAll(/recording saved: [^\n]*?, dropped (\d+)/g)) {
+  for (const match of log.matchAll(/recording saved: [^\n]*?, dropped (\d+)[^\n]*/g)) {
+    // Older modules also said "saved" after a failed write or rename.
+    if (/(?:write|rename) rc (?!00000000)[0-9a-f]{8}\b/i.test(match[0])) continue;
     recordings++;
     dropped += Number(match[1]);
   }

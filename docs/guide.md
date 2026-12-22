@@ -49,6 +49,10 @@ The same topics are in the app: **Help** on the panel.
 - While a recording or Replay runs, the picture is taken from the recording's own frame: the game does not slow down.
 - In the Gallery the camera filter shows them, Rosalina's screenshots (L + ↓ + SELECT → Screenshot) too. **A** opens
   one at full size: ← → the next, **Y** to a phone (the page saves it as PNG), **X** deletes.
+- The Gallery names the game of a recording, "+1" when another one was played in it too; the top screen lists them all.
+  A game card's name is read while the card is in and remembered. Recordings made before 2.2 have none.
+- To delete several files in the Gallery at once: **SELECT** marks one, **A** or a tap marks more, **X** deletes them
+  all, **B** lets them go.
 - Files: `/3ds/recorder/screenshots/` (BMP, 400 × 480 with both screens).
 
 ## LED Studio
@@ -56,6 +60,12 @@ The same topics are in the app: **Help** on the panel.
 Settings → **LED**: for each event — Ready, Recording, Replay, Saved, Error, Screenshot — its own colour, pattern
 (solid or pulse), brightness and speed, or no light at all. The presets on top: **Default** (as in 1.x), **Subtle**
 (dimmer) and **Off**. **A** plays the event on the console's LED, **Y** resets it.
+
+Orange three times while a recording runs: under 10 minutes of recording fit on the SD card (as bright as the Error
+light; none when that is off).
+
+**Skip Short Recordings** (Settings → Recorder, off at first): a recording stopped with the hotkey within 3 seconds of
+its start is not kept, and the LED goes out without the green light.
 
 ## Launch On Startup
 

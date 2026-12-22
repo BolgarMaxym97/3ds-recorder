@@ -327,7 +327,7 @@ int main(int argc, char **argv)
                 fprintf(stderr, "a record at %.1f s, after %.1f s and past the end: damaged, kept at the time before\n",
                         rh.timeUs / 1e6, latestUs / 1e6);
             const int frame = rh.magic == R3D_MAGIC_FRAME || rh.magic == R3D_MAGIC_XFRAME || rh.magic == R3D_MAGIC_YFRAME ||
-                              rh.magic == R3D_MAGIC_HFRAME || rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
+                              rh.magic == R3D_MAGIC_HFRAME || rh.magic == R3D_MAGIC_DFRAME || rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
             if (!frame && r3d_skippable(rh.magic, rh.len)) {
                 fseek(f, rh.len, SEEK_CUR);   /* sound, voice, buttons: left out */
                 continue;
@@ -336,12 +336,18 @@ int main(int argc, char **argv)
         }
         if (rh.magic != R3D_MAGIC_END && rh.magic != R3D_MAGIC_DSPMEM && rh.timeUs > latestUs)
             latestUs = rh.timeUs;
-        if (rh.magic == R3D_MAGIC_END) {   /* the last record of a closed recording */
+        const int ending = rh.magic == R3D_MAGIC_END;
+        if (ending) {   /* the last record of a closed recording */
             R3dEndInfo end;
             if (rh.len == sizeof(end) && fread(&end, 1, sizeof(end), f) == sizeof(end))
                 fprintf(stderr, "end: %.1f s, frames %u + %u, dropped %u\n", rh.timeUs / 1e6,
                         (unsigned)end.framesTop, (unsigned)end.framesBottom, (unsigned)end.dropped);
-            break;
+            else break;
+            /* A closed stream can end after the last picture (audio or
+               inputs). Keep that picture through the tail, as on web.
+               Do not extend output on an implausible end marker. */
+            if (!lastUs || rh.timeUs <= lastUs ||
+                (rh.timeUs > latestUs && rh.timeUs - latestUs > R3D_TIME_JUMP_US)) break;
         }
         if (rh.magic == R3D_MAGIC_DSPMEM) {
             dspSnaps++;
@@ -403,25 +409,25 @@ int main(int argc, char **argv)
             continue;
         }
         const int delta = rh.magic == R3D_MAGIC_XFRAME || rh.magic == R3D_MAGIC_YFRAME || rh.magic == R3D_MAGIC_HFRAME ||
-                          rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
+                          rh.magic == R3D_MAGIC_DFRAME || rh.magic == R3D_MAGIC_QFRAME || rh.magic == R3D_MAGIC_CFRAME;
         const uint32_t sc = rh.screen & 0x3F;
-        if (rh.magic != R3D_MAGIC_FRAME && !delta && r3d_skippable(rh.magic, rh.len)) {
+        if (!ending && rh.magic != R3D_MAGIC_FRAME && !delta && r3d_skippable(rh.magic, rh.len)) {
             fseek(f, rh.len, SEEK_CUR);   /* a newer record type */
             continue;
         }
-        if ((rh.magic != R3D_MAGIC_FRAME && !delta) || sc > 1 || rh.len > codec_xr32_max_size(400 * 240) + 16) {
+        if (!ending && ((rh.magic != R3D_MAGIC_FRAME && !delta) || sc > 1 || rh.len > codec_xr32_max_size(400 * 240) + 16)) {
             break;   /* end of valid data */
         }
         const uint32_t stored = delta ? ((rh.len + 15) & ~15u) : rh.len;
-        if (fread(payload, 1, stored, f) != stored) {
+        if (!ending && fread(payload, 1, stored, f) != stored) {
             break;
         }
-        Screen *s = &scr[sc];
-        if (rh.cols != s->cols) {
+        Screen *s = ending ? NULL : &scr[sc];
+        if (!ending && rh.cols != s->cols) {
             continue;   /* half-res bench recordings are not supported here */
         }
 
-        /* emit output frames up to this record's time with the pictures so far */
+        /* Emit up to each new picture and once at a verified end. */
         if (!info) {
             while ((uint64_t)emitted * perNum / perDen < rh.timeUs) {
                 const uint64_t t = (uint64_t)emitted * perNum / perDen;
@@ -447,7 +453,8 @@ int main(int argc, char **argv)
             if (pastEnd)
                 break;
         }
-        lastUs = rh.timeUs;
+        if (rh.timeUs > lastUs) lastUs = rh.timeUs;
+        if (rh.magic == R3D_MAGIC_END) break;
 
         const int key = (rh.screen & R3D_SCREEN_KEY) != 0;
         int bad = 0;
@@ -455,6 +462,8 @@ int main(int argc, char **argv)
             memcpy(s->px, payload, s->n * 2);
         } else if (!key && s->needKey) {
             continue;   /* waiting for a keyframe after a damaged frame */
+        } else if (rh.magic == R3D_MAGIC_DFRAME) {
+            bad = key || codec_d420_apply(payload, rh.len, s->px, s->cols);
         } else if (rh.magic == R3D_MAGIC_YFRAME) {
             bad = codec_xr32_decode(payload, rh.len, s->px, s->n, key);
         } else if (rh.magic == R3D_MAGIC_QFRAME) {

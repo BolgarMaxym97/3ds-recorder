@@ -420,6 +420,33 @@ size_t codec_xr32_encode_strided_v(uint16_t *prev, const uint8_t *src, uint32_t 
     }
 }
 
+size_t codec_xr32_sparse_bottom(uint16_t *prev, const uint8_t *src, uint32_t stride, uint32_t fmt,
+                                int (*conv)(uint16_t *, const uint8_t *, uint32_t, uint32_t),
+                                uint8_t *out, uint32_t *equal)
+{
+    uint32_t tmp[120], sink = 0, skipped = 0;
+    uint32_t *p = (uint32_t *)(void *)prev;
+    xr32_state_t s = { (uint16_t *)(void *)out, NULL, 0, 0 };
+    for (unsigned x = 0; x < 320; ++x, p += 120) {
+        if (!conv((uint16_t *)(void *)tmp, src + (size_t)x * stride, fmt, 240))
+            return 0;
+        if (memcmp(tmp, p, sizeof(tmp)) == 0) {
+            /* The preceding literal can span columns. Close it before
+               accumulating a zero run. Flush even a full-frame repeat
+               through the normal splitter at 32768 pairs. */
+            if (s.lit) xr32_close_literal(&s);
+            s.zrun += 120;
+            ++skipped;
+        } else {
+            xr32_column(&s, (const uint8_t *)tmp, p, 120, 1, 1, &sink);
+        }
+    }
+    xr32_flush_zero(&s);
+    if (s.lit) xr32_close_literal(&s);
+    *equal = skipped;
+    return (size_t)((uint8_t *)s.o - out);
+}
+
 size_t codec_xr32_encode_conv(uint16_t *prev, const uint8_t *src, uint32_t src_cols, uint32_t src_rows,
                               uint32_t src_stride, uint32_t fmt,
                               int (*conv)(uint16_t *dst, const uint8_t *src, uint32_t fmt, uint32_t rows),
@@ -659,6 +686,27 @@ uint32_t codec_changed_pct(const uint16_t *prev, const uint8_t *src, uint32_t co
     return seen ? changed * 100u / seen : 0;
 }
 
+/* Q565 vs XR32 needs only a yes/no answer. Stop reading both frames
+   when even the opposite result for every remaining sample cannot change
+   it. Keep the original rounded-down percentage, including exact ties. */
+int codec_prefer_q565(const uint16_t *prev, const uint8_t *src, uint32_t cols, uint32_t rows, uint32_t stride)
+{
+    const uint32_t perCol = (rows + 4u) / 8u;
+    const uint32_t total = ((cols + 3u) / 4u) * perCol;
+    if (!total) return 0;
+    const uint32_t target = (total * (Q565_CHANGED_PCT + 1u) + 99u) / 100u;
+    uint32_t changed = 0, left = total;
+    for (uint32_t c = 0; c < cols; c += 4) {
+        const uint16_t *col = (const uint16_t *)(src + (size_t)c * stride), *p = prev + (size_t)c * rows;
+        for (uint32_t r = 3; r < rows; r += 8)
+            changed += col[r] != p[r];
+        left -= perCol;
+        if (changed >= target) return 1;
+        if (changed + left < target) return 0;
+    }
+    return 0;
+}
+
 /* -------------------------------------------------------------------- C420 */
 
 /*
@@ -687,13 +735,19 @@ static inline __attribute__((always_inline)) uint32_t c420_block(uint32_t a, uin
 static inline __attribute__((always_inline)) uint32_t *c420_columns(const uint32_t *a, const uint32_t *b,
                                                                     uint32_t pairs, uint32_t *o, int hint)
 {
-    for (uint32_t r = 0; r < pairs; r++) {
-        if (hint && (r & 7u) == 0) {   /* one hint per 32-byte cache line */
+    uint32_t r = 0;
+    /* RGB565: one branch per cache line instead of testing for a
+       prefetch at every block. Never form pointers past the column. */
+    if (hint) {
+        for (; r + 32 < pairs; r += 8) {
             __builtin_prefetch(a + r + 32);
             __builtin_prefetch(b + r + 32);
+            for (uint32_t k = 0; k < 8; ++k)
+                *o++ = c420_block(a[r+k], b[r+k]);
         }
-        *o++ = c420_block(a[r], b[r]);
     }
+    for (; r < pairs; ++r)
+        *o++ = c420_block(a[r], b[r]);
     return o;
 }
 
@@ -842,9 +896,81 @@ void codec_c420_block(uint32_t w, uint16_t px[4])
 #undef C420_PX
 }
 
+size_t codec_d420_pack(const uint8_t *prev, const uint8_t *cur, uint8_t *out)
+{
+    /* The ARM11 encoder supplies aligned buffers. Let the compiler
+       use word loads even when unaligned accesses are disabled. */
+    if (((uintptr_t)prev | (uintptr_t)cur | (uintptr_t)out) & 3u) return 0;
+#if defined(__GNUC__)
+    prev = __builtin_assume_aligned(prev, 4);
+    cur = __builtin_assume_aligned(cur, 4);
+    out = __builtin_assume_aligned(out, 4);
+#endif
+    size_t n = 2400;
+    for (unsigned i = 0; i < 2400; ++i) {
+        unsigned mask = 0;
+        for (unsigned j = 0; j < 8; ++j, prev += 4, cur += 4) {
+            uint32_t a, b;
+            memcpy(&a, prev, 4);
+            memcpy(&b, cur, 4);
+            if (a == b) continue;
+            if (n >= 76800 - 16) return 0;
+            memcpy(out + n, &b, 4);
+            n += 4;
+            mask |= 1u << j;
+        }
+        out[i] = (uint8_t)mask;
+    }
+    while (n & 15u) out[n++] = 0;
+    return n;
+}
+
+int codec_d420_apply(const uint8_t *data, size_t size, uint16_t *frame, uint32_t cols)
+{
+    if (cols != 320 || size < 2400 || size >= 76800 || (size & 15u)) return -1;
+    codec_c420_init();
+    size_t pos = 2400;
+    unsigned bit = 0;
+    for (unsigned x = 0; x < 320; x += 2) {
+        uint16_t *a = frame + x * 240;
+        for (unsigned y = 0; y < 240; y += 2, ++bit) {
+            if (!(data[bit >> 3] & (1u << (bit & 7)))) continue;
+            if (pos + 4 > size) return -1;
+            const uint8_t *p = data + pos;
+            uint16_t px[4];
+            const uint32_t word = p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
+            CODEC_C420_BLOCK(word, px);
+            a[y] = px[0]; a[y+1] = px[1];
+            a[240+y] = px[2]; a[241+y] = px[3];
+            pos += 4;
+        }
+    }
+    if (size - pos >= 16) return -1;
+    while (pos < size) if (data[pos++]) return -1;
+    return 0;
+}
+
 uint32_t codec_sample_changed(uint32_t *samples, const uint8_t *src, uint32_t cols, uint32_t rows, uint32_t stride,
                               uint32_t bpp, int first)
 {
+    /* The common RGB565 case only needs one halfword load per sample.
+       memcpy also works on unaligned input. The file and framebuffer
+       formats are little endian. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (bpp == 2) {
+        uint32_t n = 0, diff = 0;
+        for (uint32_t c = 0; c < cols; c += 4) {
+            const uint8_t *col = src + (size_t)c * stride;
+            for (uint32_t r = 3; r < rows; r += 8, ++n) {
+                uint16_t v;
+                memcpy(&v, col + 2*r, sizeof(v));
+                diff += samples[n] != v;
+                samples[n] = v;
+            }
+        }
+        return first || !n ? 100u : diff * 100u / n;
+    }
+#endif
     const uint32_t mask = bpp >= 4 ? 0xFFFFFFFFu : (1u << (8u * bpp)) - 1u;
     uint32_t seen = 0, changed = 0;
     for (uint32_t c = 0; c < cols; c += 4) {

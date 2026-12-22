@@ -18,6 +18,8 @@
 #define GAL_TEX_W 512    /* full frames: 512 x 256 RGB565 textures (400 or 320 x 240 used) */
 #define GAL_TEX_H 256
 
+#define GAL_GAMES 8
+
 /* what an item is (2.1): a recording (or a clip), a screenshot of ours, Rosalina's */
 enum { GAL_REC, GAL_SHOT, GAL_LUMA, GAL_LUMA_OLD };
 
@@ -38,6 +40,8 @@ typedef struct {
     u8 fps;
     u32 durationMs;       /* from R3DE, or estimated from the file's last records */
     u32 dropped;
+    u64 games[GAL_GAMES]; /* the programs it went through, the one that ran longest first (titles.h names them) */
+    u8 gameCount;
     /* list thumbnail, GPU tiled RGB565 (GAL_THUMB_W x GAL_THUMB_H); NULL until decoded */
     u16 *thumb;
     bool thumbFailed;
