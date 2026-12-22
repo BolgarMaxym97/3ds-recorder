@@ -251,6 +251,8 @@ bool config_set_many(const char *const *keys, const char *const *values, int cou
         }
     if (o >= MAX_FILE)
         return false;
+    if (cachedLen && o == cachedLen && !memcmp(cached, out, o))
+        return true;
     /* Over the old bytes, then cut to the new length: never "w", which empties the file first. On an
        Old 3DS the system (Process9) crashed twice while LED Studio wrote it a few times a second,
        and left the file empty: every setting gone, and launch on startup with them. */

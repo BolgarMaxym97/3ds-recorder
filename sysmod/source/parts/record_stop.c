@@ -495,6 +495,10 @@ static void StopRecording(const char *why, bool releaseFirst)
     if (!ringDropped)
         WriterFlushTail();
     g_hoTailMs = (u32)(TicksToUs64(Ticks() - tailTick) / 1000u);
+#if REC_OLD30 == 2
+    Log("rc217 markerUs=%lu topRecovered=%lu replayYield=%lu mapRelief=%lu",
+        g_io.markerUs, g_topRecovered, g_replayYield, g_mapRelief);
+#endif
     char name[32] = "";
     Result rn = 0;
     const u32 seconds = (u32)(endUs / 1000000u);
@@ -615,6 +619,12 @@ static void StopRecording(const char *why, bool releaseFirst)
         Log("rename failed: keeping %s for recovery, recording blocked until restart", NEXT_FS);
     } else {
         CloseInfo();
+    }
+    /* A header and audio alone are not a successful video. Keep the
+       file for inspection, but do not link it to a good Replay. */
+    if (R_SUCCEEDED(g_writeRc) && !g_hasFrame[0] && !g_hasFrame[1] && !g_cfg.audioDebug) {
+        Log("recording has no video frames");
+        g_writeRc = (Result)0xE0000017;
     }
     if (R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
     {

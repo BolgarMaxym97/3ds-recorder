@@ -45,6 +45,26 @@ describe("manifest", () => {
 });
 
 describe("file", () => {
+  it("caches verified full bytes and resumes via Range without another upstream request", async () => {
+    const cache = await caches.open("checked-release");
+    const pending: Promise<void>[] = [];
+    const opts = { cache, waitUntil: (p: Promise<void>) => pending.push(p) };
+    const manifest = "version=1.7.0\ncia=3 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n";
+    const path = "/v1/update/1.7.0/cia";
+    const req = new Request("https://x/");
+    const bad = fake(200, "abd", { "Content-Length": "3" });
+    const good = fake(200, "abc", { "Content-Length": "3" });
+    await (await fileResponse(path, req, manifest, bad.fetcher, opts))!.arrayBuffer();
+    await Promise.all(pending);
+    expect(await (await fileResponse(path, req, manifest, good.fetcher, opts))!.text()).toBe("abc");
+    await Promise.all(pending);
+    expect(await (await fileResponse(path, req, manifest, good.fetcher, opts))!.text()).toBe("abc");
+    const tail = new Request(req.url, { headers: { Range: "bytes=1-" } });
+    const r = await fileResponse(path, tail, manifest, good.fetcher, opts);
+    expect(r!.status).toBe(206);
+    expect(await r!.text()).toBe("bc");
+    expect(good.calls).toHaveLength(1);
+  });
   it("passes the release file through", async () => {
     const { calls, fetcher } = fake(200, "cia bytes", { "Content-Length": "9", "Accept-Ranges": "bytes" });
     const r = await fileResponse("/v1/update/1.7.0/cia", new Request("https://x/"), MANIFEST, fetcher);

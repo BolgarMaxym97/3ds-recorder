@@ -74,6 +74,14 @@ static void drain(u32 bytes)
 int main(void)
 {
     g_allocated=512ull*MB;
+    g_io.pendingMarker=true;
+    drain(0);
+    assert(!writes && infos==1 && !g_io.pendingMarker);
+    g_io.pendingMarker=true;
+    WriterFlushTail();
+    assert(!writes && infos==2 && !g_io.pendingMarker);
+    WriterFlushTail();
+    assert(infos==2);
     for (unsigned i=0;i<400;i++) drain(MB);
     assert(g_written==400ull*MB && !checks && infos>10 && !g_infoFailures);
     g_logLen=50;
@@ -133,6 +141,15 @@ int main(void)
     u32 prevPairs=g_pairs;
     drain(3*g_block);
     assert(g_pairs==prevPairs+1 && g_io.slow && g_io.worstKB==512);
+    writeUs=190000;
+    drain(3*g_block);
+    assert(g_io.slowPairs==1 && !g_io.pairSlow);
+    drain(3*g_block);
+    assert(g_io.pairSlow);
+    prevPairs=g_pairs;
+    drain(3*g_block);
+    assert(g_pairs==prevPairs);
+    writeUs=90000;
     g_fastPair=false;
     u32 fast=0;
     assert(next_extent_mb(8,610,&fast)==4 && next_extent_mb(4,65,&fast)==4);

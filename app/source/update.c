@@ -199,6 +199,13 @@ static void InstallThread(void *arg)
     for (int t = 0; t < TRIES && !got && !g_cancel && !g_stop; t++) {
         const u32 from = out.offset;
         got = net_get(&g_net, path, from, ToOut, &out, &status, NULL, NULL, 0);
+        if (!got && !out.failed && (status == 429 || status == 502) && t == 0 && out.offset == from) {
+            app_log("update: HTTP %lu, waiting before one retry", (unsigned long)status);
+            for (int i = 0; i < 100 && !g_cancel && !g_stop; ++i)
+                svcSleepThread(100 * 1000 * 1000);
+            status = 0;
+            continue;
+        }
         if (!got && (out.failed || (status && status != 200 && status != 206)))
             break; /* the card refused, or the server said no: trying again does not help */
         if (!got && t + 1 < TRIES && !g_cancel) {
@@ -208,8 +215,10 @@ static void InstallThread(void *arg)
                 svcSleepThread(100 * 1000 * 1000);
         }
     }
-    if (out.f)
-        fclose(out.f);
+    if (out.f && fclose(out.f) != 0) {
+        out.failed = errno ? errno : EIO;
+        got = false;
+    }
     uint8_t digest[32];
     char sha[65];
     sha256_final(&out.sha, digest);

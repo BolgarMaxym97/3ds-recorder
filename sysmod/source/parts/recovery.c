@@ -48,6 +48,10 @@ static void OpenInfo(void)
     }
     g_boundN = 0;
     g_infoSafe = 0;
+#if REC_OLD30 == 2
+    if (g_io.pendingMarker && g_infoFile) return;
+    g_io.pendingMarker = false;
+#endif
     WriteInfo();
 }
 

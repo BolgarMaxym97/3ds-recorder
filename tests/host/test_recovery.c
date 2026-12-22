@@ -70,6 +70,8 @@ static Result FSFILE_Read(Handle h,u32 *out,u64 off,void *buf,u32 n)
     memcpy(buf,data[h]+off,n);
     return 0;
 }
+#define REC_OLD30 2
+static struct { bool pendingMarker; } g_io;
 #include "../../sysmod/source/parts/recovery.c"
 
 static void setup(void)
@@ -90,6 +92,13 @@ static void setup(void)
 int main(void)
 {
     assert(RingOver()>=RecMax());
+    g_io.pendingMarker=true;
+    OpenInfo();
+    assert(g_infoFile && g_io.pendingMarker && !data[INFO_FS][0]);
+    WriteInfo();
+    assert(data[INFO_FS][0]);
+    CloseInfo();
+    g_io.pendingMarker=false;
     setup();
     const u64 original=fakeSize;
     for (readFail=1;readFail<=2;readFail++) {

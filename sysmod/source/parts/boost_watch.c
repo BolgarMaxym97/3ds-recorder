@@ -538,10 +538,16 @@ static bool ProcessWatch(void)
     memcpy(knownTid, tids, sizeof(knownTid));
     knownN = n;
     bool home = false, applet = false;
+    g_irPid = 0;
+    g_irTid = 0;
     u64 appletTid = 0;   /* which one: a New 3DS hung with an applet open after HOME, 2026-11-22, unnamed */
     for (s32 i = 0; i < n; i++)
     {
         home = home || ag_is_home(tids[i]);
+        if (pids[i] != g_ownPid && IsAppTitle(tids[i])) {
+            g_irPid = pids[i];
+            g_irTid = tids[i];
+        }
         if (ag_is_applet(tids[i]) && !ag_is_home(tids[i]))
         {
             applet = true;

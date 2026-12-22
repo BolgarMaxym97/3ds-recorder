@@ -131,6 +131,8 @@ static bool g_bgrPair;
 #include "guard214.h"
 #include "rc215.h"
 #include "rc216.h"
+#include "rc217.h"
+static u32 g_topRecovered, g_replayYield, g_mapRelief;
 static Guard216 g_guard216;
 static CaptureBudget g_captureBudget;
 static PlayBudget g_budget;
@@ -172,8 +174,8 @@ static u32 g_audioReserveBytes = AUDIO_RESERVE;   /* half in the plugin's small 
 static volatile bool g_audioReserve;   /* audio on: video leaves AUDIO_RESERVE of ring free */
 static u32    g_ringSize;
 static volatile u64 g_w, g_r;
-static volatile bool g_writerActive;   /* a file is open and the writer drains the ring */
-static volatile bool g_writerBusy;     /* writer inside an iteration (set before it checks g_writerActive) */
+static _Atomic bool g_writerActive;   /* a file is open and the writer drains the ring */
+static _Atomic bool g_writerBusy;     /* writer inside an iteration (set before it checks g_writerActive) */
 static Handle g_file;
 static u64    g_written, g_allocated;
 static volatile Result g_writeRc;

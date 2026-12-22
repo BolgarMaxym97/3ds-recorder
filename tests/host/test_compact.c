@@ -5,6 +5,7 @@
 #include "../../sysmod/source/guard214.h"
 #include "../../sysmod/source/rc215.h"
 #include "../../sysmod/source/rc216.h"
+#include "../../sysmod/source/rc217.h"
 #include "../../sysmod/source/map_delta.h"
 #include "../../sysmod/source/map_pace.h"
 #include <stdio.h>
@@ -255,6 +256,21 @@ static void test_admission(void)
 
 int main(void)
 {
+    for (unsigned rate=128;rate<=256;rate++) {
+        unsigned next=primary_recover(rate,240,143,160,29,0,false);
+        assert(next>=rate && next<=256 && next-rate<=32);
+        assert(primary_recover(rate,241,0,256,0,0,false)==rate);
+        assert(primary_recover(rate,0,144,256,0,0,false)==rate);
+        assert(primary_recover(rate,0,0,256,30,0,false)==rate);
+        assert(primary_recover(rate,0,0,256,0,1,false)==rate);
+        assert(primary_recover(rate,0,0,256,0,0,true)==rate);
+    }
+    assert(replay_yield(2,0,100000,false) && !replay_yield(2,0,100000,true));
+    assert(!replay_yield(1,0,60000,false) && !replay_yield(2,1,150000,false));
+    assert(!map_relief(2,70000,false) && map_relief(3,100000,false));
+    assert(!map_relief(4,100000,true) && !map_relief(4,125000,false));
+    for (unsigned i=0;i<32;i++)
+        assert(parallel_marker(i&1,i&2,(i&4)?8388608:786432,i&8,i&16)==(i==21));
     test_admission();
     assert(!poll_overrun(20100,20000) && poll_overrun(32000,20000));
     assert(!poll_overrun(13300,2000) && poll_overrun(50000,20000));

@@ -21,7 +21,8 @@ typedef struct {
     u32 slow, worstAt, worstKB, growAt, early;
     bool pairSlow;
 #if REC_OLD30 == 2
-    u32 events, earlyInfo;
+    u32 events, earlyInfo, markerUs, slowPairs;
+    bool pendingMarker;
     struct { u32 at, ms, kind; } timeline[64];
     bool fixedStall;
     u32 step, fast, slowGrows;
@@ -45,6 +46,21 @@ static volatile bool g_sdStop;
 static bool g_noGrowth;
 static u32 g_freeChecks, g_freeMaxUs, g_infoMaxUs, g_infoFailures, g_logMaxUs;
 static u64 g_checkedExtent, g_lastInfoTick;
+/* For a normal-memory Replay handoff the writer can flush the marker
+   while the first frames accumulate. No media byte may reach NEXT_FS
+   before this barrier, including an immediate stop before one block. */
+static void WriterMarker(void)
+{
+#if REC_OLD30 == 2
+    if (g_io.pendingMarker) {
+        const u64 start = Ticks();
+        WriteInfo();
+        g_io.markerUs = TicksToUs(Ticks() - start);
+        g_io.pendingMarker = false;
+    }
+#endif
+}
+
 static u32 WriterSpace(void)
 {
     const u64 start = Ticks();
@@ -114,6 +130,12 @@ static void WriterMain(void *arg)
             svcSleepThread(20 * 1000 * 1000);
             continue;
         }
+        if (g_powerOffQuiet) {
+            g_writerBusy = false;
+            svcSleepThread(4 * 1000 * 1000);
+            continue;
+        }
+        WriterMarker();
         const u64 w = __atomic_load_n(&g_w, __ATOMIC_ACQUIRE);
         const u64 avail = w - g_r;
         if (avail < g_block)
@@ -192,6 +214,15 @@ static void WriterMain(void *arg)
 #endif
             if (wms >= 80) g_io.slow++;
             if (batch > g_block && wms >= 250) g_io.pairSlow = true;
+#if REC_OLD30 == 2
+            /* Fast dual-screen New 3DS: stop batching on repeatedly
+               expensive 1 MiB writes, even below the hard cutoff. */
+            if (g_fastPair && batch > g_block) {
+                if (wms >= 180) {
+                    if (++g_io.slowPairs >= 2) g_io.pairSlow = true;
+                } else g_io.slowPairs = 0;
+            }
+#endif
             if (wms > g_writeMaxMs)
             {
                 g_writeMaxMs = wms;
@@ -266,6 +297,7 @@ static void WriterMain(void *arg)
 /* Final partial block, from the main thread once capture and converter are idle. */
 static void WriterFlushTail(void)
 {
+    WriterMarker();
     /* in pieces that end where the ring in memory does (and the replay file's ring): after a card
        that stood still for long the tail can be more than a block, and one write of it read past
        the ring's end */

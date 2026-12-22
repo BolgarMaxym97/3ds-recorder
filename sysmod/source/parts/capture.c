@@ -675,6 +675,15 @@ static bool PaceTake(int sc)
         g_stillSkips += g_paceAcc[sc] + rate < PACE_FULL;
     }
 #endif
+#if REC_OLD30 == 2
+    if (!sc && g_mapPlay && rate < PACE_FULL && g_paceAcc[sc] + rate < PACE_FULL) {
+        const u32 kb = RingFill() / KB;
+        const u32 wait = (u32)((g_paceUs - g_cardProgressUs) / 1000u);
+        rate = primary_recover(rate, kb, g_paceCut, g_cardCap, wait, BusySlots(0),
+                                g_map.protect || g_budget.half || g_paceUs < g_guard216.until);
+        g_topRecovered += g_paceAcc[sc] + rate >= PACE_FULL;
+    }
+#endif
     g_paceAcc[sc] += rate;
     if (g_paceAcc[sc] < PACE_FULL)
         return false;
@@ -758,8 +767,10 @@ static u32 PollScreens(void)
         g_prevSecond = swaps;
         ++g_windowCount;
         if (g_mapPlay || g_smashPair) {
-            const u32 late = g_pollLate - g_map.late;
-            g_map.late = g_pollLate;
+            /* Never treat the scheduled part of a nap as game load. */
+            const u32 lateCount = g_mapPlay ? g_guard216.overruns : g_pollLate;
+            const u32 late = lateCount - g_map.late;
+            g_map.late = lateCount;
             if (g_windowCount > 1) {
                 if (g_mapPlay && hold_sample(&g_budget, late, g_map.protect || g_budget.half)) {
                     g_map.guarded += g_map.protect;
@@ -1002,11 +1013,19 @@ static u32 PollScreens(void)
                 if (take && g_mapPlay && t->lastFrameUs) {
                     const u64 gap = frameUs - t->lastFrameUs;
                     const u32 wait = (u32)((nowUs - g_cardProgressUs) / 1000u);
-                    take = !card_defer(&g_guard216, nowUs, gap, fill / KB, BusySlots(0), BusySlots(1),
-                                       nowUs < g_budget.inputUntil) &&
+                    const u32 top = BusySlots(0), bottom = BusySlots(1);
+                    const bool input = nowUs < g_budget.inputUntil;
+                    const bool yield = !modeChanged && g_captureBudget.replayPair &&
+                                       replay_yield(top, bottom, gap, input);
+                    const bool relief = !modeChanged && !yield && g_map.protect &&
+                                        map_relief(g_map.low, gap, input || !g_inOn || !g_inHave);
+                    g_replayYield += yield;
+                    g_mapRelief += relief;
+                    take = !yield && !relief &&
+                           !card_defer(&g_guard216, nowUs, gap, fill / KB, top, bottom, input) &&
                            play_extra(&g_budget, nowUs, gap,
                                 __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED)) &&
-                           play_room(&g_budget, gap, fill / KB, wait, BusySlots(0), BusySlots(1));
+                           play_room(&g_budget, gap, fill / KB, wait, top, bottom);
                 }
             } else
 #endif

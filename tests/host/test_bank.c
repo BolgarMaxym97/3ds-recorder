@@ -80,11 +80,11 @@ int main(void)
     assert(g_prepFile==7 && g_prepReached==512*MB);
     PanelBank();
     BankMain(NULL);
-    assert(g_prepDone && writes==2 && g_bankMb==384 && reserve_valid(tags,tags+1,UINT32_MAX,0,size));
+    assert(g_prepDone && writes==2 && g_bankMb==240 && reserve_valid(tags,tags+1,UINT32_MAX,0,size));
     existing=size; writes=0;
     PanelBank();
     BankMain(NULL);
-    assert(g_bankMb==512 && writes==2 && reserve_valid(tags,tags+1,UINT32_MAX,1,size));
+    assert(g_bankMb==400 && writes==2 && reserve_valid(tags,tags+1,UINT32_MAX,1,size));
     writes=0;space=1100;
     PanelBank();
     BankMain(NULL);
@@ -101,9 +101,9 @@ int main(void)
     PanelBank();
     BankMain(NULL);
     assert(writes==1 && !g_bankMb && deleted==2 && g_prepFile==7 && g_prepReached==512*MB);
-    second=128*MB;shortWrite=false;writes=0;
+    second=160*MB;shortWrite=false;writes=0;
     PanelBank();
     BankMain(NULL);
-    assert(writes==2 && g_bankMb==768 && reserve_valid(tags,tags+1,0xfffffffeu,0,size));
+    assert(writes==2 && g_bankMb==656 && reserve_valid(tags,tags+1,0xfffffffeu,0,size));
     puts("test_bank: ok");
 }

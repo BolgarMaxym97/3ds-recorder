@@ -14,7 +14,7 @@ static void BankMain(void *arg)
     for (u32 pass = 0; pass < 4 && BankActive(); ++pass) {
         const u32 slot = pass % 2u;
         const u32 owner = pass < 2 ? UINT32_MAX : 0xfffffffeu;
-        const u32 mb = pass < 2 ? (slot ? 128 : 384) : 256;
+        const u32 mb = pass < 2 ? (slot ? 160 : 240) : 256;
         char name[96];
         snprintf(name, sizeof(name), REC_PATH_RECORDINGS "/.reserve218-%08lX-%lu.tmp", owner, slot);
         const u64 existing = ReserveCheck(name, owner, slot);

@@ -75,6 +75,7 @@ ol { margin: 6px 0 0; padding-left: 20px; }
   #quality { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; } }
 .seg button { display: inline-block; width: auto; margin: 0; padding: 7px 14px; border-radius: 8px; font-weight: 600;
   background: none; color: var(--muted); }
+.seg button:disabled { opacity: .4; cursor: default; }
 .seg button.on { background: var(--text); color: var(--bg); }
 .opts small { color: var(--muted); font-size: 13px; display: block; margin-top: 4px; }
 .drop small { color: var(--muted); font-size: 14px; }
@@ -115,6 +116,7 @@ ol { margin: 6px 0 0; padding-left: 20px; }
     <b data-t="pick"></b><small data-t="pickHint"></small>
   </label>
   <div class="card opts">
+    <small class="nopc" id="pcOnly" hidden data-t="pcOnly"></small>
     <div class="opt"><b data-t="optScale"></b>
       <div class="seg" id="scale"><button data-v="1">1×</button><button data-v="2">2×</button><button data-v="3">3×</button></div></div>
     <small data-t="scaleHint"></small>
@@ -127,7 +129,6 @@ ol { margin: 6px 0 0; padding-left: 20px; }
       <button data-v="edit"><b data-t="qEdit"></b><small data-t="pEdit"></small><i class="spec" data-spec="edit"></i></button>
       <button data-v="discord"><b data-t="qDiscord"></b><small data-t="pDiscord"></small><i class="spec" data-spec="discord"></i></button>
     </div>
-    <small class="nopc" id="pcOnly" hidden data-t="pcOnly"></small>
     <div class="opt"><b data-t="optInputs"></b>
       <div class="seg" id="inputs"><button data-v="0" data-t="inOff"></button><button data-v="1" data-t="inOn"></button></div></div>
     <small data-t="inputsHint"></small>

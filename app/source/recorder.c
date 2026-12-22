@@ -788,6 +788,14 @@ Result recorder_install_and_start(const char **step)
         *step = "luma_old";
         return -4;
     }
+    /* Do not install, stop or replace a module on the wrong volume. */
+    if (!recorder_luma_sd_mode()) {
+        if (ModuleRunning() && recorder_module_file() == MODULE_SAME)
+            return 0;
+        *step = "CTRNAND";
+        app_log("start refused: Luma STARTED FROM CTRNAND, module path on SD");
+        return (Result)0xC8804478;
+    }
     app_log("start: checking the module file");
     InstallLauncher();
     if (recorder_module_file() != MODULE_SAME) {
@@ -808,7 +816,7 @@ Result recorder_install_and_start(const char **step)
         return -3;
     }
     *step = "start";
-    app_log("start: launching");
+    app_log("start: launching, Luma source %s", recorder_luma_sd_mode() ? "SD or unknown" : "CTRNAND");
     const Result rc = WithPmApp(LaunchFn, NULL);
     app_log("start: launched, rc %08lX", (unsigned long)rc);
     return rc;

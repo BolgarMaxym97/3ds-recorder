@@ -1,5 +1,6 @@
 /* app/source/hotkey_core.c: the rules a hotkey follows (the same as 1.7, plus ZL / ZR on New 3DS). */
 #include "hotkey_core.h"
+#include "../../sysmod/source/ir_watch.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,31 @@ static int fails;
 int main(void)
 {
     char buf[64];
+    IrWatch ir = {0};
+    const uint64_t game = 0x0004000000198F00ull;
+    CHECK(hk_mask("ZL+ZR") == (HK_ZL | HK_ZR));
+    CHECK(!ir_sample(&ir, 10, 18) && ir_sample(&ir, 90, 19));
+    CHECK(ir_filter(&ir, HK_ZR)==HK_ZR);
+    CHECK(ir_sample(&ir, 439, 19) && !ir_sample(&ir, 440, 19));
+    CHECK(!ir_check_due(&ir, 2089) && ir_check_due(&ir, 2090));
+    CHECK(!ir_may_start(&ir, 42, game, false));
+    CHECK(!ir_may_start(&ir, 42, game, true));
+    CHECK(ir_may_start(&ir, 42, game, false));
+    ir.full = 3;
+    CHECK(!ir_may_start(&ir, 42, game, false));
+    ir.full = 0;
+    ++ir.attempts;
+    CHECK(!ir_may_start(&ir, 42, game, false));
+    CHECK(ir_sample(&ir, 4090, 20) && !ir_may_start(&ir, 42, game, false));
+    CHECK(!ir_filter(&ir, HK_ZR) && !ir_filter(&ir, 0));
+    CHECK(ir_filter(&ir, HK_ZR | HK_ZL)==(HK_ZR | HK_ZL));
+    CHECK(!ir_sample(&ir, 4590, 20));
+    CHECK(!ir_may_start(&ir, 43, game, false));
+    CHECK(!ir_may_start(&ir, 43, 0x000400000B3DA300ull, false));
+    CHECK(!ir_may_start(&ir, 43, 0x0004001000021000ull, false));
+    CHECK(!ir_may_start(&ir, 0, 0, false) && ir_may_start(&ir, 0, 0, false));
+    ir.attempts = 3;
+    CHECK(!ir_may_start(&ir, 0, 0, false));
 
     /* config.ini form and back, as 1.7 wrote it */
     CHECK(hk_mask("R+SELECT") == (HK_R | HK_SELECT));

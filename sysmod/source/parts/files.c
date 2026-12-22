@@ -353,8 +353,8 @@ static void PrepareNextNow(void)
 #if REC_OLD30 == 2
     if (target > 512ull * MB) target = 512ull * MB;
     if (!g_isNew3ds && !g_cfg.replay && OS_KernelConfig->app_memtype > 0 &&
-        OS_KernelConfig->app_memtype < 6 && target > 384ull * MB)
-        target = 384ull * MB;
+        OS_KernelConfig->app_memtype < 6 && target > 240ull * MB)
+        target = 240ull * MB;
 #endif
     g_prepSize = size < target ? size : target;
     g_prepReached = 0;

@@ -1030,7 +1030,9 @@ int main(void)
             InputPoll();
         bool toggle = false;
         IrrstTick();
-        const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys();
+        const bool irQuiet = g_lidShut || g_shutdownSeen || g_appletUp || appOnScreen ||
+            (lastHomeEvent && Ticks() - lastHomeEvent < 3ull * SYSCLOCK_ARM11);
+        const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys(irQuiet);
 #if REC_OLD30 == 2
         HomeTick(pad, g_recording || nid == 0x10c || cmd || (pad & g_cfg.hotkey) == g_cfg.hotkey);
 #endif

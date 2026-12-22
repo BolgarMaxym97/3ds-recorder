@@ -30,7 +30,10 @@ export default {
       const fetcher: Fetcher = (url, init) => fetch(url, init);
       const record = (e: UpstreamError) => ctx.waitUntil(recordUpstream(env.DB, e));
       return (
-        (await fileResponse(pathname, request, manifest, fetcher, { releases: releases || undefined, record })) ??
+        (await fileResponse(pathname, request, manifest, fetcher, {
+          releases: releases || undefined, record,
+          cache: caches.default, waitUntil: (p) => ctx.waitUntil(p),
+        })) ??
         new Response(null, { status: 404 })
       );
     }

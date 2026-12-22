@@ -248,7 +248,7 @@ static void choose(App *a, int row, int opt)
         static const char *const V[3] = {"pulse", "solid", "off"};
         static const int L[3] = {2, 1, 0};
         if (L[opt] != a->cfg.led)
-            apply_setting(a, "led", V[opt]);
+            save_video_setting(a, "led", V[opt]);
         break;
     }
     case ROW_CONVERT:
@@ -275,7 +275,7 @@ static void step_replay_len(App *a, int dir, bool wrap)
         return;
     char v[8];
     snprintf(v, sizeof(v), "%d", REPLAY_SEC[i]);
-    apply_setting(a, "replay_sec", v);
+    save_video_setting(a, "replay_sec", v);
 }
 
 static void set_mp4_inputs(App *a, bool on)
@@ -335,7 +335,7 @@ static void set_stats(App *a, bool on)
 static void set_mic(App *a, bool on)
 {
     if (on != a->cfg.mic)
-        apply_setting(a, "mic", on ? "on" : "off");
+        save_video_setting(a, "mic", on ? "on" : "off");
 }
 
 static void set_mic_filter(App *a, bool on)
@@ -362,7 +362,7 @@ static void settings_activate(App *a, int row)
     else if (row == ROW_REPLAY_LEN)
         step_replay_len(a, 1, true);
     else if (row == ROW_INPUTS)
-        apply_setting(a, "inputs", a->cfg.inputs ? "off" : "on");
+        save_video_setting(a, "inputs", a->cfg.inputs ? "off" : "on");
     else if (row == ROW_MP4_INPUTS)
         set_mp4_inputs(a, !a->cfg.mp4Inputs);
     else if (row == ROW_SDTEST)
@@ -370,11 +370,11 @@ static void settings_activate(App *a, int row)
     else if (row == ROW_UPDATES)
         go(a, SCR_UPDATE, 2);
     else if (row == ROW_SOUND)
-        apply_setting(a, "audio", a->cfg.audio ? "off" : "on");
+        save_video_setting(a, "audio", a->cfg.audio ? "off" : "on");
     else if (row == ROW_AUTOSTART)
         set_autostart(a, !a->cfg.autostart);
     else if (row == ROW_LID)
-        apply_setting(a, "lid_work", a->cfg.lidWork ? "off" : "on");
+        save_video_setting(a, "lid_work", a->cfg.lidWork ? "off" : "on");
     else if (row == ROW_STATS)
         set_stats(a, !a->cfg.stats);
     else if (row == ROW_HOTKEY || row == ROW_REPLAY_HOTKEY || row == ROW_SHOT_HOTKEY)
@@ -459,15 +459,15 @@ void update_setgroup(App *a, const Input *in)
     else if (dir) {
         const bool on = dir > 0;
         if (row == ROW_SOUND && on != a->cfg.audio)
-            apply_setting(a, "audio", on ? "on" : "off");
+            save_video_setting(a, "audio", on ? "on" : "off");
         else if (row == ROW_INPUTS && on != a->cfg.inputs)
-            apply_setting(a, "inputs", on ? "on" : "off");
+            save_video_setting(a, "inputs", on ? "on" : "off");
         else if (row == ROW_MP4_INPUTS)
             set_mp4_inputs(a, on);
         else if (row == ROW_AUTOSTART)
             set_autostart(a, on);
         else if (row == ROW_LID && on != a->cfg.lidWork)
-            apply_setting(a, "lid_work", on ? "on" : "off");
+            save_video_setting(a, "lid_work", on ? "on" : "off");
         else if (row == ROW_STATS)
             set_stats(a, on);
         else if (row == ROW_REPLAY && on != a->cfg.replay)

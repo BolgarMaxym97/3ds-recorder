@@ -373,6 +373,7 @@ static bool StartRecordingAs(bool replay)
         !g_cfg.abTest && !g_testVar && !g_cfg.audioDebug && !g_cfg.lossless && g_cfg.c420 < 0 &&
         g_paced && !g_cfg.intra && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0;
     g_guard216 = (Guard216){0};
+    g_topRecovered = g_replayYield = g_mapRelief = 0;
     g_captureBudget = (CaptureBudget){0};
     g_captureBudget.monitor = automatic && (isN3ds || g_isNew3ds || g_cfg.old30) && !lite && g_cfg.fps >= 30;
     const u64 game = g_captureBudget.monitor && !isN3ds && !g_isNew3ds ? ApplicationTid() : 0;
@@ -584,6 +585,10 @@ static bool StartRecordingAs(bool replay)
     fh->startTimeMs = g_recStartMs;
     g_fileHdr = *fh;
     g_w = sizeof(*fh);
+#if REC_OLD30 == 2
+    g_io.pendingMarker = parallel_marker(!replay && g_preInfo && prepared && g_clipRoot[0],
+        lite || g_inPlg, g_ringSize, g_cfg.abTest || g_testVar, !isN3ds && !g_isNew3ds);
+#endif
     if (!replay)   /* a buffer cut off by power loss is not a recording to recover */
         OpenInfo();
     g_stT[4] = Ticks();

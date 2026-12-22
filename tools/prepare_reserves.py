@@ -11,7 +11,9 @@ import shutil
 import struct
 
 MIB = 1 << 20
-PLAN = ((0xEE000, 0, 384), (0xEE000, 1, 128), (0x1B5100, 0, 384), (0x1B5100, 1, 224))
+# ~60 s at 3.2 MiB/s plus room for bursts. Oversized FAT tails took
+# over seven seconds to release on a short take. Longer takes can grow.
+PLAN = ((0xEE000, 0, 224), (0xEE000, 1, 128), (0x1B5100, 0, 240), (0x1B5100, 1, 192))
 
 
 def prepare(root, plan=PLAN):
