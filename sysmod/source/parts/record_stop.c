@@ -496,6 +496,9 @@ static void StopRecording(const char *why, bool releaseFirst)
         WriterFlushTail();
     g_hoTailMs = (u32)(TicksToUs64(Ticks() - tailTick) / 1000u);
 #if REC_OLD30 == 2
+    if (g_mapPlay)
+        Log("rc218 bursts=%lu topDeferred=%lu bottomDeferred=%lu topRestored=%lu",
+            g_burst.bursts, g_burst.skipped, g_burst.yielded, g_burst.restored);
     Log("rc217 markerUs=%lu topRecovered=%lu replayYield=%lu mapRelief=%lu",
         g_io.markerUs, g_topRecovered, g_replayYield, g_mapRelief);
 #endif

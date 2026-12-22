@@ -568,6 +568,9 @@ static void PaceUpdate(u64 nowUs, u32 fill)
 #if REC_OLD30 == 2
     if (g_lite && (!g_replay || g_captureBudget.replayPair) && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps) {
         const u64 read = __atomic_load_n(&g_r, __ATOMIC_ACQUIRE);
+        if (g_mapPlay && g_cardProgressUs)
+            burst_poll(&g_burst, nowUs, (u32)((nowUs - g_cardProgressUs) / 1000u),
+                       read != g_cardRead || fill < g_block);
         if (read != g_cardRead || fill < g_block || !g_cardProgressUs) {
             g_cardRead = read;
             g_cardProgressUs = nowUs;
@@ -1022,6 +1025,7 @@ static u32 PollScreens(void)
                     g_replayYield += yield;
                     g_mapRelief += relief;
                     take = !yield && !relief &&
+                           (modeChanged || !burst_bottom(&g_burst, nowUs, gap, input)) &&
                            !card_defer(&g_guard216, nowUs, gap, fill / KB, top, bottom, input) &&
                            play_extra(&g_budget, nowUs, gap,
                                 __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED)) &&
@@ -1030,6 +1034,13 @@ static u32 PollScreens(void)
             } else
 #endif
                 take = lowBottom || PaceTake(sc);
+#if REC_OLD30 == 2
+            if (!sc && g_mapPlay && nowUs < g_burst.until && !modeChanged && t->lastFrameUs &&
+                g_ringMirror && g_ringSize == PLG_RING_BYTES && !g_cfg.mic && !g_cfg.abTest) {
+                take = burst_top(&g_burst, take, (RingFill() + KB - 1u) / KB,
+                                 BusySlots(0), BusySlots(1), frameUs - t->lastFrameUs);
+            }
+#endif
             if (!take) {
                 if (g_old30 || g_bottomDelta) g_paceSkips[sc]++;
                 g_throttled++;

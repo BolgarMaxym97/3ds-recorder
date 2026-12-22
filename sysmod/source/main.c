@@ -681,7 +681,11 @@ int main(void)
         if (g_cfg.replay && !g_frontPid && !g_recording)
             CardQuietFor(2000000ull);
 #endif
-        ReplayPrepare();
+        /* StopFileWork joined the allocator on lid close. Keep it off
+           the card until ResumeStart has acquired the recording file.
+           Active recordings already prevent new Replay preparation. */
+        if (!lidResume && !homeResume)
+            ReplayPrepare();
         if (ProcessWatch())
             AppletGuardStep(lidClosed);
         if (g_recording)

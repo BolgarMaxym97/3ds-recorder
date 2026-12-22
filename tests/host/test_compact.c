@@ -6,6 +6,7 @@
 #include "../../sysmod/source/rc215.h"
 #include "../../sysmod/source/rc216.h"
 #include "../../sysmod/source/rc217.h"
+#include "../../sysmod/source/rc218.h"
 #include "../../sysmod/source/map_delta.h"
 #include "../../sysmod/source/map_pace.h"
 #include <stdio.h>
@@ -256,6 +257,26 @@ static void test_admission(void)
 
 int main(void)
 {
+    CardBurst burst = {0};
+    burst_poll(&burst, 100000, 80, false);
+    burst_poll(&burst, 140000, 120, true);
+    assert(!burst.bursts && !burst.until);
+    burst_poll(&burst, 220000, 80, false);
+    assert(burst.bursts == 1 && burst.until == 460000);
+    assert(burst_bottom(&burst, 225000, 100000, false));
+    assert(!burst_bottom(&burst, 225000, 100000, true));
+    assert(!burst_bottom(&burst, 225000, 180000, false));
+    assert(!burst_bottom(&burst, 460000, 66000, false));
+    assert(!burst_top(&burst,true,531,0,0,66000));
+    assert(burst_top(&burst,true,530,0,0,33000));
+    assert(!burst_top(&burst,true,380,0,1,66000));
+    assert(!burst_top(&burst,false,384,1,0,66000));
+    assert(!burst_top(&burst,false,384,0,0,33000));
+    assert(burst_top(&burst,false,384,0,0,66000));
+    assert(burst.restored==1 && burst.skipped==2 && burst.yielded==1);
+    burst_poll(&burst, 250000, 110, true);
+    burst_poll(&burst, 800000, 80, true);
+    assert(burst.bursts==1 && burst.until==460000);
     for (unsigned rate=128;rate<=256;rate++) {
         unsigned next=primary_recover(rate,240,143,160,29,0,false);
         assert(next>=rate && next<=256 && next-rate<=32);

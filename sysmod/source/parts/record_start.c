@@ -373,6 +373,7 @@ static bool StartRecordingAs(bool replay)
         !g_cfg.abTest && !g_testVar && !g_cfg.audioDebug && !g_cfg.lossless && g_cfg.c420 < 0 &&
         g_paced && !g_cfg.intra && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0;
     g_guard216 = (Guard216){0};
+    g_burst = (CardBurst){0};
     g_topRecovered = g_replayYield = g_mapRelief = 0;
     g_captureBudget = (CaptureBudget){0};
     g_captureBudget.monitor = automatic && (isN3ds || g_isNew3ds || g_cfg.old30) && !lite && g_cfg.fps >= 30;
@@ -455,7 +456,8 @@ static bool StartRecordingAs(bool replay)
     if (g_inPlg && !replay && (!g_cfg.replay || !g_file) && !isN3ds && !g_isNew3ds && !g_cfg.abTest &&
         g_plgTid && (u32)ApplicationTid() == g_plgTid)
         g_file = TakeReserve(g_file, &takenSize, &fileHow, g_plgTid);
-    else if (!g_inPlg && !extMem && !replay && !g_cfg.replay && !takenSize && !g_cfg.abTest) {
+    else if (!g_inPlg && !extMem && !replay && !takenSize && !g_cfg.abTest &&
+             (!g_cfg.replay || (g_resuming && g_pauseRoot[0] && !isN3ds && !g_isNew3ds))) {
         /* A regular title can only take its own slots or the regular pool.
            Never displace a file already prepared by the user. */
         if (!g_file) g_file = TakeLeftFile(&takenSize);

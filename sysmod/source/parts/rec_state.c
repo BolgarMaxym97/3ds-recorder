@@ -132,6 +132,8 @@ static bool g_bgrPair;
 #include "rc215.h"
 #include "rc216.h"
 #include "rc217.h"
+#include "rc218.h"
+static CardBurst g_burst;
 static u32 g_topRecovered, g_replayYield, g_mapRelief;
 static Guard216 g_guard216;
 static CaptureBudget g_captureBudget;
