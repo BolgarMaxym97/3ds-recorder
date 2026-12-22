@@ -45,7 +45,7 @@ static u32 LogStarted(void)
         Log("program started: gone again 3 s later (%s)", CpuState());
         return 0;
     }
-    CardQuietFor(CARD_QUIET_US);   /* (it started 3 s ago and is still loading) */
+    CardQuietLaunch(PROGRAM_LOG_US);   /* (it started 3 s ago and is still loading) */
     Log("program started: pid %lu title %016llX (%s; application memory %lu KB, free %ld KB; SYSTEM free %lu KB; %s)",
         pid, (u64)tid, CpuState(), OS_KernelConfig->memregion_sz[0] / KB,
         (s32)osGetMemRegionFree(MEMREGION_APPLICATION) / (s32)KB, osGetMemRegionFree(MEMREGION_SYSTEM) / KB,

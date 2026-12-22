@@ -122,6 +122,7 @@ static inline u64 ReplayBytesFor(u32 sec)
 #define REPLAY_BYTES    ReplayBytesFor(g_replaySecNow)
 #define REPLAY_DATA_OFF BLOCK          /* the ring's data starts a write block into the file */
 #define REPLAY_CLIP_US  ((u64)g_replaySecNow * 1000000ull)
+#define PROGRAM_LOG_US  3000000ull     /* a started program is looked at this long after pm said so */
 #define REPLAY_RETRY_US 3000000ull     /* between tries to start the buffer */
 #define REPLAY_BEAT_US  4000000ull     /* the app's beat older than this: the app is off the screen */
 #define MAX_REC_US      3600000000ull  /* a recording goes on in a new file after an hour: timeUs (32 bits) wraps at 71.6 min */
@@ -900,7 +901,7 @@ int main(void)
         if (nid == 0x10C)   /* its process is looked at a moment later: nothing of ours in its first instant */
         {
             front_started(&g_front, Ticks());
-            startedLogAt = Ticks() + 3ull * SYSCLOCK_ARM11;
+            startedLogAt = Ticks() + PROGRAM_LOG_US * (SYSCLOCK_ARM11 / 1000000u);
         }
         else if (nid == 0x202 || nid == 0x203 || nid == 0x20C || (nid >= 0x110 && nid <= 0x113))
         {
@@ -1327,7 +1328,7 @@ int main(void)
            is nearly empty (PrepMain). */
         if (g_cfg.replay && !g_replayFailed && !g_shutdownSeen && !lidClosed && !lidResume && !homeResume && !appOnScreen &&
             g_frontPid && !ag_lite(&g_guard) &&
-            !FrontQuiet() && Ticks() >= replayAt && (!g_prepThread || g_prepDone || g_prepPaused))
+            !FrontQuiet() && !ReplayFilesSoon() && Ticks() >= replayAt && (!g_prepThread || g_prepDone || g_prepPaused))
         {
             noAppSince = 0;
             if (StartRecordingAs(true))

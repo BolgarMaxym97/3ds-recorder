@@ -11,7 +11,8 @@
 #define NAME_CAP 96   /* UTF-8: a Japanese name is up to 3 bytes a letter */
 #define SMDH_MAGIC 0x48444D53u
 
-/* 3dbrew "SMDH": what comes before the icons */
+/* 3dbrew "SMDH", whole: FS refuses a read of an ExeFS file that is not the file's full size
+   (E0C046F9; no game got its name on a console, O3DS 2026-12-22. Azahar allows it) */
 typedef struct {
     u32 magic;
     u16 version, reserved;
@@ -20,7 +21,12 @@ typedef struct {
         u16 longName[0x80];
         u16 publisher[0x40];
     } titles[16];   /* in the order of CFG_LANGUAGE_* */
+    u8 settings[0x30], reserved2[8];
+    u8 icons[0x480 + 0x1200];
 } Smdh;
+_Static_assert(sizeof(Smdh) == 0x36C0, "the whole icon file");
+
+static Result g_lastRc;   /* the last refusal, for the log */
 
 static struct {
     u64 tid;
@@ -78,10 +84,13 @@ static bool read_smdh(u64 tid, FS_MediaType media, Smdh *out)
     const FS_Path ap = {PATH_BINARY, sizeof(archive), archive}, fp = {PATH_BINARY, sizeof(file), file};
     Handle h = 0;
     u32 got = 0;
-    if (R_FAILED(FSUSER_OpenFileDirectly(&h, ARCHIVE_SAVEDATA_AND_CONTENT, ap, fp, FS_OPEN_READ, 0)))
-        return false;
-    const Result rc = FSFILE_Read(h, &got, 0, out, sizeof(*out));
-    FSFILE_Close(h);
+    Result rc = FSUSER_OpenFileDirectly(&h, ARCHIVE_SAVEDATA_AND_CONTENT, ap, fp, FS_OPEN_READ, 0);
+    if (R_SUCCEEDED(rc)) {
+        rc = FSFILE_Read(h, &got, 0, out, sizeof(*out));
+        FSFILE_Close(h);
+    }
+    if (R_FAILED(rc) && media == MEDIATYPE_SD)
+        g_lastRc = rc;
     return R_SUCCEEDED(rc) && got == sizeof(*out) && out->magic == SMDH_MAGIC;
 }
 
@@ -125,6 +134,7 @@ void titles_learn(u64 tid)
     static Smdh smdh;
     static const FS_MediaType media[] = {MEDIATYPE_SD, MEDIATYPE_GAME_CARD, MEDIATYPE_NAND};
     char name[NAME_CAP] = "";
+    g_lastRc = 0;
     for (int m = 0; m < 3 && !name[0]; m++) {
         if (!read_smdh(tid, media[m], &smdh))
             continue;
@@ -140,7 +150,7 @@ void titles_learn(u64 tid)
     if (!name[0]) {
         if (g_misses < MAX_MISSES)
             g_miss[g_misses++] = tid;
-        app_log("titles: no name for %016llX", (unsigned long long)tid);
+        app_log("titles: no name for %016llX (SD rc %08lX)", (unsigned long long)tid, (unsigned long)g_lastRc);
         return;
     }
     add(tid, name);

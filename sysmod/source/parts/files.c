@@ -69,6 +69,16 @@ static bool CardQuiet(void)
 {
     return Ticks() < __atomic_load_n(&g_quietUntil, __ATOMIC_ACQUIRE);
 }
+/* The replay buffer's two files (128 MB each, 2-5 s of the card for both) wait less: only while a
+   program is new (LAUNCH_QUIET_US, as the buffer itself). With the 45 s of the 1 GB file the buffer
+   started 50 s into every game after "record from Replay", which takes both files (O3DS 2026-12-22;
+   12 s with the files there). HOME pressed, a program ended and the console's start hold them as
+   long as the rest; the next program's start sets the shorter time. */
+static u64 g_rpQuietUntil;
+static bool ReplayCardQuiet(void)
+{
+    return Ticks() < __atomic_load_n(&g_rpQuietUntil, __ATOMIC_ACQUIRE);
+}
 static bool g_prepWanted;              /* PrepareNext asked; begun once the card is quiet */
 
 static void CardQuietFor(u64 us)
@@ -77,6 +87,17 @@ static void CardQuietFor(u64 us)
     /* Only the main loop extends this deadline. The two workers read it on ARM32. */
     if (until > __atomic_load_n(&g_quietUntil, __ATOMIC_RELAXED))
         __atomic_store_n(&g_quietUntil, until, __ATOMIC_RELEASE);
+    if (until > __atomic_load_n(&g_rpQuietUntil, __ATOMIC_RELAXED))
+        __atomic_store_n(&g_rpQuietUntil, until, __ATOMIC_RELEASE);
+}
+
+/* A program has started (`sinceUs` ago): the next recording's file waits CARD_QUIET_US, the replay
+   buffer's files until the buffer itself may start. */
+static void CardQuietLaunch(u64 sinceUs)
+{
+    CardQuietFor(CARD_QUIET_US);
+    __atomic_store_n(&g_rpQuietUntil, Ticks() + (LAUNCH_QUIET_US - sinceUs) * (SYSCLOCK_ARM11 / 1000000u),
+                     __ATOMIC_RELEASE);
 }
 
 static u32 RingFill(void);
@@ -196,7 +217,7 @@ static bool ReplayWaitForCard(void)
     if (g_rpPanel && PanelFresh() && !g_recording && !g_shutdownSeen && !g_lidShut)
         return false;
 #endif
-    return CardQuiet();
+    return ReplayCardQuiet();
 }
 
 static bool ReplayFileWhole(u32 i, u64 expected)
@@ -335,6 +356,14 @@ static void ReplayPrepare(void)
     g_rpStop = false;
     g_rpTarget = REPLAY_FILE_BYTES;
     g_rpThread = threadCreate(ReplayPrepMain, NULL, 8 * KB, 0x3F, 1, false);
+}
+
+/* Old 3DS, a game with extra memory: the buffer there is light and stops the making of its second
+   file (above), and a recording from Replay needs that file. The buffer waits the 2-5 s for both. */
+static bool ReplayFilesSoon(void)
+{
+    const u32 mode = OS_KernelConfig->app_memtype;
+    return mode != 0 && mode < 6 && g_rpThread && !g_rpDone && !ReplayWaitForCard();
 }
 
 /* The buffer was turned off (or the recorder is removed): its files go, the card gets 512 MB back. */
