@@ -1,0 +1,6 @@
+Enregistrements plus réguliers : moins d’images perdues si la carte SD ralentit et dans les jeux lourds (Pokémon)
+Galerie : chaque enregistrement indique ses jeux ; choisissez plusieurs fichiers et supprimez-les ensemble
+La relecture démarre plus tôt après le lancement d’un jeu ; l’enregistrement reprend plus vite après la veille
+La LED clignote trois fois en orange s’il reste moins de 10 minutes d’enregistrement sur la carte SD
+Nouveau réglage : Ignorer les plus courts (arrêtés en moins de 3 secondes, désactivé au départ)
+Corrigé : fichiers vides si la carte est pleine, plantage à la fermeture ; New 3DS : ZL / ZR dans plus de jeux

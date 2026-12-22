@@ -44,7 +44,7 @@ as it is (400 × 480), only cut shorter.* More, as they came out:
 - Keeps **the buttons you press** with each recording: the video can show them beside the bottom screen.
 - Records **your voice** from the console's microphone if you want, to talk over the game (off at first).
 - The console turns each recording into a small **MP4**, and you get it on your phone by scanning a QR code. No PC,
-  no capture card. The **Gallery** groups recordings, clips and screenshots by day.
+  no capture card. The **Gallery** groups recordings, clips and screenshots by day and names the games in each recording.
 - **The LED is yours:** colour, pattern, brightness and speed for each event (recording, Replay, saved, error,
   screenshot) in **LED Studio**, or off.
 - **Smooth 60** on the converter page: a small neural network in your browser makes the frames between the recorded
@@ -85,6 +85,7 @@ when it opens with Wi-Fi, and a dot on Settings shows a new version). Or update 
 | **Replay** | Switch **Replay** on (the panel); in a game, **X + SELECT** saves the last 30 seconds as a clip (or what you set in Settings → Replay → Replay Length: 15 s to 5 min). |
 | **Screenshot** | **Y + SELECT** in a game or HOME (Screenshots are on at first): the LED glows violet. |
 | **Watch** | Gallery → **A**; the filters on top show recordings, clips or screenshots. |
+| **Delete several** | Gallery → **SELECT**, mark the files, delete them together. |
 | **To the phone** | Gallery → **Y** on a recording, scan the QR code with the phone's camera, tap **Save the video**. iPhone and Android, nothing to install. |
 | **From the SD card** | `/3ds/recorder/recordings/`: an `.mp4` next to each converted `.r3d`. Only an `.r3d`? Drop it on the [converter page](https://bolgarmaxym97.github.io/3ds-recorder/) — the browser makes the MP4, nothing is uploaded. |
 
@@ -94,7 +95,7 @@ install: 1×–3× sharp pixels, top / bottom / side by side, for YouTube or for
 by [noctis1008-wq](https://github.com/noctis1008-wq)).
 
 **The LED** (as it comes; Settings → LED changes it): blue for a moment — ready · red, breathing — recording · faint
-blue — Replay is on · green twice — saved · violet — a screenshot · red three times — something went wrong (usually a
+blue — Replay is on · orange three times — under 10 minutes of recording fit on the SD card · green twice — saved · violet — a screenshot · red three times — something went wrong (usually a
 full SD card; after the clip hotkey: Replay does not run there), open the app to see why.
 
 **After each power-on, open the app once** to start the recorder again — or turn on Settings → Recorder →
@@ -111,7 +112,8 @@ full SD card; after the clip hotkey: Replay does not run there), open the app to
 - **Recorder:** the hotkey, frame rate (15 / 20 / 30 fps; New 3DS also 45 / 60, every frame of a 60 fps game), screens
   (both, top, bottom), Main Screen (the one the game is played on keeps its frames first), Bottom Screen FPS (record a
   still bottom screen less often, so the top one gets more of the console), quality, sound, Microphone (your voice
-  over the game: Record Voice, voice and game volume, noise filter), Record Buttons, Launch On Startup.
+  over the game: Record Voice, voice and game volume, noise filter), Record Buttons, Launch On Startup, Skip Short Recordings (one stopped
+  within 3 seconds is not kept; off at first).
 - **Replay:** on / off, the clip hotkey, Replay Length, Record From Replay.
 - **Screenshots:** on / off, the hotkey, the screens.
 - **LED:** LED Studio — colour, pattern, brightness and speed for each event, with presets (Default, Subtle, Off);
@@ -119,8 +121,8 @@ full SD card; after the clip hotkey: Replay does not run there), open the app to
 - **App:** Updates, Convert To MP4 (automatically, or only the recording you download), Buttons In Video, Gallery By
   Day, Work With Lid Closed, Share Statistics, Test SD Card (is the card fast enough?), Uninstall recorder.
 - On a New 3DS the hotkeys can use **ZL / ZR** too. Many games switch these buttons off; the
-  recorder tries to turn them on again about 15 s after the start, unless the game reads the C-stick its own way. Where such a
-  hotkey does nothing, pick other buttons.
+  recorder tries to turn them on again about 15 s after the start, unless the game reads the C-stick its own way.
+  Where such a hotkey does nothing, pick other buttons.
 - **Language:** English, Українська, Deutsch, Español, Français, Italiano, Português (Brazil), 日本語, 简体中文,
   繁體中文. The first run offers the console's own language; the phone page follows the app's language.
 

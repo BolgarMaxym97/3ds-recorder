@@ -1,0 +1,6 @@
+Steadier recordings: fewer dropped frames when the SD card stalls and in heavy games (Pokémon, Smash, Metroid)
+Gallery: each recording shows the games played in it; select several files and delete them together
+Replay starts sooner after a game launch; a recording goes on sooner after sleep
+The LED blinks orange three times when under 10 minutes of recording fit on the SD card
+New setting: Skip Short Recordings (stopped within 3 seconds, off at first)
+Fixed: empty recordings on a full card, a crash on closing the app; New 3DS: ZL / ZR hotkeys in more games

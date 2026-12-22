@@ -1,0 +1,6 @@
+Gleichmäßigere Aufnahmen: weniger verlorene Bilder bei langsamer SD-Karte und in schweren Spielen (Pokémon, Smash)
+Galerie: Aufnahmen zeigen die gespielten Spiele; mehrere Dateien auswählen und zusammen löschen
+Replay startet nach dem Spielstart früher; nach dem Standby geht die Aufnahme schneller weiter
+Die LED blinkt dreimal orange, wenn weniger als 10 Minuten Aufnahme auf die SD-Karte passen
+Neue Einstellung: Kurze Aufnahmen verwerfen (nach höchstens 3 Sekunden gestoppt, anfangs aus)
+Behoben: leere Aufnahmen bei voller Karte, Absturz beim Schließen; New 3DS: ZL / ZR in mehr Spielen

@@ -1,0 +1,6 @@
+Grabaciones más estables: menos fotogramas perdidos con una SD lenta y en juegos exigentes (Pokémon, Smash)
+Galería: cada grabación muestra sus juegos; elige varios archivos y bórralos a la vez
+La repetición empieza antes al abrir un juego; la grabación sigue antes tras el reposo
+El LED parpadea en naranja tres veces si en la SD caben menos de 10 minutos de grabación
+Nuevo ajuste: Omitir grabaciones cortas (detenidas antes de 3 segundos; desactivado al principio)
+Corregido: grabaciones vacías con la SD llena, un fallo al cerrar la app; New 3DS: ZL / ZR en más juegos
