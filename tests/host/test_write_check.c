@@ -20,12 +20,24 @@ int main(void)
         assert(checked_write(0, n - 1, n) == (int32_t)0xE0000006);
         assert(checked_write(-1, n - 1, n) == -1);
     }
-    assert(!growth_mb(UINT32_MAX,64,32));
+    assert(growth_mb(UINT32_MAX,64,32)==32);   /* the query failed: the allocation decides */
     assert(prep_step_mb(0)==16 && prep_step_mb(120)==8 && prep_step_mb(500)==4);
     for (unsigned mb=0; mb<=4096; ++mb) {
         unsigned n=growth_mb(mb,64,32);
         assert(n<=32 && (!n || n+64<=mb));
         assert(n==(mb<=64 ? 0 : mb>=96 ? 32 : mb-64));
+    }
+    {   /* 2 MB/s: ten minutes are 1200 MB */
+        const uint64_t mb = 1u << 20;
+        assert(!space_low(1264, 64, 40 * mb, 40 * mb, 20, 10));
+        assert(space_low(1263, 64, 40 * mb, 40 * mb, 20, 10));
+        assert(!space_low(764, 64, 540 * mb, 40 * mb, 20, 10));   /* 500 MB more in the file itself */
+        assert(space_low(763, 64, 540 * mb, 40 * mb, 20, 10));
+        assert(space_low(10, 64, 0, 40 * mb, 20, 10));            /* under the reserve: no wrap */
+        assert(!space_low(10, 64, 0, 28 * mb, 14, 10));           /* too early to know the rate */
+        assert(!space_low(UINT32_MAX, 64, 0, 40 * mb, 20, 10));   /* the card did not answer */
+        assert(!space_low(100, 64, 0, 0, 60, 10));
+        assert(!space_low(200000, 64, 0, 3900 * mb, 3600, 10));
     }
     puts("test_write_check: ok");
 }

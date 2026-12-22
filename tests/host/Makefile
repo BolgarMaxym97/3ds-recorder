@@ -60,7 +60,7 @@ test_plgring: test_plgring.c ../../sysmod/source/plgring.h
 test_appletguard: test_appletguard.c ../../sysmod/source/appletguard.h
 	$(CC) $(CFLAGS) -I../../sysmod/source -o $@ test_appletguard.c
 
-test_join: test_join.c ../../app/source/replay_gap.h ../../prep/source/join.c ../../prep/include/join.h ../../codec/include/r3d_format.h
+test_join: test_join.c ../../app/source/replay_gap.h ../../prep/source/join.c ../../prep/include/join.h ../../codec/include/r3d_format.h ../../codec/include/r3d_games.h
 	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE -I../../prep/include -o $@ test_join.c ../../prep/source/join.c
 
 test_stats: test_stats.c ../../app/source/stats_core.c ../../app/source/stats_core.h

@@ -5,6 +5,7 @@
 #include "join.h"
 #include "../../app/source/replay_gap.h"
 #include "r3d_format.h"
+#include "r3d_games.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -423,6 +424,100 @@ static void voice(void)
     }
 }
 
+/* The programs of a recording: noted, written, found again, ranked. */
+static void games_list(void)
+{
+    R3dGame g[R3D_GAMES_MAX], back[R3D_GAMES_MAX];
+    uint8_t rec[R3D_GAMES_TAIL + 64];
+    uint64_t t[8];
+    uint32_t n = 0;
+    r3d_games_note(g, &n, 0, 0);
+    CHECK(n == 1 && r3d_games_put(rec, g, n, 5) == 0);   /* HOME alone: no record */
+    r3d_games_note(g, &n, 0, 100);
+    r3d_games_note(g, &n, 0xA, 1000);
+    r3d_games_note(g, &n, 0xA, 2000);
+    r3d_games_note(g, &n, 0, 5000);
+    r3d_games_note(g, &n, 0xB, 6000);
+    r3d_games_note(g, &n, 0xC, 16000);
+    r3d_games_note(g, &n, 0xA, 17000);
+    CHECK(n == 6);
+    memset(rec, 0x33, sizeof(rec));
+    const uint32_t size = r3d_games_put(rec + 64, g, n, 20000);
+    CHECK(size == 16 + 6 * 16 && r3d_games_get(rec, 64 + size, back) == 6 && !memcmp(g, back, 96));
+    CHECK(r3d_games_get(rec, 64 + size - 16, back) == 0 && r3d_games_get(rec, 0, back) == 0);
+    R3dRecHeader h;
+    memcpy(&h, rec + 64, 16);
+    CHECK(h.timeUs == 20000 && r3d_skippable(h.magic, h.len));   /* an older reader steps over it */
+    /* A 4000 + 3000, B 10000, C 1000 */
+    CHECK(r3d_games_rank(g, n, 20000, 0, t, 8) == 3 && t[0] == 0xB && t[1] == 0xA && t[2] == 0xC);
+    CHECK(r3d_games_rank(g, n, 20000, 0xB, t, 8) == 2 && t[0] == 0xA && t[1] == 0xC);   /* the recorder's app */
+    CHECK(r3d_games_rank(g, n, 20000, 0, t, 1) == 1 && t[0] == 0xB);
+    CHECK(r3d_games_rank(g, 2, 20000, 0xA, t, 8) == 1 && t[0] == 0xA);   /* nothing else ran */
+    CHECK(r3d_games_rank(g, 1, 20000, 0, t, 8) == 0);
+    for (uint32_t i = 0; i < 40; i++)
+        r3d_games_note(g, &n, 0x100 + i, 30000 + i);
+    CHECK(n == R3D_GAMES_MAX && r3d_games_put(rec, g, n, 50000) == R3D_GAMES_TAIL && r3d_games_get(rec, R3D_GAMES_TAIL, back) == n);
+}
+
+/* The recorder's list goes in front of the end record. */
+static void with_games(Rec *r, const R3dGame *g, uint32_t n)
+{
+    uint8_t rec[R3D_GAMES_TAIL], end[32];
+    const uint32_t size = r3d_games_put(rec, g, n, r->lastUs);
+    memcpy(end, r->bytes + r->size - 32, 32);
+    r->bytes = realloc(r->bytes, r->size + size);
+    memcpy(r->bytes + r->size - 32, rec, size);
+    memcpy(r->bytes + r->size - 32 + size, end, 32);
+    r->size += size;
+}
+
+/* Joined: one list, the second's programs later by the first's length and the gap. */
+static void games_joined(void)
+{
+    const R3dGame ga[] = {{0, 0, 0}, {0xA, 1000000, 0}}, gb[] = {{0xA, 0, 0}, {0, 500000, 0}, {0xB, 700000, 0}};
+    for (int kind = 0; kind < 3; kind++) {   /* both listed; the first a clip its header names; only the second listed: nothing known before it */
+        clean();
+        Rec a = make(R3D_MODE_FULL_BOTH, 3, 1000, 1), b = make(R3D_MODE_FULL_BOTH, 2, 9000, 1);
+        const uint64_t plain = a.size - 32 + b.size - 64 + 32;
+        if (kind == 0)
+            with_games(&a, ga, 2);
+        if (kind == 1) {
+            const uint64_t tid = 0xD;
+            memcpy(a.bytes + 8, &tid, 8);
+            a.bytes[19] |= R3D_FILE_CLIP;
+        }
+        with_games(&b, gb, 3);
+        save(&a, A);
+        save(&b, B);
+        CHECK(r3d_join(A, B, P, kind == 1, NULL, NULL) == JOIN_OK);
+        uint64_t n = 0;
+        uint8_t *j = load(P, &n);
+        R3dGame g[R3D_GAMES_MAX];
+        const uint32_t count = r3d_games_get(j, (uint32_t)n - 32, g), off = a.lastUs + (kind == 1 ? 33333u : JOIN_GAP_US);
+        const uint32_t want = 4;
+        CHECK(count == want && n == plain + 16 + want * 16);
+        if (kind == 0)
+            CHECK(g[0].titleId == 0 && g[1].titleId == 0xA && g[1].timeUs == 1000000 && g[2].titleId == 0 &&
+                  g[2].timeUs == off + 500000 && g[3].titleId == 0xB && g[3].timeUs == off + 700000);
+        if (kind == 1)
+            CHECK(g[0].titleId == 0xD && g[0].timeUs == 0 && g[1].titleId == 0xA && g[1].timeUs == off);
+        if (kind == 2)
+            CHECK(g[0].titleId == 0 && g[1].titleId == 0xA && g[1].timeUs == off && g[3].timeUs == off + 700000);
+        /* no list left in the middle */
+        uint32_t lists = 0;
+        for (uint64_t at = 32; at + 16 <= n;) {
+            R3dRecHeader h;
+            memcpy(&h, j + at, 16);
+            lists += h.magic == R3D_MAGIC_GAMES;
+            at += 16 + (is_video(h.magic) && h.magic != R3D_MAGIC_FRAME ? (h.len + 15u) & ~15u : h.len);
+        }
+        CHECK(lists == 1);
+        free(j);
+        free(a.bytes);
+        free(b.bytes);
+    }
+}
+
 int main(void)
 {
     const char link[] = "20261221_183324.r3d tight 2156";
@@ -436,6 +531,8 @@ int main(void)
     recover();
     tight();
     voice();
+    games_list();
+    games_joined();
     clean();
     if (!g_fail)
         printf("test_join: ok\n");

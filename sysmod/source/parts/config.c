@@ -96,6 +96,8 @@ static void LoadConfig(void)
             g_cfg.replay = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "rec_from_replay") == 0)
             g_cfg.recFromReplay = strcasecmp(v, "on") == 0;
+        else if (strcasecmp(p, "skip_short") == 0)
+            g_cfg.skipShort = strcasecmp(v, "on") == 0;
         else if (strcasecmp(p, "screenshots") == 0)
             g_cfg.shots = strcasecmp(v, "off") != 0;
         else if (strcasecmp(p, "screenshot_screens") == 0)

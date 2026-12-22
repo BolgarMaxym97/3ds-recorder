@@ -32,6 +32,7 @@
 #include "huff.h"
 #include "convert.h"
 #include "r3d_format.h"
+#include "r3d_games.h"
 #include "shared.h"
 #include "home_idle.h"
 #include "autostart.h"
@@ -251,6 +252,7 @@ typedef struct {
     bool shotTop, shotBottom;   /* screenshot_screens: both (the default), top or bottom */
     bool recFromReplay;   /* rec_from_replay=on (2.1, off by default): the record hotkey while the replay buffer
                              runs keeps its last replay_sec as the recording's start (RecFromReplay) */
+    bool skipShort;       /* skip_short=on (off by default): a recording stopped with the hotkey within 3 s is not kept */
 } Config;
 
 static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launchHold = -1, .appMemFix = true, .ctrpf = true, .hotkey = KEY_R | KEY_SELECT, .fps = 30, .top = true, .bottom = true, .led = 2, .audio = true,
@@ -815,6 +817,7 @@ int main(void)
                 if (plg == 1 && !g_plgTid && OS_KernelConfig->app_memtype != 0 && OS_KernelConfig->app_memtype < 6)
                     Log("launcher plugin: not ours (no launcher order for this game): another plugin from "
                         "/luma/plugins is in the game; Rosalina's Plugin Loader off frees its memory");
+                const u32 plgWas = lastPlg;
                 lastPlg = plg;
                 g_plgNoGood = false;
                 if (plg == 1)
@@ -828,6 +831,8 @@ int main(void)
                     lidResume = true;
                     resumeAt = Ticks() + SYSCLOCK_ARM11 * 2;
                 }
+                if (plg == 1 && plgWas == 2 && lidResume && resumeAt)   /* it waited in HOME (LauncherAway): the game draws first */
+                    resumeAt = Ticks() + SYSCLOCK_ARM11;
                 if (homeResume && plg == 2)
                     homeSeen = true;
                 if (homeResume && homeSeen && plg == 1)   /* back in the game: new file in 1 s */
@@ -835,6 +840,11 @@ int main(void)
                 if (plg == 3 || plg == 0)   /* the game closes: Rosalina frees the plugin's memory after it */
                 {
                     homeResume = false;
+                    if (plgWas == 2)   /* closed from HOME: the recording that waited for the game does not go on */
+                    {
+                        lidResume = false;
+                        resumeAt = 0;
+                    }
                     PluginTryEnd("closes normally");
                     if (g_recording && g_inPlg)
                     {
@@ -876,7 +886,9 @@ int main(void)
                     homeResume = false;
             }
         }
-        if (lidResume && resumeAt && !lidClosed && Ticks() >= resumeAt)
+        /* the lid opened with HOME Menu in front of an extended-memory game: its memory is there again
+           only in the game, so the recording waits for it */
+        if (lidResume && resumeAt && !lidClosed && Ticks() >= resumeAt && !LauncherAway())
         {
             lidResume = false;
             resumeAt = 0;
@@ -1141,6 +1153,8 @@ int main(void)
                         WaitMemoryBack();
                     if (!StartRecording())
                         LED_SIGNAL(LED_EV_ERROR);
+                    else
+                        g_ownStart = true;
                     __atomic_store_n(&g_clipSwitch, false, __ATOMIC_RELEASE);
                 }
                 else if (save || cmd == REC_CMD_SAVE_CLIP)
@@ -1177,6 +1191,7 @@ int main(void)
                 svcSleepThread((u64)(g_recording ? sleepUs : POLL_REC_US) * 1000ull);
                 continue;
             }
+            SpaceTick();
             const char *why = NULL;
             bool goOn = false;   /* the file is full: save it and go on in a new one */
             if (toggle || cmd == REC_CMD_STOP)
@@ -1196,13 +1211,21 @@ int main(void)
                               !g_cfg.replay && !g_shutdownSeen;
             if (why) g_litePost = false;
 #endif
+            g_hotkeyStop = toggle;
             if (why)
                 StopRecording(why, false);
+            g_hotkeyStop = false;
 #if REC_OLD30 == 2
             if (post && g_savedOk && !lidClosed && !home_interrupt(nid))
                 IdleBegin(true, ApplicationPid(), ApplicationTid());
 #endif
-            if (goOn && g_savedOk && !StartRecording()) /* ~1-2 s between the two files */
+            if (goOn && g_savedOk && LauncherAway())   /* the file got full in HOME: a new one, not joined, in the game */
+            {
+                g_pauseRoot[0] = 0;
+                lidResume = true;
+                resumeAt = Ticks();
+            }
+            else if (goOn && g_savedOk && !StartRecording()) /* ~1-2 s between the two files */
                 LED_SIGNAL(LED_EV_ERROR);
             if (cmd == REC_CMD_EXIT)
                 break;
@@ -1277,6 +1300,8 @@ int main(void)
         {
             if (!StartRecording())
                 LED_SIGNAL(LED_EV_ERROR);
+            else
+                g_ownStart = true;
 #if REC_OLD30 == 2
             g_litePost = measured && g_recording && (g_inPlg || g_idleProbe) && !g_replay;
             g_manualRace = false;

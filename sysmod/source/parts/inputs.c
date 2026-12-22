@@ -135,8 +135,11 @@ static Result IrrstRequest(u32 header, u32 a1, u32 a2, Handle *out, Handle *out2
 static u32 ApplicationPid(void);
 static u64 ApplicationTid(void);
 
+static void IrTryEnd(void);
 static void IrrstClose(void)
 {
+    if (!g_shutdownSeen)
+        IrTryEnd();
     if (g_irShm)
     {
         /* IRRST:Shutdown, as libctru irrstExit: our Initialize undone, but only with no game running
@@ -227,27 +230,122 @@ static Result IrrstInitialize(void)
     return IrrstRequest(IPC_MakeHeader(0x2, 2, 0), 10, 0, NULL, NULL);
 }
 
-/* The app or a previous game can stop ir:rst on exit. Do not
-   repeatedly scan processes or reinitialize a working C-stick. */
-static void IrrstKeepAlive(bool quiet)
+/* A request inside a game is written down first (REC_PATH_IR_TRY: the titles, 8 bytes each) and
+   crossed out after 60 good seconds, or when the game ends. A title still there at the next start
+   crashed or was powered off right after it: never tried in that title again. */
+#define IR_TRY_MS   60000u
+#define IR_UNDO_MS   2000u   /* entries still this long after our Initialize: taken back */
+static u64  g_irBad[16];
+static u32  g_irBadN;
+static u64  g_irTryTid, g_irTryAt;   /* the request under way, 0: none */
+static bool g_irTryUndo;
+
+static bool IrTryWrite(u64 tid)
 {
-    static u32 logged;
+    const FS_Path p = fsMakePath(PATH_ASCII, REC_PATH_IR_TRY);
+    u64 all[17];
+    u32 n = g_irBadN, done = 0;
+    memcpy(all, g_irBad, n * sizeof(u64));
+    if (tid)
+        all[n++] = tid;
+    FSUSER_DeleteFile(g_sd, p);
+    if (!n)
+        return true;
+    Handle f = 0;
+    if (R_FAILED(FSUSER_OpenFile(&f, g_sd, p, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+        return false;
+    const Result rc = FSFILE_Write(f, &done, 0, all, n * sizeof(u64), FS_WRITE_FLUSH);
+    return R_SUCCEEDED(FSFILE_Close(f)) && R_SUCCEEDED(rc) && done == n * sizeof(u64);
+}
+
+static bool IrBlocked(u64 tid)
+{
+    static bool loaded;
+    if (!loaded)
+    {
+        loaded = true;
+        Handle f = 0;
+        u32 got = 0;
+        if (R_SUCCEEDED(FSUSER_OpenFile(&f, g_sd, fsMakePath(PATH_ASCII, REC_PATH_IR_TRY), FS_OPEN_READ, 0)))
+        {
+            if (R_FAILED(FSFILE_Read(f, &got, 0, g_irBad, sizeof(g_irBad))))
+                got = 0;
+            FSFILE_Close(f);
+        }
+        g_irBadN = got / sizeof(u64);
+    }
+    if (g_irBadN >= sizeof(g_irBad) / sizeof(g_irBad[0]))
+        return true;   /* the list is full: this console does not take it well at all */
+    for (u32 i = 0; i < g_irBadN; i++)
+        if (g_irBad[i] == tid)
+            return true;
+    return false;
+}
+
+static void IrTryEnd(void)
+{
+    if (g_irTryTid)
+        IrTryWrite(0);
+    g_irTryTid = 0;
+}
+
+/* Each turn while a request in a game is under way. */
+static void IrTryTick(u64 now)
+{
+    if (!g_irTryTid)
+        return;
+    if (g_irTryUndo && now - g_irTryAt >= IR_UNDO_MS)
+    {
+        g_irTryUndo = false;
+        if (!g_irWatch.live && ApplicationPid() == g_irWatch.pid)
+        {
+            const Result rc = IrrstRequest(IPC_MakeHeader(0x3, 0, 0), 0, 0, NULL, NULL);
+            g_irInitByUs = false;
+            Log("ZL/ZR: still no entries in %016llX: our Initialize taken back (%08lX), no ZL / ZR there", g_irTryTid, (u32)rc);
+        }
+    }
+    if ((g_irTid != g_irTryTid || now - g_irTryAt >= IR_TRY_MS) && !g_shutdownSeen && (!g_recording || g_replay))
+        IrTryEnd();
+}
+
+/* The app or a previous game can stop ir:rst on exit (ir_may_start: when it is started again). */
+static void IrrstKeepAlive(u64 now, bool quiet)
+{
+    static u32 logged, loggedPid;
     /* Reuse ProcessWatch's snapshots. Verify the target once just
        before an IPC, never rescan every process on every idle poll. */
-    const u32 pid = g_irPid;
-    const bool changed = pid != g_irWatch.pid;
+    const u32 pid = g_irWatch.pid;
     const u64 tid = g_irTid;
-    if (changed && pid && logged < IRRST_LOG_MAX) {
+    const bool blocked = pid && IrBlocked(tid);
+    if (pid && pid != loggedPid && logged < IRRST_LOG_MAX) {
         ++logged;
-        Log("ZL/ZR: ir:rst entries still while %016llX runs (checking again)", (unsigned long long)tid);
+        loggedPid = pid;
+        Log("ZL/ZR: ir:rst entries still while %016llX runs (%s)", (unsigned long long)tid,
+            blocked ? "a request there went wrong before: left alone" :
+            g_irWatch.owned ? "stopped in the game: left alone" : "one request after 15 s");
     }
-    if (!ir_may_start(&g_irWatch, pid, tid, quiet) ||
+    /* no card work for it during a recording */
+    if (pid && g_recording && !g_replay)
+        return;
+    if (!ir_may_start(&g_irWatch, now, tid, quiet, blocked) ||
         ApplicationPid() != pid || g_irShm[0] != g_irWatch.tick)
         return;
+    if (pid && !IrTryWrite(tid)) {
+        ++g_irWatch.attempts;   /* not written down: not tried */
+        IrTryWrite(0);
+        return;
+    }
     const Result rc = IrrstInitialize();
     if ((u32)rc == IRRST_PORT_FULL) ++g_irWatch.full;
     else ++g_irWatch.attempts;
     if (R_SUCCEEDED(rc)) g_irInitByUs = true;
+    if (pid) {
+        g_irTryTid = tid;
+        g_irTryAt = now;
+        g_irTryUndo = R_SUCCEEDED(rc);
+        if (R_FAILED(rc))
+            IrTryEnd();
+    }
     Log("ZL/ZR: recovery title=%016llX rc=%08lX try=%lu full=%lu",
         (unsigned long long)tid, (u32)rc, (u32)g_irWatch.attempts, (u32)g_irWatch.full);
 }
@@ -256,9 +354,11 @@ static u32 IrrstKeys(bool quiet)
 {
     if (!g_irShm) return 0;
     const u64 now = Ticks() / (SYSCLOCK_ARM11 / 1000u);
+    ir_app(&g_irWatch, now, g_irPid);
+    IrTryTick(now);
     const bool wasLive = g_irWatch.live;
     if (!ir_sample(&g_irWatch, now, g_irShm[0])) {
-        if (!quiet && ir_check_due(&g_irWatch, now)) IrrstKeepAlive(quiet);
+        if (!quiet && ir_check_due(&g_irWatch, now)) IrrstKeepAlive(now, quiet);
         return 0;
     }
     if (!wasLive && g_irWatch.notices < IRRST_LOG_MAX) {

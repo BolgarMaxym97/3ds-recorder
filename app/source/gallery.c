@@ -9,9 +9,11 @@
 #include "codec.h"
 #include "huff.h"
 #include "r3d_format.h"
+#include "r3d_games.h"
 #include "recfile.h"
 #include "recorder.h"
 #include "shots_core.h"
+#include "titles.h"
 
 #define MAX_ITEMS 1000
 #define SCAN_LIMIT (8u << 20)      /* bytes read from the start looking for the first keyframes */
@@ -22,6 +24,7 @@ static Thread g_thread;
 static LightLock g_lock;
 static LightEvent g_wake;
 static volatile bool g_quit, g_hold;
+static u64 g_ownTid;                /* this app: not a game to name a recording after */
 
 /* shared with the UI, under g_lock */
 static GalList g_list;
@@ -136,6 +139,17 @@ static void read_info(GalItem *it)
         }
         free(buf);
     }
+    /* the programs that ran: the list before the end record, else what the header names */
+    R3dGame games[R3D_GAMES_MAX];
+    u8 tail[R3D_GAMES_TAIL];
+    u32 n = 0;
+    const u64 body = it->ended ? bytes - sizeof(fh) - sizeof(end) : 0;
+    const u32 take = body < sizeof(tail) ? (u32)body : (u32)sizeof(tail);
+    if (take && rec_at(&f, bytes - sizeof(end) - take, tail, take))
+        n = r3d_games_get(tail, take, games);
+    if (!n)
+        r3d_games_note(games, &n, fh.titleId, 0);
+    it->gameCount = (u8)r3d_games_rank(games, n, it->durationMs * 1000u, g_ownTid, it->games, GAL_GAMES);
     recfile_close(&f);
 }
 
@@ -656,6 +670,8 @@ static bool do_next_item(void)
             read_shot_info(&copy);
         else
             read_info(&copy);
+        for (int i = 0; i < copy.gameCount; i++)
+            titles_learn(copy.games[i]);
         LightLock_Lock(&g_lock);
         GalItem *it = find(name);
         if (it) {
@@ -670,6 +686,8 @@ static bool do_next_item(void)
             it->durationMs = copy.durationMs;
             it->dropped = copy.dropped;
             it->parts = copy.parts;
+            memcpy(it->games, copy.games, sizeof(it->games));
+            it->gameCount = copy.gameCount;
             it->info = true;
             g_list.version++;
         }
@@ -720,6 +738,9 @@ void gal_start(void)
     g_want[0] = g_deleteName[0] = 0;
     g_deleteDone = false;
     g_quit = g_hold = false;
+    titles_retry();
+    if (R_FAILED(APT_GetProgramID(&g_ownTid)))
+        g_ownTid = 0;
     g_frame = malloc(400 * 240 * 2);
     g_work[0] = malloc(GAL_TEX_W * GAL_TEX_H * 2);
     g_work[1] = malloc(GAL_TEX_W * GAL_TEX_H * 2);

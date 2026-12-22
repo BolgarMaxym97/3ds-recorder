@@ -96,9 +96,11 @@ static Result WriterGrow(u64 required)
     const Result rc = FSFILE_SetSize(g_file, next);
     if (R_FAILED(rc)) return rc;
     g_allocated = next;
-    g_shared.sdFreeMb = mb - add;
     g_checkedExtent = next;
-    if (mb - add < MIN_SD_FREE_MB + 16u) g_noGrowth = true;
+    if (mb != UINT32_MAX) {
+        g_shared.sdFreeMb = mb - add;
+        if (mb - add < MIN_SD_FREE_MB + 16u) g_noGrowth = true;
+    }
     const u32 ms = TicksToUs(Ticks() - t0) / 1000u;
     g_growCount++;
 #if REC_OLD30 == 2

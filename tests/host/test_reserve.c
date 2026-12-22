@@ -52,7 +52,13 @@ static int FSFILE_Close(Handle h){return failClose && h==3?-1:0;}
 static int FSUSER_DeleteFile(int sd,FS_Path path)
 {
     (void)sd;
-    assert(!strcmp(path,NEXT_FS) && live);
+    if(strcmp(path,NEXT_FS)){
+        const int i=indexOf(path);
+        if(!spare[i])return -1;
+        spare[i]=0;
+        return 0;
+    }
+    assert(live);
     if(failDelete)return -1;
     live=0;
     return 0;
@@ -131,5 +137,12 @@ int main(void)
     assert(!TakeOwned(&n,&how,a.title) && spare[2]==384);
     spare[1]=192;
     assert(TakeOwned(&n,&how,a.title)==3 && n==192*MB && !spare[1]);
+    /* a nearly full card gets the recorder's own spares back, never a title's */
+    for(int i=0;i<6;i++)spare[i]=16;
+    g_prepThread=true;
+    assert(!ReserveRelease() && spare[2]);
+    g_prepThread=false;
+    assert(ReserveRelease() && spare[0] && spare[1] && !spare[2] && !spare[3] && !spare[4] && !spare[5]);
+    assert(!ReserveRelease());
     puts("test_reserve: ok");
 }

@@ -22,10 +22,11 @@
  * (Japanese, Chinese: Inter + Noto), loaded only while that language is on (ui_set_script). */
 static C2D_Font base[2], script[2];
 static Script script_on = SCRIPT_LATIN;
+static bool sys_on; /* the console's own font (kanji), NULL to citro2d: ui_name_font */
 static bool base_only; /* the language list: every language's name in the base font */
 static C2D_TextBuf text_buf;
 
-static C2D_Font font_of(FontWeight weight) { return !base_only && script[weight] ? script[weight] : base[weight]; }
+static C2D_Font font_of(FontWeight weight) { return sys_on ? NULL : !base_only && script[weight] ? script[weight] : base[weight]; }
 
 bool ui_has_glyphs(const char *str)
 {
@@ -122,6 +123,13 @@ bool ui_set_script(Script s)
 }
 
 void ui_base_font(bool on) { base_only = on; }
+
+void ui_name_font(const char *name)
+{
+    sys_on = false;
+    if (name && !ui_has_glyphs(name))
+        sys_on = R_SUCCEEDED(fontEnsureMapped()); /* the system keeps it in memory for every program */
+}
 
 bool ui_init(void)
 {

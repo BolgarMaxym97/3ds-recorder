@@ -105,9 +105,10 @@ static void LogDrops(void)
 }
 
 /* The R3DE record: the gallery reads length, frames and drops from the file's last 32 bytes. */
+/* The list of programs and the end record, in one write. */
 static void WriteEnd(u32 duration)
 {
-    struct {
+    const struct {
         R3dRecHeader h;
         R3dEndInfo e;
     } end = {
@@ -116,11 +117,14 @@ static void WriteEnd(u32 duration)
     };
     if (R_FAILED(g_writeRc))
         return;
-    u32 done = 0;
-    g_writeRc = WriterGrow(g_written + sizeof(end));
+    static u8 buf[R3D_GAMES_TAIL + sizeof(end)];
+    u32 done = 0, size = r3d_games_put(buf, g_games, g_gamesN, duration);
+    memcpy(buf + size, &end, sizeof(end));
+    size += sizeof(end);
+    g_writeRc = WriterGrow(g_written + size);
     if (R_FAILED(g_writeRc)) return;
-    g_writeRc = FSFILE_Write(g_file, &done, g_written, &end, sizeof(end), FS_WRITE_FLUSH);
-    g_writeRc = checked_write(g_writeRc, done, sizeof(end));
+    g_writeRc = FSFILE_Write(g_file, &done, g_written, buf, size, FS_WRITE_FLUSH);
+    g_writeRc = checked_write(g_writeRc, done, size);
     g_written += done;
 }
 
@@ -208,6 +212,7 @@ static bool CloseReplay(bool save, u64 endUs, char *name, u32 nameSize)
         info.end = g_written;
         info.endUs = (u32)endUs;
         info.file = g_fileHdr;
+        info.file.titleId = g_gameLast;
         info.file.startTimeMs = g_recStartMs + k.us / 1000u;
         g_clipSpanMs = (u32)((endUs > k.us ? endUs - k.us : 0) / 1000u);
         u32 done = 0;
@@ -246,7 +251,14 @@ static void RecFromReplay(void)
     const u64 t0 = Ticks();
     const bool replayNormal = !g_lite;
     const u32 clips = g_shared.clips;
-    if (g_recoveryPending || g_shutdownSeen) return;
+    if (g_shutdownSeen) return;
+    if (g_recoveryPending)
+    {
+        g_shared.lastError = CUT_KEPT_RC;
+        Log("recording from the replay buffer refused: %s holds a cut-off recording", NEXT_FS);
+        LED_SIGNAL(LED_EV_ERROR);
+        return;
+    }
     g_logHold = true;
     __atomic_store_n(&g_clipSwitch, true, __ATOMIC_RELEASE);
     PreTakeFiles();
@@ -348,6 +360,26 @@ static void PowerOffLeave(void)
     g_shared.state = REC_STATE_IDLE;
     Log("power-off: %s left as it is on the card (the next start recovers it), no more card writes",
         replay ? "the replay buffer" : "the recording");
+}
+
+/* Once a second while a recording runs: under ten minutes of room on the card, the LED says it, once
+   for a recording (its later parts, after HOME or a full file, do not say it again). */
+static void SpaceTick(void)
+{
+    static u32 checkedAt;
+    static bool told;
+    const u32 sec = g_shared.recSeconds;
+    if (g_ownStart && sec < 2)
+        told = false;
+    if (told || sec == checkedAt)
+        return;
+    checkedAt = sec;
+    if (!space_low(g_shared.sdFreeMb, MIN_SD_FREE_MB, g_allocated, g_written, sec, LOW_SPACE_MIN))
+        return;
+    told = true;
+    Log("SD space for under %u minutes: %lu MB free, %lu MB written in %lu s", LOW_SPACE_MIN, g_shared.sdFreeMb,
+        (u32)(g_written / MB), sec);
+    LedLowSpace();
 }
 
 static void StopRecording(const char *why, bool releaseFirst)
@@ -603,7 +635,12 @@ static void StopRecording(const char *why, bool releaseFirst)
     if (R_SUCCEEDED(g_writeRc))
         g_writeRc = R_FAILED(trimRc) ? trimRc : closeRc;
     g_file = 0;
-    rn = g_written ? FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path))
+    /* skip_short: a start and stop within 3 s by the hotkey is not kept. Only a recording of its own:
+       never the end of one that goes on after a pause, a full file or its replay clip. */
+    const bool skipped = g_cfg.skipShort && g_hotkeyStop && g_ownStart && !g_curRoot[0] && endUs < SHORT_REC_US &&
+                         R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS)));
+    rn = skipped ? 0
+       : g_written ? FSUSER_RenameFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS), g_sd, fsMakePath(PATH_ASCII, path))
                    : (Result)0xE0000006;
     /* the name taken (two recordings in one second, the clock set back): a second later, up to 9
        (the same yyyymmdd_hhmmss.r3d form the app and the joins know), else the next file made over
@@ -625,11 +662,11 @@ static void StopRecording(const char *why, bool releaseFirst)
     }
     /* A header and audio alone are not a successful video. Keep the
        file for inspection, but do not link it to a good Replay. */
-    if (R_SUCCEEDED(g_writeRc) && !g_hasFrame[0] && !g_hasFrame[1] && !g_cfg.audioDebug) {
+    if (!skipped && R_SUCCEEDED(g_writeRc) && !g_hasFrame[0] && !g_hasFrame[1] && !g_cfg.audioDebug) {
         Log("recording has no video frames");
         g_writeRc = (Result)0xE0000017;
     }
-    if (R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
+    if (!skipped && R_SUCCEEDED(g_writeRc) && R_SUCCEEDED(rn) && strlen(name) == JOIN_NAME_LEN)
     {
         g_savedOk = true;
         if (g_curRoot[0] && strcmp(g_curRoot, name) != 0)
@@ -760,7 +797,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     Log("recording %s: %s, %lu s, %llu KB, frames %lu + %lu, dropped %lu, throttled %lu, ring max %lu KB, "
         "file grown %lu times (max %lu ms), audio frames %lu (ring full %lu, queue full %lu, still-writing polls %lu, both-changed %lu, poll gap max %lu us, gaps > 4 ms %lu), "
         "DSP snapshots %lu, DSP off polls %lu, DSP cache rc %08lX, write rc %08lX, rename rc %08lX, reason: %s",
-        g_savedOk ? "saved" : "failed", name, seconds, g_written / KB, g_shared.framesTop, g_shared.framesBot, g_dropped, g_throttled,
+        skipped ? "not kept (skip_short)" : g_savedOk ? "saved" : "failed", name, seconds, g_written / KB, g_shared.framesTop, g_shared.framesBot, g_dropped, g_throttled,
         g_ringMax / KB, g_growCount, g_growMaxMs, g_audioFrames, g_audioDropped, g_audioQueueFull, g_audioUnstable, g_audioBoth, g_audioMaxGapUs, g_audioGapsOver4ms,
         g_dspSnaps, g_dspOffPolls, (u32)g_dspCacheRc, (u32)g_writeRc, (u32)rn, why);
     if (g_cfg.audio)
@@ -851,6 +888,11 @@ static void StopRecording(const char *why, bool releaseFirst)
     g_shared.state = REC_STATE_IDLE;
     if (R_FAILED(g_shared.lastError))
         LED_SIGNAL(LED_EV_ERROR);
+    else if (skipped)
+    {
+        g_ledSeqLen = 0;
+        LedOff();   /* no "saved" light: it just goes out */
+    }
     else
         LED_SIGNAL(LED_EV_SAVED);
     Log(REC_OLD30 == 2 ? "stop: %llu ms to idle, next file via app" :
@@ -860,7 +902,7 @@ static void StopRecording(const char *why, bool releaseFirst)
     /* Do not race a return to HOME or the post-recording control sample.
        A manual restart can still make its own file immediately. */
     g_nextAfter = Ticks() + 60ull * SYSCLOCK_ARM11;
-    if (g_savedOk)
+    if (g_savedOk || skipped)
         PrepareNext();
 }
 

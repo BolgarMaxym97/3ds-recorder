@@ -528,7 +528,7 @@ static u32 PaceRate(int sc)
         const u32 move = map_shift(g_paceCut, g_paceFill / (g_ringSize / 100u), g_cardCap);
         return second ? base - move : base + move;
     }
-    if (g_fastPair && g_lend && g_fpsCap > 30)
+    if (g_fastPair && g_lend && g_fpsCap >= 30)
         return second ? base - g_lend : base + g_lend;
 #endif
     return base;
@@ -618,7 +618,7 @@ static void PaceUpdate(u64 nowUs, u32 fill)
     {
         /* Only move budget while both screens are active. A game rendering
            at 30 on a 60 Hz panel cannot donate the same number of slots. */
-        bool active = g_pressureTicks >= 3 && g_fpsCap > 30 && pct < 70;
+        bool active = g_pressureTicks >= 3 && g_fpsCap >= 30 && pct < 70;
         for (int i = 0; active && i < 2; ++i)
             active = g_track[i].swaps >= 3 && g_track[i].swapGapUs < 24000 &&
                      nowUs - g_track[i].lastNewUs < 24000;
@@ -641,7 +641,7 @@ static bool PaceTake(int sc)
             ++g_quietCuts;
         rate = 128;
     }
-    if (sc == 1 && g_idleFast && g_captureBudget.monitor && g_fpsCap > 30 && g_inOn && g_inHave) {
+    if (sc == 1 && g_idleFast && g_captureBudget.monitor && g_fpsCap >= 30 && g_inOn && g_inHave) {
         const u32 next = quiet_cap(rate, g_pressureTicks,
             __atomic_load_n(&g_secondRepeats, __ATOMIC_RELAXED), g_paceUs < g_budget.inputUntil);
         if (next < rate && g_paceAcc[sc] + next < PACE_FULL && g_paceAcc[sc] + rate >= PACE_FULL)

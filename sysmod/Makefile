@@ -17,13 +17,14 @@ CFLAGS   += $(INCLUDE) -D__3DS__
 CFLAGS   += $(if $(REC_MAX_FILE_MB),-DREC_MAX_FILE_MB=$(REC_MAX_FILE_MB))
 # New 3DS test build: make REC_TESTBUILD=1 (n3ds_test on by default: benches at start-up, a codec / core variant per recording)
 CFLAGS   += $(if $(REC_TESTBUILD),-DREC_TESTBUILD=1)
-# Candidate uses the optimized pipeline without timed A/B sessions.
-REC_RC ?= 0
+# The optimized pipeline (REC_OLD30=2 without its timed A/B sessions): the standard build.
+# make REC_RC=0 builds the one from before 2.2, for comparisons only.
+REC_RC ?= 1
 ifeq ($(REC_RC),1)
 override REC_OLD30 := 2
 endif
 CFLAGS += -DREC_RC=$(REC_RC)
-# Local Old 3DS trials: 1 = six modes, 2 = MK7 pace comparison. Use a separate build directory.
+# Local Old 3DS trials (with REC_RC=0): 1 = six modes, 2 = MK7 pace comparison. Use a separate build directory.
 CFLAGS   += $(if $(REC_OLD30),-DREC_OLD30=$(REC_OLD30))
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)

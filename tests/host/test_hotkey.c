@@ -20,28 +20,40 @@ int main(void)
     IrWatch ir = {0};
     const uint64_t game = 0x0004000000198F00ull;
     CHECK(hk_mask("ZL+ZR") == (HK_ZL | HK_ZR));
-    CHECK(!ir_sample(&ir, 10, 18) && ir_sample(&ir, 90, 19));
-    CHECK(ir_filter(&ir, HK_ZR)==HK_ZR);
-    CHECK(ir_sample(&ir, 439, 19) && !ir_sample(&ir, 440, 19));
-    CHECK(!ir_check_due(&ir, 2089) && ir_check_due(&ir, 2090));
-    CHECK(!ir_may_start(&ir, 42, game, false));
-    CHECK(!ir_may_start(&ir, 42, game, true));
-    CHECK(ir_may_start(&ir, 42, game, false));
+    /* no application: started after 2 s of no entries, three times at most */
+    ir_app(&ir, 10, 0);
+    CHECK(!ir_sample(&ir, 10, 18));
+    CHECK(!ir_may_start(&ir, 2009, 0, false, false) && ir_may_start(&ir, 2010, 0, false, false));
+    CHECK(!ir_may_start(&ir, 2010, 0, true, false));
+    ir.attempts = 3;
+    CHECK(!ir_may_start(&ir, 9000, 0, false, false));
+    /* a game that finds the entries still: one request, after 15 s */
+    ir_app(&ir, 10000, 42);
+    CHECK(!ir.attempts && !ir_sample(&ir, 10000, 18));
+    CHECK(!ir_may_start(&ir, 24999, game, false, false) && ir_may_start(&ir, 25000, game, false, false));
+    CHECK(!ir_may_start(&ir, 25000, game, true, false));
+    CHECK(!ir_may_start(&ir, 25000, game, false, true));   /* went wrong in this title before */
+    CHECK(!ir_may_start(&ir, 25000, 0x000400000B3DA300ull, false, false));
+    CHECK(!ir_may_start(&ir, 25000, 0x0004001000021000ull, false, false));
     ir.full = 3;
-    CHECK(!ir_may_start(&ir, 42, game, false));
+    CHECK(!ir_may_start(&ir, 25000, game, false, false));
     ir.full = 0;
     ++ir.attempts;
-    CHECK(!ir_may_start(&ir, 42, game, false));
-    CHECK(ir_sample(&ir, 4090, 20) && !ir_may_start(&ir, 42, game, false));
+    CHECK(!ir_may_start(&ir, 90000, game, false, false));
+    /* moving in the game, then still: the game stopped them, never touched */
+    ir_app(&ir, 100000, 43);
+    CHECK(ir_sample(&ir, 100090, 19) && ir_filter(&ir, HK_ZR) == HK_ZR);
+    CHECK(ir_sample(&ir, 100439, 19) && !ir_sample(&ir, 100440, 19));
+    CHECK(!ir_check_due(&ir, 102089) && ir_check_due(&ir, 102090));
+    ir_app(&ir, 130000, 43);
+    CHECK(!ir_may_start(&ir, 130000, game, false, false));
+    /* held across the interruption: no second press */
+    CHECK(ir_sample(&ir, 130010, 20));
     CHECK(!ir_filter(&ir, HK_ZR) && !ir_filter(&ir, 0));
-    CHECK(ir_filter(&ir, HK_ZR | HK_ZL)==(HK_ZR | HK_ZL));
-    CHECK(!ir_sample(&ir, 4590, 20));
-    CHECK(!ir_may_start(&ir, 43, game, false));
-    CHECK(!ir_may_start(&ir, 43, 0x000400000B3DA300ull, false));
-    CHECK(!ir_may_start(&ir, 43, 0x0004001000021000ull, false));
-    CHECK(!ir_may_start(&ir, 0, 0, false) && ir_may_start(&ir, 0, 0, false));
-    ir.attempts = 3;
-    CHECK(!ir_may_start(&ir, 0, 0, false));
+    CHECK(ir_filter(&ir, HK_ZR | HK_ZL) == (HK_ZR | HK_ZL));
+    /* the next game starts afresh */
+    ir_app(&ir, 140000, 44);
+    CHECK(!ir_sample(&ir, 140400, 20) && ir_may_start(&ir, 155000, game, false, false));
 
     /* config.ini form and back, as 1.7 wrote it */
     CHECK(hk_mask("R+SELECT") == (HK_R | HK_SELECT));

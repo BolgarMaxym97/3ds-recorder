@@ -72,7 +72,8 @@ static bool RecordFits(const R3dRecHeader *h, u32 prevUs, bool haveTime, u64 at,
         return h->len < 64u * MB && at + sizeof(*h) + h->len <= size;
     if (m != R3D_MAGIC_FRAME && m != R3D_MAGIC_XFRAME && m != R3D_MAGIC_YFRAME && m != R3D_MAGIC_HFRAME &&
         m != R3D_MAGIC_DFRAME && m != R3D_MAGIC_QFRAME && m != R3D_MAGIC_CFRAME &&
-        m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && m != R3D_MAGIC_VOICE)
+        m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && m != R3D_MAGIC_VOICE &&
+        m != R3D_MAGIC_GAMES)
         return false;
     if (h->len > 2u * MB || at + sizeof(*h) + h->len > size)
         return false;
@@ -80,14 +81,22 @@ static bool RecordFits(const R3dRecHeader *h, u32 prevUs, bool haveTime, u64 at,
         return false;
     if (m == R3D_MAGIC_VOICE && (h->len & 15u || h->cols == 0 || h->cols > R3D_VOICE_MAX || h->screen != R3D_STREAM_VOICE))
         return false;
-    if (m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && m != R3D_MAGIC_VOICE && (h->screen & 0x3F) > 1)
+    if (m == R3D_MAGIC_GAMES && (h->cols == 0 || h->cols > R3D_GAMES_MAX || h->len != h->cols * sizeof(R3dGame) || h->screen != R3D_STREAM_GAMES))
+        return false;
+    if (m != R3D_MAGIC_AUDIO && m != R3D_MAGIC_END && m != R3D_MAGIC_INPUT && m != R3D_MAGIC_VOICE && m != R3D_MAGIC_GAMES && (h->screen & 0x3F) > 1)
         return false;
     return !haveTime || (h->timeUs + 2000000u >= prevUs && h->timeUs <= prevUs + 60000000u);
 }
 
+/* The file system's own "not found" is C8804478: its description is 0x78, not libctru's RD_NOT_FOUND. */
+static bool FsNotFound(Result rc)
+{
+    return R_FAILED(rc) && R_SUMMARY(rc) == RS_NOTFOUND;
+}
+
 /* At start-up, before the next file is prepared (that deletes NEXT_FS): a recording cut off by
    power loss or a crash becomes a normal .r3d (without its R3DE end record; readers estimate). */
-static void RecoverCutOff(void)
+static void RecoverOnce(void)
 {
     const FS_Path pi = fsMakePath(PATH_ASCII, INFO_FS), pn = fsMakePath(PATH_ASCII, NEXT_FS);
     Handle fi = 0, fn = 0;
@@ -105,7 +114,7 @@ static void RecoverCutOff(void)
     const Result openRc = FSUSER_OpenFile(&fn, g_sd, pn, FS_OPEN_READ | FS_OPEN_WRITE, 0);
     if (R_FAILED(openRc)) {
         /* A crash between a successful rename and info cleanup leaves only the marker. */
-        if (R_DESCRIPTION(openRc) == RD_NOT_FOUND) FSUSER_DeleteFile(g_sd, pi);
+        if (FsNotFound(openRc)) FSUSER_DeleteFile(g_sd, pi);
         else g_recoveryPending = true;
         return;
     }
@@ -218,6 +227,43 @@ static void RecoverCutOff(void)
         g_shared.recovered++;
         snprintf((char *)g_shared.recoveredFile, sizeof(g_shared.recoveredFile), "%s", name);
     }
+}
+
+/* A cut-off recording that cannot be read or finished must not stop every later one. A few tries,
+   then its file is put aside untouched as <date>.r3d.cut (the app does not list it, a computer sees
+   it) and the app says so. Only a card that refuses even the rename leaves g_recoveryPending set:
+   the next manual start tries again. */
+#define CUT_KEPT_RC ((s32)0xE0000018)
+static void RecoverCutOff(void)
+{
+    for (u32 i = 0; i < 3; i++)
+    {
+        if (i)
+            svcSleepThread(200ll * 1000 * 1000);
+        g_recoveryPending = false;
+        RecoverOnce();
+        if (!g_recoveryPending)
+            return;
+    }
+    const FS_Path pn = fsMakePath(PATH_ASCII, NEXT_FS);
+    char name[32], path[96];
+    Result rc = -1;
+    for (u32 i = 0; i < 10; i++)
+    {
+        FormatName(name, sizeof(name), osGetTime() + 1000ull * i);
+        snprintf(path, sizeof(path), REC_DIR_FS "/%s.cut", name);
+        rc = FSUSER_RenameFile(g_sd, pn, g_sd, fsMakePath(PATH_ASCII, path));
+        if (R_SUCCEEDED(rc) || FsNotFound(rc))
+            break;
+    }
+    if (R_SUCCEEDED(rc) || FsNotFound(rc))
+    {
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, INFO_FS));
+        g_recoveryPending = false;
+    }
+    if (!FsNotFound(rc))
+        g_shared.lastError = CUT_KEPT_RC;
+    Log("cut-off recording cannot be recovered: put aside as %s.cut, rc %08lX", name, (u32)rc);
 }
 
 /* One whole record, the largest there is. */

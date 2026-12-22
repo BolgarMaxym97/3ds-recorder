@@ -2,6 +2,7 @@
 #include "join.h"
 
 #include "r3d_format.h"
+#include "r3d_games.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,6 +126,22 @@ static int copy_records(FILE *in, FILE *out, uint64_t endAt, uint32_t endUs, uin
     return JOIN_OK;
 }
 
+/* The programs `f` lists before its end record (at `endAt`), *size the record's bytes; without a list
+   the one its header names (a replay clip). Leaves the file's position anywhere. */
+static int read_games(FILE *f, const R3dFileHeader *fh, uint64_t endAt, R3dGame *g, uint32_t *n, uint32_t *size)
+{
+    uint8_t tail[R3D_GAMES_TAIL];
+    const uint64_t body = endAt - sizeof(*fh);
+    const uint32_t take = body < sizeof(tail) ? (uint32_t)body : (uint32_t)sizeof(tail);
+    if (fseeko(f, (off_t)(endAt - take), SEEK_SET) || fread(tail, 1, take, f) != take)
+        return JOIN_IO;
+    *n = r3d_games_get(tail, take, g);
+    *size = *n ? (uint32_t)(sizeof(R3dRecHeader) + *n * sizeof(R3dGame)) : 0;
+    if (!*n)
+        r3d_games_note(g, n, fh->titleId, 0);
+    return JOIN_OK;
+}
+
 static int finish(FILE *a, FILE *b, FILE *out, uint8_t *buf, const char *part, int rc)
 {
     if (a)
@@ -150,7 +167,20 @@ int r3d_join(const char *first, const char *next, const char *part, int tight, J
         rc = open_rec(next, &b, &hb, &sb, &eb);
     if (rc != JOIN_OK)
         return finish(a, b, NULL, NULL, part, rc);
-    const uint64_t bodyA = sa - sizeof(ea), bodyB = sb - sizeof(hb) - sizeof(eb), total = bodyA + bodyB + sizeof(ea);
+    /* one list of programs for both, in its place before the end record: the next one's follow the
+       first's, their times set once it is known where they start */
+    R3dGame games[R3D_GAMES_MAX], gamesB[R3D_GAMES_MAX];
+    uint32_t n = 0, nb = 0, listA = 0, listB = 0;
+    uint8_t list[R3D_GAMES_TAIL];
+    if (read_games(a, &ha, sa - sizeof(ea), games, &n, &listA) != JOIN_OK ||
+        read_games(b, &hb, sb - sizeof(eb), gamesB, &nb, &listB) != JOIN_OK)
+        return finish(a, b, NULL, NULL, part, JOIN_IO);
+    const uint32_t firstB = n;
+    for (uint32_t i = 0; i < nb; i++)
+        r3d_games_note(games, &n, gamesB[i].titleId, gamesB[i].timeUs);
+    const uint32_t listSize = r3d_games_put(list, games, n, 0);
+    const uint64_t endA = sa - sizeof(ea) - listA, endB = sb - sizeof(eb) - listB;
+    const uint64_t total = endA + (endB - sizeof(hb)) + listSize + sizeof(ea);
     /* the next one's records go on this long after the first's last one */
     const uint32_t gap = tight ? 1000000u / (ha.fps ? ha.fps : 30u) : JOIN_GAP_US;
     /* the longest it can be: the first's end record time (its last record comes no later) */
@@ -174,14 +204,14 @@ int r3d_join(const char *first, const char *next, const char *part, int tight, J
         return finish(a, b, out, buf, part, JOIN_IO);
     done = sizeof(ha);
     uint32_t lastA = 0, lastB = 0;
-    rc = copy_records(a, out, sa - sizeof(ea), ea.h.timeUs, 0, &lastA, buf, &done, total, &reported, progress, ctx);
+    rc = copy_records(a, out, endA, ea.h.timeUs, 0, &lastA, buf, &done, total, &reported, progress, ctx);
     if (rc != JOIN_OK)
         return finish(a, b, out, buf, part, rc);
     /* the next one's go on `gap` after the first's last record: a pause shows as that much of its
        last picture, a tight join as one frame (its end record may lie later: the tail of a recording
        that gave its memory back at once is not on the card) */
     const uint32_t offset = lastA + gap;
-    rc = copy_records(b, out, sb - sizeof(eb), eb.h.timeUs, offset, &lastB, buf, &done, total, &reported, progress, ctx);
+    rc = copy_records(b, out, endB, eb.h.timeUs, offset, &lastB, buf, &done, total, &reported, progress, ctx);
     if (rc != JOIN_OK)
         return finish(a, b, out, buf, part, rc);
 
@@ -192,6 +222,12 @@ int r3d_join(const char *first, const char *next, const char *part, int tight, J
     end.e.framesBottom = ea.e.framesBottom + eb.e.framesBottom;
     end.e.dropped = ea.e.dropped + eb.e.dropped;
     end.e.reserved = 0;
+    for (uint32_t i = firstB; i < n; i++)
+        games[i].timeUs += offset;
+    r3d_games_put(list, games, n, end.h.timeUs);
+    if (fwrite(list, 1, listSize, out) != listSize)
+        return finish(a, b, out, buf, part, JOIN_IO);
+    done += listSize;
     if (fwrite(&end, 1, sizeof(end), out) != sizeof(end) || fflush(out))
         return finish(a, b, out, buf, part, JOIN_IO);
     done += sizeof(end);

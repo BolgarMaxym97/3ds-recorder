@@ -157,9 +157,13 @@ void refresh(App *a, bool files)
     static Result notified;
     if (a->st.readable && a->cfg.guideSeen && a->st.lastError != notified) {
         notified = a->st.lastError;
-        if (R_FAILED(notified) && (u32)notified != 0xE0000002u && (u32)notified != 0xE0000004u) {
+        if (R_FAILED(notified) && (u32)notified != 0xE0000002u && (u32)notified != 0xE0000004u &&
+            (u32)notified != 0xE0000017u) { /* (17: no picture came, nothing wrong with the card) */
             char msg[256];
-            snprintf(msg, sizeof(msg), T(S_SDT_FAIL), (unsigned long)notified);
+            if ((u32)notified == 0xE0000018u) /* CUT_KEPT_RC (sysmod recovery.c) */
+                snprintf(msg, sizeof(msg), "%s", T(S_MSG_CUT_KEPT));
+            else
+                snprintf(msg, sizeof(msg), T(S_SDT_FAIL), (unsigned long)notified);
             say_important(a, msg);
         }
     }

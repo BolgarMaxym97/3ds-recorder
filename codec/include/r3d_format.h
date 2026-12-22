@@ -29,6 +29,10 @@
  *           PCM16 samples (a multiple of 256) at R3D_AUDIO_RATE_MHZ / (srcFormat + 1), timeUs = the first one's time,
  *           screen = R3D_STREAM_VOICE. In the file it is 80 ms ahead of the R3DA records, so that a
  *           reader mixes as it reads (tools/r3dconv/voice_mix.h).
+ *     R3DG  the programs that ran (since 2.2, still version 7: older readers step over it): `cols`
+ *           R3dGame, in the order they came to run; the record right before R3DE, written with it
+ *           (r3d_games.h). None in a recording of HOME alone, a cut-off one or a replay clip: the
+ *           header's titleId then says what ran at its start (a clip's: when it was saved).
  *     R3DE  end of a properly closed recording, the file's last record: an
  *           R3dEndInfo (len 16), timeUs = the recording's length. Readers take it
  *           from the file's last 32 bytes; a file without it was cut off.
@@ -65,6 +69,7 @@
 #define R3D_MAGIC_END    0x45443352u   /* "R3DE" */
 #define R3D_MAGIC_INPUT  0x49443352u   /* "R3DI" */
 #define R3D_MAGIC_VOICE  0x56443352u   /* "R3DV" */
+#define R3D_MAGIC_GAMES  0x47443352u   /* "R3DG" */
 
 #define R3D_VERSION      7u   /* 5: R3DQ and R3DH frames, bottom-screen-only mode; 6: R3DC frames;
                                  7: R3DI button presses, unknown record types skipped */
@@ -72,6 +77,7 @@
 #define R3D_STREAM_DSPMEM 3u
 #define R3D_STREAM_INPUT  4u
 #define R3D_STREAM_VOICE  5u
+#define R3D_STREAM_GAMES  6u
 /* DSP output: 268111856 / 8192 Hz, 160 samples per DSP frame */
 #define R3D_AUDIO_RATE_MHZ 32728498u
 #define R3D_SCREEN_KEY   0x40u
@@ -93,6 +99,14 @@ typedef struct {
     uint32_t dropped;      /* frames the recorder could not keep */
     uint32_t reserved;
 } R3dEndInfo;
+
+/* One entry of the R3DG record: the program that runs from timeUs on, until the next entry. */
+typedef struct {
+    uint64_t titleId;      /* 0: none (HOME Menu alone) */
+    uint32_t timeUs;       /* since recording start */
+    uint32_t reserved;
+} R3dGame;
+#define R3D_GAMES_MAX 16u   /* entries; programs after them are not listed */
 
 #define R3D_FILE_CLIP  1u   /* a replay clip (the last seconds), made by r3d_unwrap: galleries label it */
 #define R3D_FILE_VOICE 4u   /* the recorder kept the microphone (R3DV records) */
@@ -121,7 +135,7 @@ enum { R3D_MODE_FULL_TOP = 3, R3D_MODE_FULL_BOTH = 4, R3D_MODE_FULL_BOTTOM = 5 }
 typedef struct {
     uint32_t magic;        /* R3D_MAGIC_FILE */
     uint32_t version;      /* 1-2 bench, 3 recorder */
-    uint64_t titleId;      /* 0: whole console */
+    uint64_t titleId;      /* the program running at the start; 0: none, or made before 2.2 */
     uint8_t  isNew3ds;
     uint8_t  mode;
     uint8_t  fps;          /* target capture rate */

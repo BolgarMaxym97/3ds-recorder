@@ -157,26 +157,26 @@ void draw_help_top(App *a)
     ui_text(14, 25, 15, FONT_BOLD, COL_TEXT, T(HELP_TITLE[a->helpTopic]));
     if (a->helpTopic == 1) { /* the LED: coloured lamps next to the lines */
         /* the lamps in the colours LED Studio has (1.7's by default); an event switched off: empty */
-        u32 lamp[LED_EV_COUNT];   /* the lines' order: the events' (ledcfg.h), the screenshot's last */
-        for (int i = 0; i < LED_EV_COUNT; i++) {
-            const LedEvent *o = &a->cfg.ledEv[i];
-            lamp[i] = o->on ? RGBA(o->r, o->g, o->b, 0xFF) : COL_SURFACE2;
+        enum { LINES = LED_EV_COUNT + 2, LOW_SPACE = LED_EV_ERROR + 1 };
+        u32 lamp[LINES];   /* the lines' order: the events' (ledcfg.h), "low space" after the error, "no light" last */
+        for (int i = 0; i < LINES; i++) {
+            const int ev = i == LOW_SPACE ? LED_EV_ERROR : i > LOW_SPACE ? i - 1 : i;
+            const LedEvent *o = ev < LED_EV_COUNT ? &a->cfg.ledEv[ev] : NULL;
+            lamp[i] = !o || !o->on ? COL_SURFACE2
+                      : i == LOW_SPACE ? RGBA(LEDCFG_LOW_R, LEDCFG_LOW_G, LEDCFG_LOW_B, 0xFF) : RGBA(o->r, o->g, o->b, 0xFF);
         }
         const char *p = T(S_H2_BODY);
         float y = 50;
-        for (int i = 0; i < LED_EV_COUNT + 1 && *p; i++) {
+        for (int i = 0; i < LINES && *p; i++) {
             const char *e = strchr(p, '\n');
-            char line[200];
+            char line[320];
             size_t n = e ? (size_t)(e - p) : strlen(p);
             if (n >= sizeof(line))
                 n = sizeof(line) - 1;
             memcpy(line, p, n);
             line[n] = 0;
-            if (i < LED_EV_COUNT)
-                ui_circle(22, y + 7, 5, lamp[i]);
-            else
-                ui_circle(22, y + 7, 5, COL_SURFACE2);
-            y += ui_text_wrap(36, y, 350, 10, FONT_REG, COL_SOFT, line) + 6;
+            ui_circle(22, y + 7, 5, lamp[i]);
+            y += ui_text_wrap(36, y, 350, 10, FONT_REG, COL_SOFT, line) + 3;
             p = e ? e + 1 : p + n;
         }
         ui_key_hint(14, 218, "Y", T(S_GUIDE_OPEN));

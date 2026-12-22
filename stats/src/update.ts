@@ -38,8 +38,6 @@ export interface UpstreamError {
 
 export interface FileOptions {
   releases?: string;
-  cache?: Cache;
-  waitUntil?: (p: Promise<void>) => void;
   retryDelayMs?: number; // before the one retry
   record?: (e: UpstreamError) => void;
 }
@@ -74,27 +72,6 @@ export async function fileResponse(
   if (version !== manifestVersion(manifest)) return new Response(null, { status: 404 });
 
   const range = request.headers.get("Range");
-  // Only a complete file verified against this manifest populates the cache.
-  // No client-provided query, cookies or headers other than Range in the key.
-  const file = new RegExp("^" + ext + "=(\\d+) ([0-9a-f]{64})\\r?$", "m").exec(manifest);
-  const bytes = Number(file?.[1]);
-  const cache = !options.releases && file && bytes > 0 && bytes <= 12 * 1024 * 1024 ? options.cache : undefined;
-  const key = new URL(pathname, request.url);
-  key.protocol = "https:";
-  key.searchParams.set("sha256", file?.[2] ?? "");
-  const resume = range && /^bytes=(\d+)-$/.exec(range);
-  if (cache && (!range || resume)) {
-    try {
-      const hit = await cache.match(new Request(key.href, { headers: range ? { Range: range } : {} }));
-      if (hit) {
-        const start = resume ? Number(resume[1]) : 0;
-        if (hit.status === (range ? 206 : 200) && start < bytes &&
-            Number(hit.headers.get("Content-Length")) === bytes - start &&
-            (!range || hit.headers.get("Content-Range") === `bytes ${start}-${bytes - 1}/${bytes}`)) return hit;
-        await hit.body?.cancel();
-      }
-    } catch { /* A cache miss or failure must still allow a download. */ }
-  }
   const url = `${options.releases ?? RELEASES}/v${version}/3ds-recorder.${ext}`;
   const init: RequestInit = { headers: range ? { Range: range } : {}, redirect: "follow" };
   let upstream = await fetchStatus(fetcher, url, init);
@@ -111,19 +88,6 @@ export async function fileResponse(
   for (const name of ["Content-Length", "Content-Range", "Accept-Ranges"]) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);
-  }
-  if (cache && file && options.waitUntil && !range && upstream.status === 200 &&
-      Number(headers.get("Content-Length")) === bytes && !headers.has("Content-Range")) {
-    const copy = upstream.clone();
-    options.waitUntil((async () => {
-      const data = await copy.arrayBuffer();
-      if (data.byteLength !== bytes) return;
-      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-      if (Array.from(hash, (x) => x.toString(16).padStart(2, "0")).join("") !== file[2]) return;
-      const stored = new Headers(headers);
-      stored.set("Cache-Control", "public, max-age=86400");
-      await cache.put(key.href, new Response(data, { headers: stored }));
-    })().catch(() => {}));
   }
   return new Response(upstream.body, { status: upstream.status, headers });
 }

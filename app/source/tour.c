@@ -36,7 +36,7 @@ static const struct { const char *name; UpdPhase phase; UpdCheck check; UpdError
 #define TS_UPD_N ((int)(sizeof(TOUR_UPD) / sizeof(*TOUR_UPD)))
 enum {
     TS_LANG_FIRST, TS_GUIDE, TS_PANEL = TS_GUIDE + GUIDE_PAGES, TS_PANEL_REPLAY, TS_PANEL_READY, TS_PANEL_REC, TS_FIRSTRUN, TS_FIRSTRUN_LUMA, TS_SETTINGS, TS_GROUP,
-    TS_LANG = TS_GROUP + TOUR_ROWS, TS_HELP, TS_HOTKEY = TS_HELP + HELP_TOPICS + 1, TS_HOTKEY2, TS_HK_HOLD, TS_HK_BAD, TS_HK_OK, TS_GALLERY, TS_GAL_SAVING, TS_GAL_JOINING, TS_GAL_DELETE,
+    TS_LANG = TS_GROUP + TOUR_ROWS, TS_HELP, TS_HOTKEY = TS_HELP + HELP_TOPICS + 1, TS_HOTKEY2, TS_HK_HOLD, TS_HK_BAD, TS_HK_OK, TS_GALLERY, TS_GAL_SAVING, TS_GAL_JOINING, TS_GAL_DELETE, TS_GAL_MARKS, TS_GAL_DELETE_N,
     TS_PLAYER, TS_PHONE, TS_GAL_SHOTS, TS_GAL_FLAT, TS_SHOT_VIEW, TS_SHOT_LUMA, TS_PHONE_SHOT, TS_HOTKEY3, TS_LED, TS_LED_EV,
     TS_LED_SHOT, TS_SDTEST, TS_UPDATE = TS_SDTEST + TS_SDT_N, TS_UNINSTALL = TS_UPDATE + TS_UPD_N, TS_UNINSTALLED, TS_UN_PARTIAL, TS_MSG,
     TS_PER_LANG = TS_MSG + TOUR_N_MSG
@@ -55,6 +55,7 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
     a->msg[0] = 0;
     a->msgNext[0] = 0;
     a->galConfirm = false;
+    gal_tour_marks(0);
     update_tour(UPD_NONE, UPD_CHK_NOT, UPD_ERR_NONE);
     g_tourFake = false;
     g_tourFreeze = false;
@@ -162,6 +163,11 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
             open_gallery(a, NULL);
         a->galConfirm = true;
         snprintf(name, cap, "gallery-delete");
+    } else if (step == TS_GAL_MARKS || step == TS_GAL_DELETE_N) {   /* several selected; asked about */
+        gal_tour_marks(3);
+        a->galSel = a->galTop = 0;   /* the marked ones in view */
+        a->galConfirm = step == TS_GAL_DELETE_N;
+        snprintf(name, cap, a->galConfirm ? "gallery-delete-n" : "gallery-marks");
     } else if (step == TS_PLAYER) {   /* the newest recording, the buttons shown (tools/azahar: a synthetic one) */
         if (a->screen != SCR_GALLERY)
             open_gallery(a, NULL);

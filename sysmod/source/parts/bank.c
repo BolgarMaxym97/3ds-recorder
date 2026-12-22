@@ -27,15 +27,19 @@ static void BankMain(void *arg)
             continue;
         }
         if (!BankActive()) break;
-        const u32 freeMb = SdFreeMb();
         const FS_Path path = fsMakePath(PATH_ASCII, name);
+        /* Left by a power-off while it was made (no valid tags): this module's own scratch space,
+           it never holds a recording. Kept, it would block this slot for good. */
+        FSUSER_DeleteFile(g_sd, path);
+        const u32 freeMb = SdFreeMb();
         if (freeMb == UINT32_MAX || freeMb < mb + 1024 || !BankActive() ||
             R_FAILED(FSUSER_CreateFile(g_sd, path, 0, 0))) {
             if (!g_bankAuto) g_bankMb = 0;
             break;
         }
         /* Exclusive create succeeded. An interruption can leave an invalid
-           spare but it can never be mistaken for a completed reservation. */
+           spare but it can never be mistaken for a completed reservation.
+           The next preparation deletes it. */
         Handle h = 0;
         bool ok = BankActive() && R_SUCCEEDED(FSUSER_OpenFile(&h, g_sd, path, FS_OPEN_WRITE, 0));
         GrowStat st = {0};

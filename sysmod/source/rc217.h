@@ -32,7 +32,7 @@ static inline bool map_relief(unsigned low, uint64_t gap, bool input)
 }
 
 static inline bool parallel_marker(bool handoff, bool plugin, uint32_t ringBytes,
-                                   bool test, bool old)
+                                   bool test)
 {
-    return handoff && !plugin && !test && old && ringBytes >= 8u * 1024u * 1024u;
+    return handoff && !plugin && !test && ringBytes >= 8u * 1024u * 1024u;
 }

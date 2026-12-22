@@ -133,7 +133,7 @@ static void PrepMain(void *arg)
             /* A 4 MiB request cost as much as 16 MiB on the test SD.
                Keep the original ceiling for idle prep. No extra work
                after a stop request or while a capture needs the card. */
-            const bool fixed = REC_OLD30 == 2 && !g_isNew3ds && st.maxMs >= 350 &&
+            const bool fixed = REC_OLD30 == 2 && st.maxMs >= 350 &&
                                !g_recording && !g_cfg.replay;
             const u64 step = (u64)(fixed ? 16u : prep_step_mb(st.maxMs)) * MB;
             const u64 next = g_prepReached + step < g_prepSize ? g_prepReached + step : g_prepSize;
@@ -187,6 +187,7 @@ static u32 RingFill(void);
 
 #if REC_OLD30 == 2
 static volatile bool g_rpPanel;
+static bool ReserveRelease(void);
 #endif
 
 static bool ReplayWaitForCard(void)
@@ -241,7 +242,11 @@ static void ReplayPrepMain(void *arg)
         if (ClipSwitch() || g_rpStop || g_rpHold || ReplayWaitForCard() || g_lidShut || (g_recording && !g_replay))
             break;
         FSUSER_DeleteFile(g_sd, p);
-        const u32 freeMb = SdFreeMb();
+        u32 freeMb = SdFreeMb();
+#if REC_OLD30 == 2
+        if (freeMb < (u32)(g_rpTarget / MB) + 2 * MIN_SD_FREE_MB && ReserveRelease())
+            freeMb = SdFreeMb();
+#endif
         if (freeMb == UINT32_MAX || freeMb < (u32)(g_rpTarget / MB) + 2 * MIN_SD_FREE_MB)
         {
             g_rpNoSpace = true;

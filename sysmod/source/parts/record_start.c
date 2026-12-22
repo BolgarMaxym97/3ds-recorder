@@ -12,12 +12,26 @@ static u64 g_stT[5];
 
 static bool StartRecordingAs(bool replay)
 {
-    if (g_recoveryPending || g_shutdownSeen)   /* powering off / rebooting: nothing new */
+    if (g_shutdownSeen)   /* powering off / rebooting: nothing new */
         return false;
+    if (g_recoveryPending && !replay)   /* NEXT_FS still holds a cut-off recording (the buffer has files of its own) */
+    {
+        RecoverCutOff();
+        if (g_recoveryPending)
+        {
+            g_shared.lastError = CUT_KEPT_RC;
+            Log("start refused: the cut-off recording in %s can be neither recovered nor put aside", NEXT_FS);
+            return false;
+        }
+    }
     ShotTick(SHOT_FINISH);   /* a screenshot being written gives its memory back first */
     const u64 startTick = Ticks();
     const u32 growSteps0 = g_growSteps, grow0 = g_growing;
-    const u32 sdFree = SdFreeMb();
+    u32 sdFree = SdFreeMb();
+#if REC_OLD30 == 2
+    if (!replay && sdFree < MIN_SD_FREE_MB + 16 && ReserveRelease())   /* the recorder's own spares fill the card */
+        sdFree = SdFreeMb();
+#endif
     g_stT[0] = Ticks();
     if (replay)
     {
@@ -306,7 +320,7 @@ static bool StartRecordingAs(bool replay)
        buffers left none, "audio off (no memory)", O3DS 2026-11-22) */
     void *aqFirst = !g_inPlg && g_cfg.audio && g_arena[0] && g_arena[1] && prevOk ? BigAlloc(g_aqCap * sizeof(AudioItem)) : NULL;
     static const u32 bigRings[] = { 24u * MB, 16u * MB, 12u * MB };
-    for (u32 i = 0; i < (REC_OLD30 == 2 && g_cfg.fps > 30 ? 3u : 2u) && isN3ds && !lite && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
+    for (u32 i = 0; i < (REC_OLD30 == 2 ? 3u : 2u) && isN3ds && !lite && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
         if ((g_ring = BigAllocChunked(bigRings[i] + over, 24u * MB)) != NULL)
             g_ringSize = bigRings[i];
     for (u32 i = 0; !g_inPlg && i < sizeof(ringSizes) / sizeof(ringSizes[0]) && !g_ring && g_arena[0] && g_arena[1] && prevOk; i++)
@@ -403,7 +417,7 @@ static bool StartRecordingAs(bool replay)
     g_timingMetrics = !replay && !g_cfg.audioDebug;
     g_old30 = g_old30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps && !g_cfg.audioDebug &&
               !g_lite && g_paced && !g_inPlg && g_cfg.o3dsCore < 0 && g_convCount == 2;
-    g_fastPair = g_isNew3ds && (g_timingMetrics || g_captureBudget.monitor) && g_cfg.fps > 30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
+    g_fastPair = g_isNew3ds && (g_timingMetrics || g_captureBudget.monitor) && g_cfg.fps >= 30 && g_cfg.top && g_cfg.bottom && !g_cfg.bottomFps &&
                  !g_cfg.abTest && !g_testVar && !g_lite && !g_inPlg && g_paced && !g_cfg.lossless;
     g_idleFast = g_fastPair && !g_cfg.mainBottom && g_cfg.c420 < 0;
     g_idleProbe = g_idleFast || ((g_old30 || (replay && g_captureBudget.monitor && g_cfg.fps == 30)) && !g_cfg.mainBottom && g_cfg.c420 < 0 &&
@@ -457,7 +471,7 @@ static bool StartRecordingAs(bool replay)
         g_plgTid && (u32)ApplicationTid() == g_plgTid)
         g_file = TakeReserve(g_file, &takenSize, &fileHow, g_plgTid);
     else if (!g_inPlg && !extMem && !replay && !takenSize && !g_cfg.abTest &&
-             (!g_cfg.replay || (g_resuming && g_pauseRoot[0] && !isN3ds && !g_isNew3ds))) {
+             (!g_cfg.replay || (g_resuming && g_pauseRoot[0]))) {
         /* A regular title can only take its own slots or the regular pool.
            Never displace a file already prepared by the user. */
         if (!g_file) g_file = TakeLeftFile(&takenSize);
@@ -577,6 +591,10 @@ static bool StartRecordingAs(bool replay)
     memset(fh, 0, sizeof(*fh));
     fh->magic = R3D_MAGIC_FILE;
     fh->version = R3D_VERSION;
+    fh->titleId = ApplicationTid();
+    g_gameLast = fh->titleId;
+    g_gamesN = 0;
+    r3d_games_note(g_games, &g_gamesN, fh->titleId, 0);
     fh->isNew3ds = isN3ds != 0;
     fh->mode = !g_cfg.bottom ? R3D_MODE_FULL_TOP : !g_cfg.top ? R3D_MODE_FULL_BOTTOM : R3D_MODE_FULL_BOTH;
     fh->fps = (u8)g_cfg.fps;
@@ -589,7 +607,7 @@ static bool StartRecordingAs(bool replay)
     g_w = sizeof(*fh);
 #if REC_OLD30 == 2
     g_io.pendingMarker = parallel_marker(!replay && g_preInfo && prepared && g_clipRoot[0],
-        lite || g_inPlg, g_ringSize, g_cfg.abTest || g_testVar, !isN3ds && !g_isNew3ds);
+        lite || g_inPlg, g_ringSize, g_cfg.abTest || g_testVar);
 #endif
     if (!replay)   /* a buffer cut off by power loss is not a recording to recover */
         OpenInfo();
@@ -654,6 +672,7 @@ static bool StartRecordingAs(bool replay)
     {
         /* a continuation only when the recorder itself goes on after its own pause */
         g_curTight = false;
+        g_ownStart = false;   /* the main loop sets it after a start of its own */
         if (g_resuming && g_pauseRoot[0])
         {
             memcpy(g_curRoot, g_pauseRoot, sizeof(g_curRoot));

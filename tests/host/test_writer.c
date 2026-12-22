@@ -113,8 +113,15 @@ int main(void)
     growRc=-1;
     assert(WriterGrow(g_written+1)<0 && g_allocated==g_written);
     growRc=0;
+    /* one failed free-space query does not end a recording: the allocation decides */
+    const u64 extent=g_allocated;
     freeMb=UINT32_MAX;
-    assert(WriterGrow(g_written+1)<0);
+    growRc=-1;
+    assert(WriterGrow(g_written+1)<0 && g_allocated==extent);
+    growRc=0;
+    const u32 known=g_shared.sdFreeMb;
+    assert(!WriterGrow(g_written+1) && g_allocated==extent+CHUNK_ALLOC && !g_noGrowth && g_shared.sdFreeMb==known);
+    g_allocated=extent;
     freeMb=MIN_SD_FREE_MB;
     assert(WriterGrow(g_written+1)<0);
     freeMb+=16;

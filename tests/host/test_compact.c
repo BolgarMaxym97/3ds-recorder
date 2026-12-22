@@ -291,7 +291,7 @@ int main(void)
     assert(!map_relief(2,70000,false) && map_relief(3,100000,false));
     assert(!map_relief(4,100000,true) && !map_relief(4,125000,false));
     for (unsigned i=0;i<32;i++)
-        assert(parallel_marker(i&1,i&2,(i&4)?8388608:786432,i&8,i&16)==(i==21));
+        assert(parallel_marker(i&1,i&2,(i&4)?8388608:786432,i&8)==((i&15)==5));
     test_admission();
     assert(!poll_overrun(20100,20000) && poll_overrun(32000,20000));
     assert(!poll_overrun(13300,2000) && poll_overrun(50000,20000));

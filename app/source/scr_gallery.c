@@ -1,4 +1,5 @@
 /* The Gallery and the screenshot viewer. */
+#include "titles.h"
 #include "app_int.h"
 
 static const char *shot_screens(const GalItem *it, char *buf, size_t cap);
@@ -13,11 +14,73 @@ static C3D_Tex g_thumbTex[GAL_ROWS];
 static const u16 *g_thumbSrc[GAL_ROWS];     /* which thumbnail each row's texture holds */
 static bool g_galTexOk;
 
+/* Several at once: SELECT marks an item, then A or a tap marks more, X deletes them all, B lets them
+   go. Kept by name: the list is read again and gets shorter meanwhile. While they are being deleted
+   (g_batch) the marks are the ones still to go. */
+static char (*g_marks)[32];
+static int g_nmarks, g_marksCap;
+static int g_batch, g_batchDone, g_batchOk;
+
+static int mark_find(const char *name)
+{
+    for (int i = 0; i < g_nmarks; i++)
+        if (strcmp(g_marks[i], name) == 0)
+            return i;
+    return -1;
+}
+
+static void mark_drop(int i) { memmove(g_marks[i], g_marks[i + 1], (size_t)(--g_nmarks - i) * sizeof(*g_marks)); }
+
+static void mark_toggle(const char *name)
+{
+    const int at = mark_find(name);
+    if (at >= 0) {
+        mark_drop(at);
+        return;
+    }
+    if (g_nmarks == g_marksCap) {
+        char(*m)[32] = realloc(g_marks, (size_t)(g_marksCap + 32) * sizeof(*m));
+        if (!m)
+            return;
+        g_marks = m;
+        g_marksCap += 32;
+    }
+    snprintf(g_marks[g_nmarks++], sizeof(*g_marks), "%s", name);
+}
+
+/* marks of items no longer in the list go (under gal_lock) */
+static void marks_prune(const GalList *l)
+{
+    for (int i = g_nmarks - 1; i >= 0; i--) {
+        bool there = false;
+        for (int k = 0; k < l->count && !there; k++)
+            there = strcmp(l->items[k].name, g_marks[i]) == 0;
+        if (!there)
+            mark_drop(i);
+    }
+}
+
+/* "Selected: 3 · 1.2 GB" by the text `fmt` (under gal_lock) */
+static void marks_text(const GalList *l, Str fmt, char *buf, size_t cap)
+{
+    u64 bytes = 0;
+    for (int k = 0; k < l->count; k++)
+        if (mark_find(l->items[k].name) >= 0)
+            bytes += l->items[k].bytes;
+    char size[24];
+    if (bytes < 10u << 20)
+        format_size(size, sizeof(size), bytes);
+    else
+        format_gb(size, sizeof(size), (u32)(bytes >> 20));
+    snprintf(buf, cap, T(fmt), g_nmarks, size);
+}
+
 /* Changes when a clip was saved (it is in the list at once) or its copy finished. */
 static u32 clips_seen(const App *a) { return prepare_clips_done() + a->st.clips; }
 
 void open_gallery(App *a, const char *select)
 {
+    g_nmarks = g_batch = 0;
     a->galDeleting = false; /* a deletion left running when the gallery closed has ended with it */
     g_galTexOk = C3D_TexInit(&g_galTex[0], GAL_TEX_W, GAL_TEX_H, GPU_RGB565) &&
                  C3D_TexInit(&g_galTex[1], GAL_TEX_W, GAL_TEX_H, GPU_RGB565);
@@ -218,13 +281,40 @@ static int vis_pos(int nv, int sel)
     return 0;
 }
 
+static void delete_next_mark(App *a)
+{
+    char name[32];
+    snprintf(name, sizeof(name), "%s", g_marks[0]);
+    mark_drop(0);
+    app_log("delete: %s", name);
+    a->galDeleting = true;
+    gal_delete(name);
+}
+
 void update_gallery(App *a, const Input *in)
 {
     bool ok;
     if (gal_take_deleted(&ok)) {
         a->galDeleting = false;
-        say(a, T(ok ? S_DELETED : S_DEL_FAILED));
-        refresh(a, true);
+        if (g_batch) { /* one of several: the next one, or how it went */
+            g_batchDone++;
+            g_batchOk += ok;
+            char text[96];
+            snprintf(text, sizeof(text), T(S_DELETED_N), g_batchOk, g_batch);
+            if (g_nmarks) {
+                snprintf(a->msg, sizeof(a->msg), "%s", text); /* (say() would log each one) */
+                a->msgUntil = a->frame + 240;
+                delete_next_mark(a);
+            } else {
+                app_log("delete: %d asked for, %d tried, %d deleted", g_batch, g_batchDone, g_batchOk);
+                g_batch = 0;
+                say(a, text);
+                refresh(a, true);
+            }
+        } else {
+            say(a, T(ok ? S_DELETED : S_DEL_FAILED));
+            refresh(a, true);
+        }
     }
     /* a replay clip became a recording: the list is read again, the selection stays on its recording */
     if ((clips_seen(a) != a->galClipsDone || a->st.shots != a->galShotsSeen) && !a->galConfirm && !a->galDeleting) {
@@ -249,8 +339,13 @@ void update_gallery(App *a, const Input *in)
         for (int i = 0; l->loaded && a->galOpen[0] && i < l->count; i++)
             if (strcmp(l->items[i].name, a->galOpen) == 0)
                 a->galSel = i;
-        if (l->loaded)
+        if (l->loaded) {
             a->galOpen[0] = 0;
+            const bool marked = g_nmarks > 0;
+            marks_prune(l);
+            if (marked && !g_nmarks) /* asked about them: not about the current item instead */
+                a->galConfirm = false;
+        }
     }
     const int n = l->count;
     if (a->galSel >= n)
@@ -258,8 +353,12 @@ void update_gallery(App *a, const Input *in)
     const GalItem *it = n ? &l->items[a->galSel] : NULL;
     const u32 d = in->down;
     char del[32] = "", want[32] = "";
+    bool delMarks = false;
     if (a->galConfirm && it) {
-        if (update_gallery_confirm(a, in))
+        const bool yes = update_gallery_confirm(a, in);
+        if (yes && g_nmarks)
+            delMarks = true;
+        else if (yes)
             snprintf(del, sizeof(del), "%s", it->name);
     } else {
         a->galConfirm = false;
@@ -276,6 +375,8 @@ void update_gallery(App *a, const Input *in)
         if (filter != a->galFilter) { /* the selection stays where it is, if the filter shows it */
             a->galFilter = filter;
             a->galTop = 0;
+            if (!g_batch)
+                g_nmarks = 0; /* nothing is deleted that is not in sight */
         }
         gal_rows(a, l, nv);
         if (d & KEY_DUP)
@@ -286,18 +387,24 @@ void update_gallery(App *a, const Input *in)
             pos -= GAL_ROWS - 1;
         if (d & KEY_R)
             pos += GAL_ROWS - 1;
-        bool play = (d & KEY_A) != 0;
+        const bool marking = g_nmarks > 0 && !g_batch;
+        bool play = (d & KEY_A) && !marking, mark = !a->galDeleting && ((d & KEY_SELECT) || ((d & KEY_A) && marking));
         GalSlot sl[GAL_SLOTS];
         const int ns = gal_slots(a, sl);
         for (int i = 0; i < ns; i++)
             if (!sl[i].heading && hit(sl[i].r, in)) {
                 const int p = g_rows[sl[i].row].item;
-                play = play || g_vis[p] == a->galSel; /* a second tap opens it */
+                if (marking)
+                    mark = !a->galDeleting;
+                else
+                    play = play || g_vis[p] == a->galSel; /* a second tap opens it */
                 pos = p;
             }
         pos = pos < 0 ? 0 : pos >= nv ? (nv ? nv - 1 : 0) : pos;
         a->galSel = nv ? g_vis[pos] : 0;
         it = nv ? &l->items[a->galSel] : NULL;
+        if (mark && it)
+            mark_toggle(it->name);
         if (it && it->info && a->galAutoPlay && !a->galOpen[0]) { /* Y on the panel: the last recording only */
             a->galAutoPlay = false;
             play = it->readable && !gal_is_shot(it);
@@ -317,7 +424,7 @@ void update_gallery(App *a, const Input *in)
             a->galConfirm = true;
             a->galConfirmFocus = 0;
         }
-        if ((d & KEY_Y) && it && it->info && it->readable && !a->galDeleting) {
+        if ((d & KEY_Y) && it && it->info && it->readable && !a->galDeleting && !g_nmarks) {
             GalItem copy = *it;
             gal_unlock();
             if (gal_is_shot(&copy))
@@ -326,7 +433,9 @@ void update_gallery(App *a, const Input *in)
                 open_phone(a, copy.name);
             return;
         }
-        if ((d & KEY_B) || hit(BACK_BTN, in)) {
+        if ((d & KEY_B) && g_nmarks) /* the marks go; of several being deleted, the ones not begun stay */
+            g_nmarks = 0;
+        else if ((d & KEY_B) || hit(BACK_BTN, in)) {
             gal_unlock();
             close_gallery(a);
             return;
@@ -342,6 +451,12 @@ void update_gallery(App *a, const Input *in)
     /* both take the gallery lock themselves */
     if (want[0])
         gal_want_preview(want);
+    if (delMarks) {
+        g_batch = g_nmarks;
+        g_batchDone = g_batchOk = 0;
+        say(a, T(S_DELETING));
+        delete_next_mark(a);
+    }
     if (del[0]) {
         app_log("delete: %s", del);
         a->galDeleting = true;
@@ -349,6 +464,19 @@ void update_gallery(App *a, const Input *in)
         gal_delete(del);
     }
 }
+
+#ifdef UI_TOUR
+/* tour.c: the first `n` items marked */
+void gal_tour_marks(int n)
+{
+    g_nmarks = 0;
+    gal_lock();
+    const GalList *l = gal_list();
+    for (int i = 0; l->loaded && i < l->count && i < n; i++)
+        mark_toggle(l->items[i].name);
+    gal_unlock();
+}
+#endif
 
 void open_shot(App *a)
 {
@@ -516,6 +644,47 @@ static void work_bar(float x, float y, float w, float h, int permille, bool join
         ui_rrect(x, y, w * permille / 1000.0f, h, h / 2, join ? COL_WARN_FILL : COL_REPLAY);
 }
 
+/* The games of a recording: the one that ran longest whose name is known, *more the others' number
+   (0: none). NULL: no name. */
+static const char *gal_game(const GalItem *it, int *more)
+{
+    *more = it->gameCount ? it->gameCount - 1 : 0;
+    for (int i = 0; it->info && i < it->gameCount; i++) {
+        const char *name = titles_name(it->games[i]);
+        if (name)
+            return name;
+    }
+    return NULL;
+}
+
+/* "Mario Kart 7 · Zelda +1": every name known, then how many are not. False: none known. */
+static bool gal_games(const GalItem *it, char *buf, size_t cap)
+{
+    size_t n = 0;
+    int unknown = 0;
+    buf[0] = 0;
+    for (int i = 0; it->info && i < it->gameCount; i++) {
+        const char *name = titles_name(it->games[i]);
+        if (name && n + strlen(name) + 8 < cap)
+            n += (size_t)snprintf(buf + n, cap - n, "%s%s", n ? " · " : "", name);
+        else
+            unknown++;
+    }
+    if (n && unknown)
+        snprintf(buf + n, cap - n, " +%d", unknown);
+    return n != 0;
+}
+
+static void gal_keys(float x, Str open, bool marking)
+{
+    x += ui_key_hint(x, 216, "A", T(marking ? S_GAL_SELECT : open)) + 10;
+    if (!marking)
+        x += ui_key_hint(x, 216, "Y", T(S_PH_HINT)) + 10;
+    x += ui_key_hint(x, 216, "X", T(S_DELETE)) + 10;
+    if (marking)
+        ui_key_hint(x, 216, "B", T(S_CANCEL));
+}
+
 void draw_gallery_top(App *a)
 {
     char buf[96], v[48];
@@ -559,6 +728,13 @@ void draw_gallery_top(App *a)
         ui_text_center(87, 54, 9, FONT_REG, COL_MUTED, T(S_UNREADABLE));
 
     const float x = 176, w = (388 - x - 6) / 2;
+    const bool marking = g_nmarks > 0 && !g_batch;
+    if (marking) {
+        char some[96];
+        marks_text(l, S_GAL_SELECTED, some, sizeof(some));
+        ui_text_fit(12, 218, 156, 9.5f, FONT_BOLD, COL_TEXT, some);
+    } else if (!g_batch)
+        ui_key_hint(12, 216, "SELECT", T(S_GAL_SELECT));
     {   /* "Recording 2 of 6 · 445 MB in all" (the filter's), or the clips being saved */
         const int nv = gal_vis(l, a->galFilter);
         char nth[64], tot[48];
@@ -573,7 +749,13 @@ void draw_gallery_top(App *a)
     }
     format_name(buf, sizeof(buf), it->stamp);
     ui_text(x, 26, 13, FONT_BOLD, COL_TEXT, buf);
-    ui_text(x, 45, 8, FONT_REG, COL_FAINT, it->kind == GAL_REC || it->kind == GAL_SHOT ? it->name : LUMA_SHOTS_FS);
+    char games[256];
+    if (gal_games(it, games, sizeof(games))) { /* what was played, in the file name's place */
+        ui_name_font(games);
+        ui_text_fit(x, 44, 388 - x, 10, FONT_REG, COL_TEXT, games);
+        ui_name_font(NULL);
+    } else
+        ui_text(x, 45, 8, FONT_REG, COL_FAINT, it->kind == GAL_REC || it->kind == GAL_SHOT ? it->name : LUMA_SHOTS_FS);
     format_gb(v, sizeof(v), (u32)(it->bytes >> 20));
     if (gal_is_shot(it)) { /* a screenshot: whose, how big, which screens */
         char size[24], scr[48];
@@ -583,10 +765,7 @@ void draw_gallery_top(App *a)
         stat_card(x, 118, w * 2 + 6, T(S_SCREENS), it->info && it->readable ? shot_screens(it, scr, sizeof(scr)) : "—", NULL);
         if (it->info && !it->readable)
             ui_text_wrap(x, 176, 212, 9, FONT_REG, COL_WARN, T(S_UNREADABLE));
-        float hx = x;
-        hx += ui_key_hint(hx, 216, "A", T(S_SHOT_VIEW)) + 10;
-        hx += ui_key_hint(hx, 216, "Y", T(S_PH_HINT)) + 10;
-        ui_key_hint(hx, 216, "X", T(S_DELETE));
+        gal_keys(x, S_SHOT_VIEW, marking);
         gal_unlock();
         return;
     }
@@ -632,10 +811,7 @@ void draw_gallery_top(App *a)
         stat_card(x, 62, w, T(S_SIZE), v, NULL);
         ui_spinner(x + w + 6 + w / 2, 87, 8, COL_FAINT);
     }
-    float hx = x;
-    hx += ui_key_hint(hx, 216, "A", T(S_PLAY)) + 10;
-    hx += ui_key_hint(hx, 216, "Y", T(S_PH_HINT)) + 10;
-    ui_key_hint(hx, 216, "X", T(S_DELETE));
+    gal_keys(x, S_PLAY, marking);
     gal_unlock();
 }
 
@@ -716,7 +892,7 @@ static void draw_gal_item(App *a, const GalItem *it, Rect r, int slot, bool sel)
     ui_card(r.x, r.y, r.w, r.h, 7, sel ? COL_SURFACE2 : COL_SURFACE);
     gal_thumb(it, r, slot);
     gal_when(a, it, buf, sizeof(buf));
-    ui_text(r.x + 62, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
+    const float whenW = ui_text(r.x + 62, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
     format_gb(gb, sizeof(gb), (u32)(it->bytes >> 20));
     const bool cut = it->info && it->readable && !it->ended;
     if (it->info && !it->readable)
@@ -768,6 +944,20 @@ static void draw_gal_item(App *a, const GalItem *it, Rect r, int slot, bool sel)
     if (it->info && it->readable) {
         format_duration(buf, sizeof(buf), it);
         ui_text_right(right, r.y + 4, 11, FONT_BOLD, COL_TEXT, buf);
+        int more;
+        const char *game = gal_game(it, &more);
+        if (game) { /* the game, between the time and the length; "+1": another one too */
+            char plus[8] = "";
+            if (more)
+                snprintf(plus, sizeof(plus), " +%d", more);
+            const float gx = r.x + 62 + whenW + 7, end = right - ui_text_width(11, FONT_BOLD, buf) - 8,
+                        pw = ui_text_width(10, FONT_REG, plus);
+            ui_name_font(game);
+            const float gw = ui_text_fit(gx, r.y + 5, end - pw - gx, 10, FONT_REG, COL_SOFT, game);
+            ui_name_font(NULL);
+            if (more)
+                ui_text(gx + gw, r.y + 5, 10, FONT_REG, COL_MUTED, plus);
+        }
     }
     if (working)
         work_bar(r.x + 62, r.y + r.h - 3, r.w - 70, 2, workPm, workJoin);
@@ -836,6 +1026,11 @@ void draw_gallery_bottom(App *a)
         const int idx = g_vis[row->item];
         const GalItem *it = &l->items[idx];
         draw_gal_item(a, it, r, thumbSlot++, idx == a->galSel);
+        if (g_nmarks && mark_find(it->name) >= 0) { /* on its thumbnail */
+            ui_rrect(r.x + 4, r.y + 3, GAL_THUMB_DRAWN_W, GAL_THUMB_DRAWN_H, 3, COL_SCRIM);
+            ui_circle(r.x + 4 + GAL_THUMB_DRAWN_W / 2.0f, r.y + 3 + GAL_THUMB_DRAWN_H / 2.0f, 9, COL_TEXT);
+            ui_icon(ICON_CHECK, r.x + 4 + GAL_THUMB_DRAWN_W / 2.0f, r.y + 3 + GAL_THUMB_DRAWN_H / 2.0f, 11, COL_BG);
+        }
     }
     if (a->galConfirm && l->count) {
         const GalItem *it = &l->items[a->galSel];
@@ -848,9 +1043,11 @@ void draw_gallery_bottom(App *a)
             format_gb(gb, sizeof(gb), (u32)(it->bytes >> 20));
         /* Rosalina's: its files in /luma/screenshots go, both screens (and 3D's right eye) */
         snprintf(buf, sizeof(buf), T(!shot ? S_DEL_BODY : it->kind == GAL_SHOT ? S_DEL_SHOT_BODY : S_DEL_LUMA_BODY), when, gb);
+        if (g_nmarks)
+            marks_text(l, S_DEL_N_BODY, buf, sizeof(buf));
         ui_rect(0, 0, BOTTOM_W, SCREEN_H, COL_SCRIM);
         ui_card(20, 60, 280, 132, 10, COL_SURFACE);
-        ui_text(34, 72, 12, FONT_BOLD, COL_TEXT, T(shot ? S_DEL_SHOT_TITLE : S_DEL_TITLE));
+        ui_text(34, 72, 12, FONT_BOLD, COL_TEXT, T(g_nmarks ? S_DEL_N_TITLE : shot ? S_DEL_SHOT_TITLE : S_DEL_TITLE));
         ui_text_wrap(34, 94, 252, 9, FONT_REG, COL_SOFT, buf);
         button(DEL_BTN[0], T(S_CANCEL), 0, a->galConfirmFocus == 0);
         button(DEL_BTN[1], T(S_DEL_BTN), 2, a->galConfirmFocus == 1);

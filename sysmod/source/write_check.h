@@ -16,10 +16,13 @@ static inline uint32_t first_file_mb(uint32_t freeMb, uint32_t reserve, uint32_t
 }
 
 /* Check the card only near the end of a reservation. A failed resource
-   query is not evidence that the SD has four billion MiB free. */
+   query (UINT32_MAX) says nothing about the card: try the normal step,
+   the allocation itself then tells whether there is room. */
 static inline uint32_t growth_mb(uint32_t freeMb, uint32_t reserve, uint32_t chunk)
 {
-    if (freeMb == UINT32_MAX || freeMb <= reserve)
+    if (freeMb == UINT32_MAX)
+        return chunk;
+    if (freeMb <= reserve)
         return 0;
     return freeMb - reserve < chunk ? freeMb - reserve : chunk;
 }
@@ -44,4 +47,22 @@ static inline uint32_t next_extent_mb(uint32_t step, uint32_t ms, uint32_t *fast
         if (step < 32) return step * 2;
     }
     return step;
+}
+
+/* skip_short: a recording this short, stopped with the hotkey, was a slip */
+#define SHORT_REC_US 3000000ull
+#define LOW_SPACE_MIN 10u
+
+/* Less than `minutes` of recording left on the card, at this recording's own average rate: what is
+   free above the reserve and what its file already holds beyond the bytes written. The first 15 s
+   say little about the rate. */
+static inline int space_low(uint32_t freeMb, uint32_t reserve, uint64_t allocated, uint64_t written, uint32_t sec,
+                            uint32_t minutes)
+{
+    if (sec < 15 || !written || freeMb == UINT32_MAX)
+        return 0;
+    uint64_t left = allocated > written ? allocated - written : 0;
+    if (freeMb > reserve)
+        left += (uint64_t)(freeMb - reserve) << 20;
+    return left < written / sec * 60u * minutes;
 }

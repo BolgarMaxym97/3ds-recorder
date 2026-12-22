@@ -15,6 +15,23 @@ static u64 ReserveCheck(const char *name, u32 title, u32 slot)
     return R_SUCCEEDED(FSFILE_Close(h)) && ok ? bytes : 0;
 }
 
+/* The recorder's own spares, regular and extended-memory (BankMain makes them). They hold no
+   recording, so a nearly full card gets the space back. True: something was deleted. */
+static bool ReserveRelease(void)
+{
+    if (g_prepThread)
+        return false;
+    u32 n = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        char name[96];
+        snprintf(name, sizeof(name), REC_PATH_RECORDINGS "/.reserve218-%08lX-%lu.tmp",
+                 (u32)(i < 2 ? 0xfffffffeu : UINT32_MAX), i % 2u);
+        n += R_SUCCEEDED(FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, name)));
+    }
+    if (n) Log("pool218: %lu spares deleted, the card is nearly full", n);
+    return n != 0;
+}
+
 /* Called only after the prep worker has joined, before opening INFO_FS.
    A failed handoff returns to the normal fresh-file or inherited path.
    Never remove an invalid spare, an unowned NEXT_FS or an active take. */

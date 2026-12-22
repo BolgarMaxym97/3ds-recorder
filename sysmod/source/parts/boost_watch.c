@@ -425,6 +425,8 @@ static u32 ApplicationPid(void)
    (prep/include/join.h). Only PauseStop / ResumeStart make that link: a recording the user starts or
    stops, one that goes on after the file limit, the replay buffer: never. */
 #define JOIN_NAME_LEN 19u                 /* yyyymmdd_hhmmss.r3d */
+static bool g_ownStart;     /* this recording was started by the hotkey or the app: it goes on from no other file */
+static bool g_hotkeyStop;   /* StopRecording was asked for with the hotkey */
 static char g_curRoot[JOIN_NAME_LEN + 1];   /* this recording continues that one ("": none) */
 static char g_lastRoot[JOIN_NAME_LEN + 1];  /* the last recording saved: its session's first file */
 static char g_pauseRoot[JOIN_NAME_LEN + 1]; /* paused by the recorder: the session to go on with */
@@ -434,6 +436,21 @@ static bool g_resuming;                     /* the start under way is ResumeStar
    the link then says "tight" and the app joins them a frame apart, not JOIN_GAP_US (join.h) */
 static char g_clipRoot[JOIN_NAME_LEN + 1];
 static bool g_curTight;
+
+/* The programs this recording went through (r3d_games.h; the main loop's thread only). */
+static R3dGame g_games[R3D_GAMES_MAX];
+static u32 g_gamesN;
+static u64 g_gameLast;   /* the last one that ran, for a replay clip saved right after it closed */
+
+static void GameNote(u64 tid)
+{
+    if (!g_recording)
+        return;
+    if (tid)
+        g_gameLast = tid;
+    if (!g_replay)
+        r3d_games_note(g_games, &g_gamesN, tid, (u32)TicksToUs64(Ticks() - g_recStartTick));
+}
 
 static AppletGuard g_guard;
 
@@ -556,6 +573,7 @@ static bool ProcessWatch(void)
         }
     }
     g_appletTid = appletTid;
+    GameNote(g_irTid);
     homeSeen = homeSeen || home;
     const bool up = applet || (homeSeen && !home);
     if (up != g_appletUp && up && applet)

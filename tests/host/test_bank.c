@@ -21,7 +21,7 @@ typedef struct { unsigned steps; } GrowStat;
 enum { PREP_WORKING,PREP_FAILED };
 static struct {u32 prepMb,prepState;} g_shared;
 static bool g_prepDone,g_prepStop,g_recording,g_powerOffQuiet,g_shutdownSeen,g_lidShut,g_inPlg;
-static bool conflict,cancel,shortWrite;
+static bool conflict,left,cancel,shortWrite; /* left: a file from an interrupted fill */
 static unsigned deleted,writes,creates,space=2048,g_sd;
 static Handle g_prepFile;
 static u64 g_prepReached,size,existing,second;
@@ -42,7 +42,7 @@ static int FSUSER_CreateFile(unsigned sd,FS_Path p,int attr,int n)
 {
     assert(sd==g_sd && p && !attr && !n);
     ++creates;
-    return conflict?-1:0;
+    return conflict || left?-1:0;
 }
 static int FSUSER_OpenFile(Handle *h,unsigned sd,FS_Path p,int flags,int attr)
 {
@@ -65,7 +65,7 @@ static int FSFILE_Write(Handle h,u32 *n,u64 pos,const ReserveTag *tag,u32 count,
     return 0;
 }
 static int FSFILE_Close(Handle h) { assert(h); return 0; }
-static void FSUSER_DeleteFile(unsigned sd,FS_Path path) { assert(sd==g_sd && path); ++deleted; }
+static void FSUSER_DeleteFile(unsigned sd,FS_Path path) { assert(sd==g_sd && path); if (size) ++deleted; left=false; }
 static Handle TakeReserve(Handle h,u64 *bytes,const char **how,u32 owner)
 {
     assert(!h && how && owner==0xfffffffeu);
@@ -88,19 +88,25 @@ int main(void)
     writes=0;space=1100;
     PanelBank(false,false);
     BankMain(NULL);
-    assert(!g_bankMb && creates==2 && !deleted);
+    assert(!g_bankMb && creates==2 && !writes);
     space=2048;conflict=true;
     PanelBank(false,false);
     BankMain(NULL);
-    assert(creates==3 && !deleted && !writes);
-    conflict=false;cancel=true;
+    assert(creates==3 && !writes);
+    /* power lost during a fill: the file left there does not stop the next one */
+    conflict=false;left=true;existing=0;
     PanelBank(false,false);
     BankMain(NULL);
-    assert(!writes && !g_bankMb && deleted==1 && size==16*MB);
+    assert(!left && writes==2 && g_bankMb==240);
+    existing=240*MB;writes=0;
+    cancel=true;deleted=0;
+    PanelBank(false,false);
+    BankMain(NULL);
+    assert(!writes && !g_bankMb && deleted==2 && size==16*MB);
     cancel=false;shortWrite=true;
     PanelBank(false,false);
     BankMain(NULL);
-    assert(writes==1 && !g_bankMb && deleted==2 && g_prepFile==7 && g_prepReached==512*MB);
+    assert(writes==1 && !g_bankMb && deleted==4 && g_prepFile==7 && g_prepReached==512*MB);
     second=160*MB;shortWrite=false;writes=0;
     PanelBank(false,false);
     BankMain(NULL);
