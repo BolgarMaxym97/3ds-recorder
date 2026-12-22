@@ -50,7 +50,6 @@ int prepare_clips(int *permille);
 /* How many clips have become recordings since the app started (the gallery reads its list again
    when this changes). */
 u32 prepare_clips_done(void);
-u32 prepare_take_gap(void);
 /* Recordings waiting to be joined to the one they continue (join.h): how many, and the progress
    of the one being joined (permille, -1: waiting). */
 int prepare_joins(int *permille);

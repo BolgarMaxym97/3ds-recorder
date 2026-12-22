@@ -283,6 +283,7 @@ static void RecFromReplay(void)
         WaitMemoryBack();
     const u64 t2 = Ticks();
     const bool ok = StartRecording();
+    g_ownStart = ok;   /* asked for by the user: the low space warning counts anew (SpaceTick) */
     const u64 t3 = Ticks();
     if (ok && clip && lastUs && g_recStartTick > lastTick)
         g_joinGapMs = (u32)(TicksToUs64(g_recStartTick - lastTick) / 1000u);

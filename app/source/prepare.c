@@ -507,11 +507,6 @@ static bool is_rec_name(const char *n)
 
 /* The oldest link on the card: the continuation's name and the first file's. */
 #include "replay_gap.h"
-static u32 g_joinGap;
-u32 prepare_take_gap(void)
-{
-    return __atomic_exchange_n(&g_joinGap, 0, __ATOMIC_ACQ_REL);
-}
 
 static bool find_join(char *next, char *first, bool *tight, u32 *gap)
 {
@@ -757,10 +752,8 @@ static bool join_one(void)
             rc = JOIN_STOPPED;
         } else if ((delete_outputs(first, 4), delete_outputs(next, 4), r3d_join_commit(a, b, part, old, mark) == 0)) {
             joined(first, next, link);
-            if (tight && gap) {
+            if (tight && gap)
                 app_log("Replay %s to %s: capture gap %lu ms", first, next, (unsigned long)gap);
-                __atomic_store_n(&g_joinGap, gap, __ATOMIC_RELEASE);
-            }
             app_log("join %s + %s: one recording now, %llu MB, %llu s", first, next, (unsigned long long)(need >> 20),
                     (unsigned long long)((osGetTime() - t0) / 1000));
         } else {

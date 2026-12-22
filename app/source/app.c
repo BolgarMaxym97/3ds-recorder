@@ -601,16 +601,6 @@ void app_update(App *a, const Input *raw)
     const Input *in = &filtered;
     a->frame++;
     toast_tick(a);
-    if (!a->pending && a->frame % 30 == 0 && (!a->msg[0] || a->frame > a->msgUntil)) {
-        const u32 gap = prepare_take_gap();
-        if (gap) {
-            char msg[96];
-            snprintf(msg, sizeof(msg), !strcmp(LANGS[a->cfg.lang].code, "uk") ?
-                     "Replay → запис. Пропуск %lu мс" : "Replay to recording gap %lu ms",
-                     (unsigned long)gap);
-            say(a, msg);
-        }
-    }
     if (a->pending) { /* the worker runs; screens keep drawing with the spinner */
         run_pending(a);
         return;
