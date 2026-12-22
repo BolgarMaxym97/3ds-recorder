@@ -45,13 +45,13 @@ static const Rect BACK_BTN = {12, 10, 22, 22};
 enum { ROW_FPS, ROW_SCREENS, ROW_BOTTOM_FPS, ROW_QUALITY, ROW_SOUND, ROW_HOTKEY, ROW_LED, ROW_AUTOSTART, ROW_CONVERT,
        ROW_LID, ROW_STATS, ROW_UNINSTALL, ROW_MAIN_SCREEN, ROW_REPLAY_LEN, ROW_INPUTS, ROW_MP4_INPUTS, ROW_SDTEST, ROW_UPDATES,
        ROW_REPLAY, ROW_REPLAY_HOTKEY, ROW_SHOTS, ROW_SHOT_HOTKEY, ROW_SHOT_SCREENS, ROW_GAL_DAYS, ROW_REC_FROM_REPLAY,
-       ROW_MIC, ROW_MIC_ON, ROW_MIC_VOL, ROW_GAME_VOL, ROW_MIC_FILTER, ROW_COUNT };
+       ROW_MIC, ROW_MIC_ON, ROW_MIC_VOL, ROW_GAME_VOL, ROW_MIC_FILTER, ROW_ADVANCED, ROW_PREP_SD, ROW_COUNT };
 /* Redesign 2.0: a page per mode (the gear on its Home card opens the same page), LED, App, Language */
 /* GRP_MIC: Recording → Microphone, a page under a row (not on the groups' list) */
-enum { GRP_RECORDING, GRP_REPLAY, GRP_SHOTS, GRP_LEDS, GRP_APP, GRP_LANG, GRP_COUNT, GRP_MIC = GRP_COUNT, GRP_PAGES };
+enum { GRP_RECORDING, GRP_REPLAY, GRP_SHOTS, GRP_LEDS, GRP_APP, GRP_LANG, GRP_COUNT, GRP_MIC = GRP_COUNT, GRP_ADVANCED, GRP_PAGES };
 #define GROUP_MAX 10
 
-static const int GROUP_N[GRP_PAGES] = {10, 4, 3, 0, 8, 0, 4};   /* (LED: its own screen, LED Studio; Language: a list) */
+static const int GROUP_N[GRP_PAGES] = {10, 4, 3, 0, 9, 0, 4, 1};   /* (LED: its own screen, LED Studio; Language: a list) */
 
 static const Rect SET_BACK = {10, 6, 21, 21};
 

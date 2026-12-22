@@ -186,6 +186,10 @@
     X(S_INPUTS_NOTE, "Record Buttons: the buttons, the Circle Pad and the touch screen go into each recording (a few KB a minute). They show only where you ask: Y in the player, Settings → App → Buttons In Video, the converter page, r3d2video.") \
     X(S_MP4_INPUTS, "Buttons In Video") \
     X(S_MP4_INPUTS_NOTE, "Buttons In Video: the MP4s this app makes show the buttons pressed, beside the bottom screen (in a corner with one screen). For recordings made with Record Buttons on; MP4s already made stay as they are.") \
+    X(S_ADVANCED, "Advanced") \
+    X(S_PREP_SD, "Prepare SD card") \
+    X(S_PREP_EXTRA, "Reserve more") \
+    X(S_PREP_SD_NOTE, "The recorder prepares space automatically while open. For manual preparation, start the recorder and turn Replay off. Stay on this page until it finishes.") \
     X(S_SDTEST, "Test SD Card") \
     X(S_SDTEST_NOTE, "Test SD Card: writes 96 MB the way the recorder does, shows how fast the card is and what that is enough for, then deletes them.") \
     X(S_UPDATES, "Updates") \

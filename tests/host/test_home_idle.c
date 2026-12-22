@@ -33,10 +33,10 @@ static u64 ReserveCheck(const char *path,u32 title,u32 slot)
 static void CardQuietFor(u32 duration) { quiet=duration; }
 static void LogFlush(void) { ++flushes; }
 static bool HomeStick(void) { return false; }
-static bool g_bankJob;
+static bool g_bankJob,g_isNew3ds;
 static u32 g_bankMb;
 static void PanelClaim(void) { g_prepFile=true; g_prepReached=host; }
-static void PanelBank(void) { g_bankJob=g_prepThread=true;g_shared.prepState=PREP_WORKING; }
+static void PanelBank(bool automatic,bool newModel) { assert(automatic==newModel); g_bankJob=g_prepThread=true;g_shared.prepState=PREP_WORKING; }
 #include "../../sysmod/source/parts/home_idle.c"
 
 int main(void)
@@ -64,7 +64,7 @@ int main(void)
     PanelJob(false,false);
     assert(g_prepFile && !g_bankJob && g_shared.prepMb==384 && g_prepReached==512*MB);
     joins=0;g_prepFile=false;g_prepReached=0;
-    host=0;
+    host=0;g_shared.prepState=PREP_IDLE;
     PanelJob(true,false);
     assert(starts==1 && g_shared.prepState==PREP_WORKING);
     HomeEvent(0x204);
@@ -92,5 +92,17 @@ int main(void)
     home_sample(&s,80,10,1,false);
     home_sample(&s,800,10,1,true);
     assert(s.heldGap==60);
+    g_prepFile=g_powerOffQuiet=g_shutdownSeen=false;
+    g_shared.panelMs=clockMs;
+    PanelAuto(true,false,false,true);
+    clockMs+=3001;
+    PanelAuto(true,false,false,true);
+    assert(!g_bankJob); /* expired lease */
+    g_shared.panelMs=clockMs;
+    PanelAuto(true,false,false,true);
+    clockMs+=3001;
+    g_shared.panelMs=clockMs;
+    PanelAuto(true,false,false,true);
+    assert(g_bankJob);
     puts("test_home_idle: ok");
 }

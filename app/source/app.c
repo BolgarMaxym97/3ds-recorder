@@ -143,7 +143,10 @@ RecStatus g_tourSt;
 /* Module state now; with files, also asks the info thread for a fresh SD snapshot. */
 void refresh(App *a, bool files)
 {
-    recorder_poll(&a->st, a->screen == SCR_PANEL && !a->quit);   /* also tells the module the app is on the screen */
+    const bool prepPage = a->screen == SCR_PANEL ||
+        (a->screen == SCR_SETGROUP && (a->setGroup == GRP_ADVANCED ||
+         (a->setGroup == GRP_REPLAY && a->cfg.replay)));
+    recorder_poll(&a->st, prepPage && !a->quit && !a->pending);   /* also tells the module the app is on the screen */
 #ifdef UI_TOUR
     if (g_tourFake)
         a->st = g_tourSt;

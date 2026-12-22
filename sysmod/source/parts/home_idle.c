@@ -1,4 +1,4 @@
-/* The panel requests a job explicitly. Closing it cancels future steps,
+/* An idle panel can request one bounded job per visit. Closing it cancels future steps,
    never blocks the HOME notification on the filesystem worker. */
 static HomeSample g_home;
 static u64 g_homeStart;
@@ -31,8 +31,8 @@ static void PanelJob(bool request, bool blocked)
         return;
     }
     g_bankJob = false;
-    if (g_shared.prepState == PREP_READY && g_prepFile && PanelFresh()) {
-        PanelBank();
+    if ((g_shared.prepState == PREP_READY || g_prepFile) && PanelFresh()) {
+        PanelBank(false, g_isNew3ds);
         return;
     }
     const u64 host = ReserveCheck(REC_PATH_RECORDINGS "/.reserve218-FFFFFFFE-0.tmp", 0xfffffffeu, 0);
@@ -56,6 +56,31 @@ static void PanelJob(bool request, bool blocked)
     g_shared.prepMb = 0;
     PrepareNextNow();
     g_shared.prepState = g_prepThread ? PREP_WORKING : PREP_FAILED;
+}
+
+/* Do no filesystem work on the polling thread. A stale UI, navigation,
+   HOME or a stop ends the lease. Do not retry a full card every round. */
+static void PanelAuto(bool visible, bool blocked, bool manual, bool newModel)
+{
+    static bool tried;
+    static u64 since;
+    if (!visible) {
+        tried = false;
+        since = 0;
+        return;
+    }
+    if (manual) tried = true;
+    if (tried) return;
+    if (blocked || !PanelFresh() || g_recording || g_cfg.replay || !g_sd ||
+        g_recoveryPending || g_preFile || g_prepThread || g_prepFile || g_rpThread ||
+        g_lidShut || g_shutdownSeen || g_powerOffQuiet || g_shared.prepState == PREP_WORKING) {
+        since = 0;
+        return;
+    }
+    if (!since) since = Ticks();
+    if (Ticks() - since < 3ull * SYSCLOCK_ARM11) return;
+    tried = true;
+    PanelBank(true, newModel);
 }
 
 /* Diagnostics cover a short transition, including the menu's opening

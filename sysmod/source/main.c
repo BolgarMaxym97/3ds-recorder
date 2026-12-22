@@ -558,7 +558,7 @@ int main(void)
     const bool resumeInGame = AfterReboot();
     RecoverCutOff();   /* before PrepareNext: it deletes NEXT_FS */
     for (u32 i = 0; i < 2 && g_cfg.replay && g_sd; i++)   /* before PrepareNext: it leaves room for missing ones */
-        g_rpReady[i] = ReplayFileWhole(i);
+        g_rpReady[i] = ReplayFileWhole(i, REPLAY_FILE_BYTES);
     if (!g_cfg.replay && g_sd)   /* off (the app turns it off after a power-on): the card gets its 512 MB back */
         ReplayRemoveFiles();
     g_shared.state = REC_STATE_IDLE;
@@ -678,6 +678,11 @@ int main(void)
             front_note(&g_front, g_frontPid, lastAppCheck);
         }
 #if REC_OLD30 == 2
+        /* Only the recorder's live idle UI may borrow the launch quiet
+           window. A HOME notification revokes panelMs immediately. */
+        g_rpPanel = appOnScreen && PanelFresh() && !g_prepThread && !g_recording &&
+            !g_recoveryPending && !g_powerOffQuiet && !g_shutdownSeen && !lidClosed &&
+            !lidResume && !homeResume && !g_inPlg && !home_interrupt(nid);
         if (g_cfg.replay && !g_frontPid && !g_recording)
             CardQuietFor(2000000ull);
 #endif
@@ -986,6 +991,7 @@ int main(void)
             LoadConfig();
             if (g_cfg.replaySec != replaySecWas)   /* another length: files of the new size (ReplayPrepare) */
             {
+                ReplayStopWorker();
                 g_rpReady[0] = g_rpReady[1] = false;
                 Log("replay length %lu s -> %lu s: files of %llu MB", replaySecWas, g_cfg.replaySec,
                     ReplayBytesFor(g_cfg.replaySec) / MB);
@@ -1010,8 +1016,10 @@ int main(void)
         }
 
 #if REC_OLD30 == 2
-        PanelJob(cmd == REC_CMD_PREPARE, home_interrupt(nid) || lidClosed || g_shutdownSeen ||
-                 cmd == REC_CMD_EXIT || cmd == REC_CMD_RELOAD);
+        const bool panelBlocked = home_interrupt(nid) || lidClosed || g_shutdownSeen ||
+            cmd == REC_CMD_EXIT || cmd == REC_CMD_RELOAD || lidResume || homeResume || g_powerOffQuiet;
+        PanelJob(cmd == REC_CMD_PREPARE, panelBlocked);
+        PanelAuto(appOnScreen, panelBlocked || cmd || g_inPlg, cmd == REC_CMD_PREPARE, g_isNew3ds);
         if (g_homeStart && (lidClosed || g_shutdownSeen || cmd == REC_CMD_EXIT))
             HomeEnd();
         /* HOME can leave the PID and title unchanged. A pending timer

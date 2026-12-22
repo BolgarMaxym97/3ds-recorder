@@ -55,7 +55,7 @@ typedef struct {
     volatile u32 clipMiss;
     volatile u32 clipMissWhy;
     volatile u32 clipMissSeen;
-    /* Version 7, appended only. A fresh panel tick alone never starts work. */
+    /* Version 7, appended only. Foreground lease and preparation status. */
     volatile u32 panelMs, prepState, prepMb;
 } RecShared;
 enum { PREP_IDLE, PREP_WORKING, PREP_READY, PREP_FAILED, PREP_PARTIAL };

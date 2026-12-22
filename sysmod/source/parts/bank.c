@@ -1,6 +1,6 @@
-/* Each extra X fills one slot, first extended then regular. Same worker
+/* Each manual request fills one slot, first extended then regular. Same worker
    ownership and cancellation as PrepMain, never touch NEXT_FS here. */
-static bool g_bankJob;
+static bool g_bankJob, g_bankAuto, g_bankNew;
 static u32 g_bankMb;
 
 static bool BankActive(void)
@@ -11,7 +11,11 @@ static bool BankActive(void)
 static void BankMain(void *arg)
 {
     (void)arg;
-    for (u32 pass = 0; pass < 4 && BankActive(); ++pass) {
+    /* Auto fills only slot zero of each applicable pool. No NEXT_FS,
+       no active recording handle and no extended-memory slot on New. */
+    const u32 count = g_bankAuto ? (g_bankNew ? 1 : 2) : (g_bankNew ? 2 : 4);
+    for (u32 index = 0; index < count && BankActive(); ++index) {
+        const u32 pass = g_bankAuto ? (index ? 0 : 2) : index + (g_bankNew ? 2 : 0);
         const u32 slot = pass % 2u;
         const u32 owner = pass < 2 ? UINT32_MAX : 0xfffffffeu;
         const u32 mb = pass < 2 ? (slot ? 160 : 240) : 256;
@@ -27,7 +31,7 @@ static void BankMain(void *arg)
         const FS_Path path = fsMakePath(PATH_ASCII, name);
         if (freeMb == UINT32_MAX || freeMb < mb + 1024 || !BankActive() ||
             R_FAILED(FSUSER_CreateFile(g_sd, path, 0, 0))) {
-            g_bankMb = 0;
+            if (!g_bankAuto) g_bankMb = 0;
             break;
         }
         /* Exclusive create succeeded. An interruption can leave an invalid
@@ -50,15 +54,19 @@ static void BankMain(void *arg)
         if (h && R_FAILED(FSFILE_Close(h))) ok = false;
         if (!ok) {
             if (!g_powerOffQuiet && !g_shutdownSeen) FSUSER_DeleteFile(g_sd, path);
-            g_bankMb = 0;
-        } else g_bankMb += mb;
-        break;
+            if (!g_bankAuto) g_bankMb = 0;
+            break;
+        }
+        g_bankMb += mb;
+        if (!g_bankAuto) break;
     }
     g_prepDone = true;
 }
 
-static void PanelBank(void)
+static void PanelBank(bool automatic, bool newModel)
 {
+    g_bankAuto = automatic;
+    g_bankNew = newModel;
     g_prepStop = g_prepDone = false;
     g_bankMb = g_shared.prepMb = 0;
     g_prepThread = threadCreate(BankMain, NULL, 8 * KB, 0x3F, 1, false);
