@@ -83,6 +83,7 @@ static Result HidOpen(void)
 
 #include "ir_watch.h"
 static IrWatch g_irWatch;
+static IrAsked g_irAsked;
 static u32 g_irPid;
 static u64 g_irTid;
 
@@ -356,6 +357,7 @@ static void IrTryTick(u64 now)
             const Result rc = IrrstRequest(IPC_MakeHeader(0x3, 0, 0), 0, 0, NULL, NULL);
             g_irInitByUs = false;
             g_irHeldPid = 0;
+            ir_asked(&g_irAsked, g_irTryTid, IR_ASK_MAX);
             Log("ZL/ZR: still no entries in %016llX: our Initialize taken back (%08lX), no ZL / ZR there", g_irTryTid, (u32)rc);
         }
     }
@@ -371,12 +373,15 @@ static void IrrstKeepAlive(u64 now, bool quiet)
        before an IPC, never rescan every process on every idle poll. */
     const u32 pid = g_irWatch.pid;
     const u64 tid = g_irTid;
-    const bool blocked = pid && g_cfg.zlzrInGames && IrBlocked(tid);
+    const bool wrong = pid && g_cfg.zlzrInGames && IrBlocked(tid);
+    const bool noUse = pid && ir_no_use(&g_irAsked, tid);
+    const bool blocked = wrong || noUse;
     if (pid && pid != loggedPid && logged < IRRST_LOG_MAX) {
         ++logged;
         loggedPid = pid;
         Log("ZL/ZR: ir:rst entries still while %016llX runs (%s)", (unsigned long long)tid,
-            !g_cfg.zlzrInGames ? "no ZL / ZR there" : blocked ? "a request there went wrong before: left alone" :
+            !g_cfg.zlzrInGames ? "no ZL / ZR there" : wrong ? "a request there went wrong before: left alone" :
+            noUse ? "a request there did not help: not asked again" :
             g_irWatch.owned ? "stopped in the game: left alone" : "one request after 15 s");
     }
     if (pid && !g_cfg.zlzrInGames)   /* a game's own input is never touched (config: zlzr_in_games) */
@@ -402,6 +407,8 @@ static void IrrstKeepAlive(u64 now, bool quiet)
     else ++g_irWatch.attempts;
     if (R_SUCCEEDED(rc)) g_irInitByUs = true;
     if (pid) {
+        if ((u32)rc != IRRST_PORT_FULL)   /* (put off, not asked) */
+            ir_asked(&g_irAsked, tid, 1);
         g_irTryTid = tid;
         g_irTryAt = now;
         g_irTryUndo = R_SUCCEEDED(rc);
@@ -431,6 +438,8 @@ static u32 IrrstKeys(bool quiet)
             Log("ZL/ZR: ir:rst entries moving");
         else if (g_irWatch.attempts)
             Log("ZL/ZR: ir:rst entries moving after recovery");
+        if (g_irWatch.pid && g_irWatch.attempts && !quiet)   /* (quiet: HOME Menu or the app moves them) */
+            ir_asked(&g_irAsked, g_irTid, 0);
     }
     if (!wasLive) {
         if (!g_irWatch.pid) g_irWatch.attempts = 0;

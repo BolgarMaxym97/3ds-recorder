@@ -1,0 +1,3 @@
+Gleichmäßigere Aufnahmen auf Old 3DS: 2.2.0 verlor Bilder, während die SD-Karte Platz schuf
+Der Platz wird wieder im Voraus angelegt, solange ein Spiel läuft, nicht im HOME-Menü
+New 3DS: Spiele, in denen die ZL / ZR-Anfrage nichts bewirkt, werden nicht ständig neu gefragt

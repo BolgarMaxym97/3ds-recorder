@@ -577,7 +577,7 @@ int main(void)
             Log("inherited prepared recording file %llu MB", bytes / MB);
         }
     }
-    if (!g_prepFile)
+    if (!g_prepFile || REC_OLD30 == 2)   /* (one inherited goes on growing if it is not whole) */
         PrepareNext();
 
     /* Power-off and reboot (leaving System Settings reboots the console, O3DS 2026-11-07): ptm
@@ -1368,8 +1368,9 @@ int main(void)
         const Handle h = TakePrepared();
         if (h) {
             const Result closed = FSFILE_Close(h);
-            inherited = systemEnd && !g_powerOffSeen && g_order.tid && !g_order.skip &&
-                        g_order.done && R_SUCCEEDED(g_order.rc) && R_SUCCEEDED(closed) &&
+            /* a reboot (an extended-memory game, System Settings): the next start uses it as it is.
+               Deleting 1 GB took 0.9 s of the ~1.5 s pm gives */
+            inherited = systemEnd && R_SUCCEEDED(closed) &&
                         reserve_partial(g_prepReached, REC_OLD30 == 2 && !g_cfg.replay);
         }
     }

@@ -464,7 +464,7 @@ static bool StartRecordingAs(bool replay)
     g_file = replay ? 0 : g_preFile ? g_preFile : TakePrepared();
     if (!replay)
         g_preFile = 0;
-    if (!replay && !g_file && extMem && (g_file = TakeLeftFile(&takenSize)))
+    if (!replay && !g_file && (extMem || (REC_OLD30 == 2 && g_cfg.replay && !g_cfg.abTest)) && (g_file = TakeLeftFile(&takenSize)))
         fileHow = " inherited";
 #if REC_OLD30 == 2
     if (g_inPlg && !replay && (!g_cfg.replay || !g_file) && !isN3ds && !g_isNew3ds && !g_cfg.abTest &&

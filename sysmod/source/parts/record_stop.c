@@ -388,6 +388,8 @@ static void StopRecording(const char *why, bool releaseFirst)
     ShotTick(releaseFirst || g_shutdownSeen ? SHOT_ABORT : SHOT_FINISH);   /* (going down: the recording's file first) */   /* the slots a screenshot holds are the recording's (HOME: at once) */
     g_savedOk = false;
 #if REC_OLD30 == 2
+    if (g_prepThread)   /* made under the replay buffer: not while the clip goes to the card */
+        g_prepStop = true;
     const u32 slotsAtStop[2] = {g_slotCount[0], g_slotCount[1]};
 #endif
     const bool replay = g_replay, saveClip = g_replay && g_saveClip;
@@ -896,13 +898,15 @@ static void StopRecording(const char *why, bool releaseFirst)
     }
     else
         LED_SIGNAL(LED_EV_SAVED);
-    Log(REC_OLD30 == 2 ? "stop: %llu ms to idle, next file via app" :
-        "stop: %llu ms to idle, next file deferred 60 s", (TicksToUs64(Ticks() - g_recStartTick) - endUs) / 1000u);
+    /* A light recording's game is a heavy one: longer. Else the next recording should find its file
+       (2.1.0 made it at once); HOME pressed meanwhile holds it anyway (HomeEvent). */
+    const u32 rest = REC_OLD30 == 2 && !g_lite ? 20u : 60u;
+    Log("stop: %llu ms to idle, next file deferred %lu s", (TicksToUs64(Ticks() - g_recStartTick) - endUs) / 1000u, rest);
     g_logHold = holdWas;
     if (!holdWas) LogFlush();
     /* Do not race a return to HOME or the post-recording control sample.
        A manual restart can still make its own file immediately. */
-    g_nextAfter = Ticks() + 60ull * SYSCLOCK_ARM11;
+    g_nextAfter = Ticks() + (u64)rest * SYSCLOCK_ARM11;
     if (g_savedOk || skipped)
         PrepareNext();
 }

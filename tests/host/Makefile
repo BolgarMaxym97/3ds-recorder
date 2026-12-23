@@ -2,13 +2,16 @@ CC      ?= cc
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -O2 -DBENCH_HOST \
            -I../../libbench/include -I../benchplugin/Sources -I../../codec/include
 CFLAGS  += $(SAN)
-TESTS   := test_bank test_home_idle test_reserve test_compact test_recovery test_writer test_pace30 test_old30 test_write_check test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots test_config_defaults test_fmt test_voice test_beat test_logq
+TESTS   := test_prep test_bank test_home_idle test_reserve test_compact test_recovery test_writer test_pace30 test_old30 test_write_check test_bench test_convert test_codec test_audio test_huff test_fused test_unwrap test_autostart test_front test_plgring test_appletguard test_join test_stats test_textbreak test_i18n test_inputs test_srvtoken test_update test_support test_hotkey test_ledcfg test_c420h test_bmp test_shots test_config_defaults test_fmt test_voice test_beat test_logq
 
 .PHONY: test clean asan
 
 test: $(TESTS)
 	@for t in $(TESTS); do ./$$t || exit 1; done
 	@python3 test_banner.py
+
+test_prep: test_prep.c ../../sysmod/source/parts/files.c ../../sysmod/source/write_check.h ../../sysmod/source/reserve.h ../../sysmod/source/home_idle.h
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -o $@ test_prep.c
 
 test_bench: test_bench.c ../../libbench/source/bench.c ../../libbench/include/bench.h
 	$(CC) $(CFLAGS) -o $@ test_bench.c ../../libbench/source/bench.c -lm

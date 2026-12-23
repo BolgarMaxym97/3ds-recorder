@@ -1,0 +1,3 @@
+Steadier recordings on Old 3DS: 2.2.0 could drop many frames while the SD card made room for the recording
+The recorder makes that room ahead of time again, while a game is on screen, and not in HOME Menu
+New 3DS: a game where the ZL / ZR request does nothing is no longer asked again and again

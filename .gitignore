@@ -48,6 +48,7 @@ __pycache__/
 *.pyc
 tests/host/test_unwrap
 tests/host/test_bank
+tests/host/test_prep
 tests/host/test_autostart
 tests/host/test_front
 tests/host/test_inputs

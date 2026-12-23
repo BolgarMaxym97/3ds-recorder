@@ -113,6 +113,115 @@ static bool PanelFresh(void)
 }
 #endif
 
+#if REC_OLD30 == 2
+/* The next recording's file made while a game is in front (PrepareNextTick), not from the app's panel.
+   2.2.0 made none there: a recording began with 16 MB and grew under the capture, and one growth took
+   up to 7 s on some cards (Old 3DS: 23 frames a minute lost to a full ring, 5 in 2.1.0; field logs
+   2026-12-23). */
+static bool g_prepGame;            /* this worker is that one (main loop; set before the thread starts) */
+static bool g_prepMore;            /* it was stopped before the file had its size (read after the join) */
+static u32  g_irPid;               /* (inputs.c) the application that runs, 0: none */
+static bool g_appletUp;            /* (boost_watch.c) */
+static u32  g_prepKeepMb, g_prepCapMb;
+#define PREP_BUDGET_MS 15000u      /* a card this slow in SetSize: PREP_ENOUGH is enough */
+#define PREP_ENOUGH    (256ull * MB)
+/* Under the replay buffer less: on a nearly full card single steps took 2-3 s, the buffer lost up to
+   47 frames, and a recording asked for during one began 2.9 s after its clip (O3DS 2026-12-23). A
+   fast card makes the whole file within this; PREP_LEAST is what the buffer's own file would give. */
+#define PREP_BUDGET_REPLAY_MS 5000u
+#define PREP_LEAST     (128ull * MB)
+static u32  g_prepSpentMs;         /* in SetSize for this file so far, over all its workers */
+
+static Handle TakeLeftFile(u64 *size);
+static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 title);
+static bool AppOnScreen(void);
+static u32 AptActiveApplet(void);
+
+/* Goes on with the file already there (a spare, one left from before, one stopped earlier). Stops
+   after the step under way when HOME is pressed, an applet comes, a program starts or ends, the lid
+   closes or a recording starts; PrepareNextTick goes on later. */
+static void PrepGameMain(void *arg)
+{
+    (void)arg;
+    g_prepPaused = true;   /* the replay buffer's start does not wait for this worker: it gives way itself */
+    g_prepMore = true;
+    Handle h = g_prepFile;
+    g_prepFile = 0;
+    u64 left = 0;
+    if (!h && !g_prepStop && (h = TakeLeftFile(&left)) != 0)
+        g_prepReached = left;
+    const FS_Path p = fsMakePath(PATH_ASCII, NEXT_FS);
+    if (!h && !g_prepStop)
+    {
+        FSUSER_DeleteFile(g_sd, p);
+        if (R_FAILED(FSUSER_OpenFile(&h, g_sd, p, FS_OPEN_WRITE | FS_OPEN_CREATE, 0)))
+            h = 0;
+        g_prepReached = 0;
+    }
+    if (h)
+    {
+        GrowStat st = { 0 };
+        const u64 t0 = Ticks();
+        const u32 from = (u32)(g_prepReached / MB);
+        const bool sized = !g_prepStop;
+        if (sized)
+            g_prepSize = (u64)prep_target_mb(SdFreeMb(), from, g_prepKeepMb, g_prepCapMb) * MB;
+        while (g_prepReached < g_prepSize && !g_prepStop && !CardQuiet())
+        {
+            /* (written by this thread alone until it is joined) */
+            if (g_recording ? g_prepSpentMs >= PREP_BUDGET_REPLAY_MS && g_prepReached >= PREP_LEAST
+                            : g_prepSpentMs >= PREP_BUDGET_MS && g_prepReached >= PREP_ENOUGH)
+            {
+                g_prepSize = g_prepReached;
+                break;
+            }
+            /* a recording has the card to itself, and the light profile's ring (768 KB) cannot wait
+               out a step; the buffer's normal ring can, when it is nearly empty */
+            if (g_recording && (g_lite || !g_replay))
+                break;
+            if (g_recording && g_ringSize && RingFill() > g_ringSize / 4u)
+            {
+                svcSleepThread(50ll * 1000 * 1000);
+                continue;
+            }
+            const u64 step = (u64)(g_recording ? prep_step_mb(st.maxMs) : 16u) * MB;
+            const u64 next = g_prepReached + step < g_prepSize ? g_prepReached + step : g_prepSize;
+            const u32 before = st.ms;
+            if (R_FAILED(GrowStep(h, next, GROW_NEXT, &st)))
+            {
+                g_prepSize = g_prepReached;   /* no room after all: this is the file */
+                break;
+            }
+            g_prepReached = next;
+            g_prepSpentMs += st.ms - before;
+            /* the game's own reads get the card for at least as long as the step took */
+            for (u32 rest = st.ms - before + 50u, i = 0; i < rest && i < 2000u && !g_prepStop; i += 50u)
+                svcSleepThread(50ll * 1000 * 1000);
+        }
+        /* (a size of 0, a card with no room, is an answer too: not asked again every 2 s) */
+        g_prepMore = !sized || g_prepReached < g_prepSize;
+        if (st.steps)
+        {
+            Log("next recording's file: %lu MB before, %s", from, g_prepMore ? "stopped, goes on later" : "ready");
+            LogGrow("next recording's file made", g_prepReached, 16u, &st, t0);
+        }
+        if (g_prepReached < 16ull * MB)
+        {
+            FSFILE_Close(h);
+            h = 0;
+            g_prepReached = 0;
+            if (!g_shutdownSeen)   /* (an empty one would be in a spare's way: ReserveFrom's rename) */
+                FSUSER_DeleteFile(g_sd, p);
+        }
+        g_prepFile = h;
+    }
+    else if (!g_prepStop)
+        g_prepMore = false;   /* the card takes no file: not tried again until the next recording */
+    g_prepPaused = false;
+    g_prepDone = true;
+}
+#endif
+
 static void PrepMain(void *arg)
 {
     (void)arg;
@@ -354,6 +463,17 @@ static void ReplayPrepare(void)
     if (g_rpNoSpace && Ticks() - g_rpRetryTick < 30ull * SYSCLOCK_ARM11)
         return;   /* a full card: looked at again now and then (recordings get deleted) */
     g_rpRetryTick = Ticks();
+#if REC_OLD30 == 2
+    if (g_rpNoSpace && g_prepFile && !g_recording && !g_recoveryPending)
+    {   /* Replay switched on with the next recording's file made already, on a card with room for one
+           of them: the buffer is what was asked for (prep_target_mb then leaves its room free) */
+        FSFILE_Close(g_prepFile);
+        g_prepFile = 0;
+        Log("replay files: no room, the next recording's file (%llu MB) gives its own", g_prepReached / MB);
+        g_prepReached = 0;
+        FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));
+    }
+#endif
     g_rpNoSpace = false;
     g_rpDone = false;
     g_rpStop = false;
@@ -396,8 +516,7 @@ static void ReplayRemoveFiles(void)
 /* Asks for the next recording's file; it is begun when the card is quiet (PrepareNextTick). */
 static void PrepareNext(void)
 {
-    /* Trial: no speculative allocations at boot, after stop or on wake. */
-    g_prepWanted = REC_OLD30 != 2;
+    g_prepWanted = true;
 }
 
 static void PrepareNextNow(void)
@@ -426,9 +545,84 @@ static void PrepareNextNow(void)
 
 static Handle TakePrepared(void);
 
+#if REC_OLD30 == 2
+/* From the main loop, a game in front: starts PrepGameMain. The card's free space and the file work
+   are the worker's (the first free-space query can take long, and the replay buffer may be capturing);
+   only a spare's rename is done here, never while anything records. */
+static void PrepareNextGame(void)
+{
+    if (g_prepThread || !g_sd || g_shutdownSeen || g_powerOffQuiet || g_lidShut)
+        return;
+    const u32 mode = OS_KernelConfig->app_memtype;
+    const bool ext = mode != 0 && mode < 6;
+    u64 bytes = 0;
+    const char *how = "";
+    if (!g_prepFile && !ext && !g_cfg.replay)
+    {
+        /* one left from before first, as a recording's start does: the spare is renamed over it */
+        if (!(g_prepFile = TakeLeftFile(&bytes)))
+        {
+            FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, NEXT_FS));   /* (too small to use) */
+            g_prepFile = TakeReserve(0, &bytes, &how, 0xfffffffeu);
+        }
+        if (g_prepFile)
+            g_prepReached = bytes;
+    }
+    if (!g_prepFile)
+        g_prepReached = 0;
+    if (!g_prepReached)
+        g_prepSpentMs = 0;
+    g_prepKeepMb = 4 * MIN_SD_FREE_MB + ReplayMissingMb();
+    g_prepCapMb = (u32)(PREP_ALLOC / MB) / (ext ? 2u : 1u);
+    g_prepSize = 0;
+    g_prepDone = false;
+    g_prepStop = false;
+    g_prepGame = true;
+    g_prepThread = threadCreate(PrepGameMain, NULL, 8 * KB, 0x3F, 1, false);
+    if (!g_prepThread)
+        g_prepGame = false;
+}
+
+/* The replay buffer's own files come first: their maker waits for this worker (ReplayPrepare). */
+static bool ReplayFilesFirst(void)
+{
+    return g_cfg.replay && !(g_rpReady[0] && g_rpReady[1]) && !g_rpNoSpace && !g_rpHold;
+}
+
+/* A game is what the user looks at: not HOME Menu (steps there made it stutter, O3DS 2026-12-20),
+   not an applet, not this app. APT is asked now and then, and last. */
+static bool GameInFront(void)
+{
+    static u64 askAt;
+    if (!g_irPid || g_appletUp || AppOnScreen() || Ticks() < askAt)
+        return false;
+    const u32 active = AptActiveApplet();
+    const bool game = active == 0x300u || !active;
+    askAt = Ticks() + (game ? 2ull : 10ull) * SYSCLOCK_ARM11;   /* HOME Menu can stay open for hours */
+    return game;   /* (0: APT did not answer; HOME pressed holds the card work anyway) */
+}
+#endif
+
 /* From the main loop: the file asked for, once no program has started for a while. */
 static void PrepareNextTick(void)
 {
+#if REC_OLD30 == 2
+    if (g_prepThread)
+    {
+        if (!g_prepGame)
+            return;   /* the panel's (PanelJob) */
+        if (!g_prepDone)
+        {
+            if (g_appletUp || AppOnScreen() || ReplayFilesFirst())
+                g_prepStop = true;
+            return;
+        }
+        const Handle h = TakePrepared();   /* ended: joined, the replay files' maker may run again */
+        g_prepFile = h;
+        g_prepWanted = g_prepMore;
+        return;
+    }
+#endif
     if (g_recoveryPending || !g_prepWanted || Ticks() < g_nextAfter || CardQuiet())
         return;
     /* the light profile's ring (768 KB) cannot wait out the card: 1 GB grown under the replay
@@ -441,8 +635,15 @@ static void PrepareNextTick(void)
        once the recording stops. */
     if (g_recording && !g_replay)
         return;
+#if REC_OLD30 == 2
+    if (g_rpThread || ReplayFilesFirst() || !GameInFront())
+        return;
+    g_prepWanted = false;
+    PrepareNextGame();
+#else
     g_prepWanted = false;
     PrepareNextNow();
+#endif
 }
 
 /* The lid closes: a file being made stops growing at once (its step ends, ~50-100 ms); what it
@@ -473,6 +674,9 @@ static Handle TakePrepared(void)
         threadJoin(g_prepThread, U64_MAX);
         threadFree(g_prepThread);
         g_prepThread = NULL;
+#if REC_OLD30 == 2
+        g_prepGame = false;
+#endif
     }
     const Handle h = g_prepFile;
     g_prepFile = 0;
@@ -533,11 +737,20 @@ static void PreTakeFiles(void)
 {
     g_preSize = 0;
     g_preHow = " prepared";
-    if ((g_preFile = TakePrepared()) != 0)
+    g_preFile = TakePrepared();
+    if (g_preFile)
         g_preSize = g_prepReached;
-    else if ((g_preFile = TakeLeftFile(&g_preSize)) != 0)
+#if REC_OLD30 == 2
+    if (g_preFile && g_preSize < PREP_LEAST && !g_lite && g_rpReady[g_rpCur ^ 1u])
+    {   /* only just begun: the buffer's other file is bigger (TakeReplayFile deletes this one) */
+        FSFILE_Close(g_preFile);
+        if ((g_preFile = TakeReplayFile(&g_preSize)) != 0)
+            g_preHow = ", the replay buffer's";
+    }
+#endif
+    if (!g_preFile && (g_preFile = TakeLeftFile(&g_preSize)) != 0)
         g_preHow = ", left from before";
-    else if ((g_preFile = TakeReplayFile(&g_preSize)) != 0)
+    if (!g_preFile && (g_preFile = TakeReplayFile(&g_preSize)) != 0)
         g_preHow = ", the replay buffer's";
     const FS_Path pi = fsMakePath(PATH_ASCII, INFO_FS);
     FSUSER_DeleteFile(g_sd, pi);

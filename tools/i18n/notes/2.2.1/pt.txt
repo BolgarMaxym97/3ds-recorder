@@ -1,0 +1,3 @@
+Gravações mais estáveis no Old 3DS: a 2.2.0 perdia quadros enquanto o cartão SD reservava espaço
+O espaço volta a ser preparado antes, com um jogo na tela e não no menu HOME
+New 3DS: se o pedido de ZL / ZR não faz nada em um jogo, ele não é mais repetido

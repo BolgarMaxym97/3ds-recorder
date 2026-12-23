@@ -33,6 +33,22 @@ static inline uint32_t prep_step_mb(uint32_t slowestMs)
     return slowestMs >= 500 ? 4 : slowestMs >= 120 ? 8 : 16;
 }
 
+/* The next recording's file, grown while a game is in front: the size it should reach. `have`: what it
+   holds already (not in freeMb any more). `keep` stays free on the card; on a card with little more
+   than that only half of the cap is taken. Never less than `have`: a file is not cut here. */
+static inline uint32_t prep_target_mb(uint32_t freeMb, uint32_t have, uint32_t keep, uint32_t cap)
+{
+    if (freeMb == UINT32_MAX || freeMb < keep)
+        return have;
+    const uint64_t room = (uint64_t)freeMb + have - keep;
+    if (room < 128)
+        return have;
+    uint32_t want = room < 1536 ? cap / 2 : cap;
+    if (room < want)
+        want = (uint32_t)room & ~31u;
+    return want > have ? want : have;
+}
+
 /* Lite recordings start at 8 MiB. Increase only with repeated evidence
    that even twice this allocation fits well inside the small ring. */
 static inline uint32_t next_extent_mb(uint32_t step, uint32_t ms, uint32_t *fast)

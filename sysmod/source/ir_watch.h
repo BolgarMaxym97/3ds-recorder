@@ -68,6 +68,41 @@ static inline bool ir_may_start(const IrWatch *w, uint64_t now, uint64_t title, 
            title >> 32 == 0x00040000u && title != 0x000400000B3DA300ull;
 }
 
+/* Titles a request was no use in, until the recorder starts again. Pokemon Sun (New 3DS, field log
+   2026-12-23): Initialize answers OK, the entries stay still, and every soft reset is a new process,
+   so it was asked 25 times in one evening. One verdict ends it; without one (the game ends first)
+   three requests do. */
+#define IR_ASK_MAX 3u
+#define IR_ASK_TITLES 8u
+typedef struct {
+    struct { uint64_t title; uint32_t asked; } t[IR_ASK_TITLES];
+    uint32_t next;
+} IrAsked;
+
+static inline bool ir_no_use(const IrAsked *a, uint64_t title)
+{
+    for (uint32_t i = 0; i < IR_ASK_TITLES; i++)
+        if (title && a->t[i].title == title)
+            return a->t[i].asked >= IR_ASK_MAX;
+    return false;
+}
+
+/* `n`: 1 a request, IR_ASK_MAX the verdict that it did nothing, 0 it helped (counted anew). */
+static inline void ir_asked(IrAsked *a, uint64_t title, uint32_t n)
+{
+    uint32_t i = 0;
+    if (!title)
+        return;
+    while (i < IR_ASK_TITLES && a->t[i].title != title)
+        i++;
+    if (i == IR_ASK_TITLES) {
+        i = a->next++ % IR_ASK_TITLES;
+        a->t[i].title = title;
+        a->t[i].asked = 0;
+    }
+    a->t[i].asked = n ? a->t[i].asked + n : 0;
+}
+
 /* A button held across a stream interruption must not toggle twice. */
 static inline uint32_t ir_filter(IrWatch *w, uint32_t keys)
 {

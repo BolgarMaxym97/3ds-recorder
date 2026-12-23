@@ -4,6 +4,21 @@
 
 int main(void)
 {
+    /* prep_target_mb: free, have, keep, cap */
+    assert(prep_target_mb(UINT32_MAX, 256, 256, 1024) == 256);   /* the card did not answer */
+    assert(prep_target_mb(100, 0, 256, 1024) == 0 && prep_target_mb(100, 256, 256, 1024) == 256);
+    assert(prep_target_mb(383, 0, 256, 1024) == 0 && prep_target_mb(384, 0, 256, 1024) == 128);
+    assert(prep_target_mb(660, 0, 256, 1024) == 384);            /* whole 32 MB steps, 256 stay free */
+    assert(prep_target_mb(1000, 0, 256, 1024) == 512 && prep_target_mb(1791, 0, 256, 1024) == 512);
+    assert(prep_target_mb(1792, 0, 256, 1024) == 1024 && prep_target_mb(90000, 0, 256, 1024) == 1024);
+    assert(prep_target_mb(90000, 0, 256, 512) == 512);
+    assert(prep_target_mb(1536, 256, 256, 1024) == 1024);        /* the same card, 256 of it taken already */
+    assert(prep_target_mb(90000, 1024, 256, 1024) == 1024 && prep_target_mb(90000, 1024, 256, 512) == 1024);
+    for (uint32_t f = 0; f < 3000; f++)
+        for (uint32_t have = 0; have <= 1024; have += 16) {
+            const uint32_t t = prep_target_mb(f, have, 256, 1024);
+            assert(t >= have && t <= 1024 && (t == have || f - (t - have) >= 256));
+        }
     assert(first_file_mb(0, 64, 128) == 0);
     assert(first_file_mb(79, 64, 128) == 0);
     assert(first_file_mb(80, 64, 128) == 16);

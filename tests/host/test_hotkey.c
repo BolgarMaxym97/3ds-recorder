@@ -14,8 +14,29 @@ static int fails;
         }                                                                                                              \
     } while (0)
 
+/* requests that do nothing in a title: not repeated for ever */
+static void test_asked(void)
+{
+    const uint64_t sun = 0x0004000000164800ull, moon = 0x00040000001B5100ull;
+    IrAsked a = {0};
+    CHECK(!ir_no_use(&a, sun) && !ir_no_use(&a, 0));
+    ir_asked(&a, sun, 1), ir_asked(&a, sun, 1);
+    CHECK(!ir_no_use(&a, sun));
+    ir_asked(&a, sun, 1);
+    CHECK(ir_no_use(&a, sun) && !ir_no_use(&a, moon));
+    ir_asked(&a, moon, IR_ASK_MAX);          /* the verdict: at once */
+    CHECK(ir_no_use(&a, moon));
+    ir_asked(&a, moon, 0);                   /* it helped after all */
+    CHECK(!ir_no_use(&a, moon) && ir_no_use(&a, sun));
+    ir_asked(&a, 0, 9);
+    CHECK(!ir_no_use(&a, 0));
+    for (uint64_t t = 1; t <= IR_ASK_TITLES; t++) ir_asked(&a, t, IR_ASK_MAX);   /* the oldest make room */
+    CHECK(!ir_no_use(&a, sun) && ir_no_use(&a, 1) && ir_no_use(&a, IR_ASK_TITLES));
+}
+
 int main(void)
 {
+    test_asked();
     char buf[64];
     IrWatch ir = {0};
     const uint64_t game = 0x0004000000198F00ull;

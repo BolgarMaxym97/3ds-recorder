@@ -1,0 +1,3 @@
+Enregistrements plus réguliers sur Old 3DS : la 2.2.0 perdait des images quand la carte SD réservait la place
+La place est de nouveau préparée à l’avance, pendant un jeu et non dans le menu HOME
+New 3DS : si la demande ZL / ZR ne fait rien dans un jeu, elle n’est plus répétée sans cesse
