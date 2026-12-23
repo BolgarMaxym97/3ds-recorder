@@ -1,3 +1,6 @@
 Registrazioni più regolari su Old 3DS: la 2.2.0 perdeva fotogrammi mentre la SD riservava spazio
-Lo spazio si prepara di nuovo in anticipo, con un gioco sullo schermo e non nel menu HOME
-New 3DS: se la richiesta ZL / ZR non ha effetto in un gioco, non viene più ripetuta
+Galleria: ogni registrazione mostra i suoi giochi; scegli più file ed eliminali insieme
+Il replay parte prima dopo l’avvio di un gioco; la registrazione riprende prima dopo il riposo
+Il LED lampeggia tre volte in arancione se sulla SD restano meno di 10 minuti di registrazione
+Nuova opzione: Scarta registrazioni brevi (fermate entro 3 secondi, all’inizio disattivata)
+Corretti: registrazioni vuote con SD piena, un errore alla chiusura dell’app; New 3DS: ZL / ZR in più giochi

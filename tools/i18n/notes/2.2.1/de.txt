@@ -1,3 +1,6 @@
 Gleichmäßigere Aufnahmen auf Old 3DS: 2.2.0 verlor Bilder, während die SD-Karte Platz schuf
-Der Platz wird wieder im Voraus angelegt, solange ein Spiel läuft, nicht im HOME-Menü
-New 3DS: Spiele, in denen die ZL / ZR-Anfrage nichts bewirkt, werden nicht ständig neu gefragt
+Galerie: Aufnahmen zeigen die gespielten Spiele; mehrere Dateien auswählen und zusammen löschen
+Replay startet nach dem Spielstart früher; nach dem Standby geht die Aufnahme schneller weiter
+Die LED blinkt dreimal orange, wenn weniger als 10 Minuten Aufnahme auf die SD-Karte passen
+Neue Einstellung: Kurze Aufnahmen verwerfen (nach höchstens 3 Sekunden gestoppt, anfangs aus)
+Behoben: leere Aufnahmen bei voller Karte, Absturz beim Schließen; New 3DS: ZL / ZR in mehr Spielen

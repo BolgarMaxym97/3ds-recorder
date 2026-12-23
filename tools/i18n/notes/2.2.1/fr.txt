@@ -1,3 +1,6 @@
 Enregistrements plus réguliers sur Old 3DS : la 2.2.0 perdait des images quand la carte SD réservait la place
-La place est de nouveau préparée à l’avance, pendant un jeu et non dans le menu HOME
-New 3DS : si la demande ZL / ZR ne fait rien dans un jeu, elle n’est plus répétée sans cesse
+Galerie : chaque enregistrement indique ses jeux ; choisissez plusieurs fichiers et supprimez-les ensemble
+La relecture démarre plus tôt après le lancement d’un jeu ; l’enregistrement reprend plus vite après la veille
+La LED clignote trois fois en orange s’il reste moins de 10 minutes d’enregistrement sur la carte SD
+Nouveau réglage : Ignorer les plus courts (arrêtés en moins de 3 secondes, désactivé au départ)
+Corrigé : fichiers vides si la carte est pleine, plantage à la fermeture ; New 3DS : ZL / ZR dans plus de jeux

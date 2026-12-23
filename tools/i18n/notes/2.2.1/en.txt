@@ -1,3 +1,6 @@
 Steadier recordings on Old 3DS: 2.2.0 could drop many frames while the SD card made room for the recording
-The recorder makes that room ahead of time again, while a game is on screen, and not in HOME Menu
-New 3DS: a game where the ZL / ZR request does nothing is no longer asked again and again
+Gallery: each recording shows the games played in it; select several files and delete them together
+Replay starts sooner after a game launch; a recording goes on sooner after sleep
+The LED blinks orange three times when under 10 minutes of recording fit on the SD card
+New setting: Skip Short Recordings (stopped within 3 seconds, off at first)
+Fixed: empty recordings on a full card, a crash on closing the app; New 3DS: ZL / ZR hotkeys in more games

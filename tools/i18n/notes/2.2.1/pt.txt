@@ -1,3 +1,6 @@
 Gravações mais estáveis no Old 3DS: a 2.2.0 perdia quadros enquanto o cartão SD reservava espaço
-O espaço volta a ser preparado antes, com um jogo na tela e não no menu HOME
-New 3DS: se o pedido de ZL / ZR não faz nada em um jogo, ele não é mais repetido
+Galeria: cada gravação mostra os jogos jogados; escolha vários arquivos e apague todos juntos
+A repetição começa mais cedo ao abrir um jogo; a gravação continua mais cedo após o repouso
+O LED pisca três vezes em laranja quando cabem menos de 10 minutos de gravação no cartão SD
+Nova opção: Ignorar gravações curtas (paradas em até 3 segundos; desligada no início)
+Corrigido: gravações vazias com o SD cheio, uma falha ao fechar o app; New 3DS: ZL / ZR em mais jogos
