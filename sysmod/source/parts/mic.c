@@ -684,8 +684,9 @@ static void DrainMic(void)
         const u64 at = g_micStartTick + MicSampleTicks(g_micRead / 2u);
         if (at < g_recStartTick)   /* the thread starts a little before the recording */
             continue;
-        if (g_aq && g_aqTail != __atomic_load_n(&g_aqHead, __ATOMIC_ACQUIRE) &&
-            TicksToUs(at - g_recStartTick) > g_aq[g_aqTail % g_aqCap].timeUs + MIC_AHEAD_US)
+        const AudioItem *const aq = g_aq;   /* read once: the stop sets it to NULL (DrainAudioImpl) */
+        if (aq && g_aqTail != __atomic_load_n(&g_aqHead, __ATOMIC_ACQUIRE) &&
+            TicksToUs(at - g_recStartTick) > aq[g_aqTail % g_aqCap].timeUs + MIC_AHEAD_US)
             break;
         g_micWrittenUs = TicksToUs(at + MicSampleTicks(MIC_CHUNK) - g_recStartTick);
         u32 adv = 0;

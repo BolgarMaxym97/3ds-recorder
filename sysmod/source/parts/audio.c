@@ -375,9 +375,15 @@ static void DrainAudio(void)
 
 static void DrainAudioImpl(void)
 {
+    /* One reading of the pointer: StopRecording sets g_aq to NULL while this runs, then waits for
+       g_convInAudio before it frees the queue. Read again for every frame, it was NULL here when the
+       converter was behind at the stop (data abort in DrainAudio, Old 2DS, field dump 2026-12-24). */
+    const AudioItem *const aq = g_aq;
+    if (!aq)
+        return;
     while (g_aqTail != __atomic_load_n(&g_aqHead, __ATOMIC_ACQUIRE))
     {
-        const AudioItem *it = &g_aq[g_aqTail % g_aqCap];
+        const AudioItem *it = &aq[g_aqTail % g_aqCap];
         if (!MicAhead(it->timeUs, TicksToUs(Ticks() - g_recStartTick)))
             break;
         u32 adv = 0;

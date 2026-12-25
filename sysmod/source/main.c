@@ -42,6 +42,7 @@
 #include "plgring.h"
 #include "appletguard.h"
 #include "ledcfg.h"
+#include "screen_keys.h"
 #include "bmp.h"
 #include "rec_paths.h"
 #include "config_defaults.h"
@@ -250,6 +251,7 @@ typedef struct {
     bool autostart;  /* autostart=on: the recorder starts with the console (launch on startup, AutoApply) */
     bool inputs;     /* inputs=on (the default): the buttons pressed go into the recording (R3DI, InputPoll) */
     u32 replaySec;   /* replay_sec: a clip's length, 15 / 30 / 60 / 120 / 300 (ReplayBytes) */
+    u32 topKey, bottomKey;   /* hotkey_top, hotkey_bottom (2.3, 0: not set): a recording of that screen alone */
     bool mainBottom; /* main_screen=bottom: with both screens, the bottom one keeps its frames first (PollScreens) */
     bool shots;      /* screenshots=on (the default, 2.1): shotKey takes a screenshot (Shot*) */
     u32 shotKey;     /* screenshot_hotkey: KEY_* mask */
@@ -272,6 +274,25 @@ static Config g_cfg = { .o3dsCore = -1, .axiQos = -1, .o3dsDual = false, .launch
 /* main_screen: the screen that keeps its frames first (the top one unless the game is played on the
    bottom one); the other is the second */
 static inline int SecondScreen(void) { return g_cfg.mainBottom ? 0 : 1; }
+
+/* g_cfg.top / .bottom are what is recorded now: the Screens setting (g_setTop / g_setBottom), or one
+   screen for the recording started with hotkey_top / hotkey_bottom. That choice lives until its
+   recording has ended for good: a pause of the recorder's own (lid, HOME, an applet, the 4 GB file,
+   an extended-memory game's reboot) keeps it. Never changed while something records. */
+static bool g_setTop = true, g_setBottom = true;
+static ScreenPick g_pick;
+
+static void ScreensPick(ScreenPick pick)
+{
+    g_pick = pick_needed(pick, g_setTop, g_setBottom);
+    g_cfg.top = g_pick ? g_pick == PICK_TOP : g_setTop;
+    g_cfg.bottom = g_pick ? g_pick == PICK_BOTTOM : g_setBottom;
+}
+
+static bool RecKeyHeld(u32 pad, ScreenPick *pick)
+{
+    return rec_key_held(pad, g_cfg.hotkey, g_cfg.topKey, g_cfg.bottomKey, pick);
+}
 
 
 static const char *ScreensName(void)
@@ -1061,10 +1082,12 @@ int main(void)
         const bool irQuiet = g_lidShut || g_shutdownSeen || g_appletUp || appOnScreen ||
             (lastHomeEvent && Ticks() - lastHomeEvent < 3ull * SYSCLOCK_ARM11);
         const u32 pad = (~REG32(PAD_VA) & 0xFFFu) | IrrstKeys(irQuiet);
+        ScreenPick pick;   /* the screens the recording hotkey asks for (none pressed: the setting's) */
+        const bool recKey = RecKeyHeld(pad, &pick);
 #if REC_OLD30 == 2
-        HomeTick(pad, g_recording || nid == 0x10c || cmd || (pad & g_cfg.hotkey) == g_cfg.hotkey);
+        HomeTick(pad, g_recording || nid == 0x10c || cmd || recKey);
 #endif
-        if ((pad & g_cfg.hotkey) == g_cfg.hotkey)
+        if (recKey)
         {
             toggle = !comboHeld;
             comboHeld = true;
@@ -1146,7 +1169,9 @@ int main(void)
             g_shared.throttled = g_throttled;
             if (g_replay)
             {
-                if ((toggle || cmd == REC_CMD_START) && g_cfg.recFromReplay)
+                /* (a recording of other screens than the buffer's stands alone: one file has one set) */
+                const ScreenPick want = toggle ? pick_needed(pick, g_setTop, g_setBottom) : PICK_NONE;
+                if ((toggle || cmd == REC_CMD_START) && g_cfg.recFromReplay && !want)
                     RecFromReplay();
                 else if (toggle || cmd == REC_CMD_START)
                 {
@@ -1155,6 +1180,7 @@ int main(void)
                     StopRecording("a recording starts", false);
                     if (replayNormal)
                         WaitMemoryBack();
+                    ScreensPick(want);
                     if (!StartRecording())
                         LED_SIGNAL(LED_EV_ERROR);
                     else
@@ -1255,6 +1281,9 @@ int main(void)
 
         if (cmd == REC_CMD_EXIT)
             break;
+        /* nothing records and nothing waits to go on: the Screens setting again */
+        if (g_pick && !lidResume && !homeResume && !resumeOnPlg && !(g_guard.st != AG_NONE && g_guard.resume))
+            ScreensPick(PICK_NONE);
 #if REC_OLD30 == 2
         bool measured = false;
         if (g_idleTest.start && toggle)
@@ -1281,6 +1310,8 @@ int main(void)
             }
             toggle = measured;
         }
+        if (toggle && !measured)
+            ScreensPick(pick);
         if (!REC_RC && toggle && !measured && !cmd && !g_shutdownSeen && !appOnScreen &&
             old30_enabled(g_cfg.old30, g_isNew3ds || IsNew3ds(), g_cfg.replay, !g_cfg.lossless, g_cfg.fps) &&
             !g_cfg.abTest && !g_cfg.audioDebug && !g_cfg.o3dsDual && g_cfg.o3dsCore < 0 && g_cfg.c420 != 0 &&
@@ -1302,6 +1333,7 @@ int main(void)
 #endif
         if ((toggle || cmd == REC_CMD_START) && !g_shutdownSeen && !lidClosed)
         {
+            ScreensPick(toggle ? pick : PICK_NONE);
             if (!StartRecording())
                 LED_SIGNAL(LED_EV_ERROR);
             else
@@ -1334,6 +1366,7 @@ int main(void)
             !FrontQuiet() && !ReplayFilesSoon() && Ticks() >= replayAt && (!g_prepThread || g_prepDone || g_prepPaused))
         {
             noAppSince = 0;
+            ScreensPick(PICK_NONE);   /* the buffer always keeps the setting's screens */
             if (StartRecordingAs(true))
                 continue;
             if (g_rpNoSpace)

@@ -44,6 +44,7 @@ static u64 ReplayBytesFor(u32 sec) { return sec * 4ull * MB; }
 static struct { u32 app_memtype; } kernelCfg, *OS_KernelConfig = &kernelCfg;
 static struct { u32 panelMs, prepState, prepMb; } g_shared;
 static struct { bool replay; u32 replaySec; } g_cfg = {false, 30};
+enum { PREP_IDLE, PREP_WORKING, PREP_READY, PREP_FAILED, PREP_PARTIAL };
 static bool g_recording, g_replay, g_lite, g_lidShut, g_shutdownSeen, g_powerOffQuiet, g_isNew3ds, g_inPlg;
 static u32 g_ringSize, g_writeGrowBlocks, g_writeGrowMs, g_writeMaxMs, g_writeMaxGrow, g_sd = 1;
 static Thread g_prepThread;
@@ -93,6 +94,13 @@ static Result FSUSER_RenameFile(u32 a, FS_Path b, u32 c, FS_Path d)
     nextB = 128ll * MB;
     return 0;
 }
+static bool panelUp;                       /* the app beats while its panel is on the screen */
+static u64 panelUntil;
+static void beat(void)
+{
+    if (panelUp && panelUntil && now >= panelUntil) panelUp = false;
+    if (panelUp) g_shared.panelMs = (u32)(now / 1000u);
+}
 static void home(void);
 static Result FSFILE_SetSize(Handle h, u64 size)
 {
@@ -101,6 +109,7 @@ static Result FSFILE_SetSize(Handle h, u64 size)
     assert(!g_shutdownSeen && !g_lidShut);
     ++steps;
     now += stepMs * 1000ull;
+    beat();
     if (failAtStep == steps) return -1;
     freeMb -= (u32)((size - (u64)nextB) / MB);
     nextB = (int64_t)size;
@@ -111,6 +120,7 @@ static Result FSFILE_SetSize(Handle h, u64 size)
 static void svcSleepThread(int64_t ns)
 {
     now += (u64)ns / 1000u;
+    beat();
     if (ring) ring /= 2;
 }
 static Thread threadCreate(void (*f)(void *), void *a, u32 st, int pr, int core, bool d)
@@ -144,7 +154,7 @@ static void home(void)   /* 0x204: HomeEvent and the main loop */
 }
 static void ticks(u32 seconds)
 {
-    for (const u64 end = now + seconds * SYSCLOCK_ARM11; now < end; now += 50000) PrepareNextTick();
+    for (const u64 end = now + seconds * SYSCLOCK_ARM11; now < end; now += 50000) beat(), PrepareNextTick();
 }
 static u32 mb(void) { return nextB < 0 ? 0 : (u32)(nextB / MB); }
 static void reset(void)
@@ -154,7 +164,10 @@ static void reset(void)
     g_prepFile = 0, g_prepReached = 0, g_prepThread = NULL, g_prepWanted = false;
     g_recording = g_replay = g_lite = g_cfg.replay = onScreen = g_appletUp = false;
     g_rpReady[0] = g_rpReady[1] = g_rpNoSpace = g_rpHold = false;
+    g_rpThread = NULL;
     g_quietUntil = g_nextAfter = 0, now += 100 * SYSCLOCK_ARM11;
+    panelUp = false, panelUntil = 0, g_shared.panelMs = g_shared.prepState = g_shared.prepMb = 0;
+    PrepareNextTick();   /* (the panel is gone: a new visit) */
     g_irPid = 40, apt = 0x300, ring = 0, g_ringSize = 8 * MB, kernelCfg.app_memtype = 0;
     freeMb = 60000, stepMs = 30, steps = homeAtStep = clipAtStep = failAtStep = freeAsked = 0;
 }
@@ -316,6 +329,36 @@ int main(void)
     ReplayPrepare();
     assert(!g_prepFile && !opened && nextB < 0 && freeMb == 700 && !g_prepReached);
     if (g_rpThread) g_rpDone = true, ReplayPrepare();
+
+    /* the app's panel: not in its first 4 s, then the whole file, though the app itself has just
+       started (45 s quiet); the app sees it working and then ready */
+    reset(), CardQuietFor(CARD_QUIET_US), onScreen = panelUp = true, PrepareNext(), ticks(3);
+    assert(!steps);
+    ticks(2);
+    assert(g_shared.prepState != PREP_IDLE && steps);
+    ticks(30);
+    assert(mb() == 1024 && g_prepFile && !g_prepThread && !g_prepWanted && !g_prepPanel);
+    assert(g_shared.prepState == PREP_READY && g_shared.prepMb == 1024 && take() == 1024);
+    /* another page of the app, or the app closed: stops after the step, goes on in the next visit */
+    reset(), onScreen = panelUp = true, stepMs = 100, PrepareNext(), panelUntil = now + 6 * SYSCLOCK_ARM11, ticks(60);
+    const u32 part = mb();
+    assert(part && part < 1024 && g_shared.prepState == PREP_PARTIAL && g_prepWanted && g_prepFile);
+    panelUp = true, panelUntil = 0, ticks(300);
+    assert(mb() == 1024 && g_shared.prepState == PREP_READY);
+    /* the panel gone (HOME Menu, no program): nothing begins; Cancel: not in this visit */
+    reset(), onScreen = true, PrepareNext(), ticks(100);
+    assert(!steps);
+    reset(), onScreen = panelUp = true, PrepareNext(), ticks(1), g_prepCancel = true, ticks(100);
+    assert(!steps);
+    panelUp = onScreen = false, ticks(3), panelUp = onScreen = true, ticks(60);
+    assert(mb() == 1024);
+    /* the replay buffer's files first there too; the spare is taken over; the budget holds */
+    reset(), onScreen = panelUp = g_cfg.replay = true, PrepareNext(), ticks(100);
+    assert(!steps);
+    g_rpReady[0] = g_rpReady[1] = true, ticks(60);
+    assert(mb() == 1024);
+    reset(), onScreen = panelUp = true, spareB = 256ll * MB, stepMs = 1200, PrepareNext(), ticks(300);
+    assert(spareB < 0 && mb() >= 256 && mb() < 512 && !g_prepWanted);
 
     /* the panel's worker is not this one's business */
     reset(), PrepareNext(), g_prepThread = (Thread)&now, ticks(100);

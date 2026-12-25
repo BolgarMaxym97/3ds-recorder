@@ -126,7 +126,9 @@ turned on or restarts, with Replay as you left it, and you never have to open th
   every frame; the SD card gets about twice the data. When the card cannot keep up, the recording steps down to 45,
   then 30 fps by itself and stays smooth.
 - **Hotkeys:** Settings → Recorder (recording), Replay (clip) and Screenshots (picture), or the gear on their card on
-  the panel. On a New 3DS they can use **ZL** and **ZR** too.
+  the panel. On a New 3DS they can use **ZL** and **ZR** too. Two more on the same page, not set at first, record
+  only the top or only the bottom screen, whatever Screens says; any of the three stops a recording. Replay always
+  keeps the screens the setting names: with Record From Replay on, a recording of other screens starts without it.
 - **Main Screen:** with both screens recorded, the one the game is played on keeps its frames first; the other one
   gives way when the console or the SD card falls behind (down to 10 frames a second).
   **Bottom** for games played on the touch screen; Bottom Screen FPS below then sets the top screen's rate.

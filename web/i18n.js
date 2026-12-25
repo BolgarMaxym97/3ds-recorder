@@ -532,12 +532,57 @@
       shotOther: '「画像を保存」をタップすると、ダウンロードフォルダに保存されます。',
       rawBmp: 'または元のBMP',
     },
+    ko: {
+      mb: 'MB', gb: 'GB', length: '길이', size: '크기', eta: '전송 시간', s1: '본체에서 다운로드', s2: '동영상 만들기',
+      s3: '저장', waiting: '대기 중', fast: '빠름: 휴대폰의 동영상 인코더',
+      live: '실시간: 이 페이지를 열어 두고 화면을 켜 두세요', none: '이 브라우저에서는 동영상을 만들 수 없습니다',
+      start: '시작', startHint: '“시작”을 누르세요. 브라우저는 화면을 누른 뒤에만 페이지가 소리를 쓰도록 허용합니다.',
+      keep: '동영상이 준비될 때까지 이 페이지를 열어 두고 화면을 켜 두세요. 페이지가 가려지면 동영상 작업이 멈추고 기다립니다.',
+      long: '긴 녹화입니다. 3DS의 Wi-Fi로 약 %1 걸립니다. 긴 녹화는 SD 카드가 더 빠릅니다.',
+      save: '동영상 저장', share: '공유 / 사진에 저장', raw: '또는 컴퓨터용 원본 .r3d',
+      sd: '녹화는 SD 카드에서도 가져올 수 있습니다. 본체를 끄고 카드를 컴퓨터에 넣으면 /3ds/recorder/recordings에 있습니다.',
+      howIos: '“동영상 저장”을 누른 뒤 파일 → 다운로드 → 동영상 → 공유 → 비디오 저장을 선택하면 사진에 저장됩니다.',
+      howAndroid: '“동영상 저장”을 누르면 다운로드에 저장되고 갤러리에 표시됩니다.',
+      howOther: '“동영상 저장”을 누르면 다운로드 폴더에 저장됩니다.',
+      ready: '준비됨', retry: '다시 시도', lost: '본체와 연결이 끊어졌습니다. 본체가 열려 있고 “다운로드” 화면이 켜져 있나요?',
+      notFound: '이 녹화는 더 이상 제공되지 않습니다. 본체에서 다시 선택하세요(갤러리 → Y).',
+      noFile: '링크에 녹화가 없습니다. 본체의 코드를 다시 스캔하세요.',
+      failed: '동영상을 만들 수 없습니다(%1). 원본 .r3d는 아래에 있습니다.', paused: '일시 정지: 다운로드를 기다리는 중',
+      hidden: '일시 정지: 페이지가 가려져 있습니다', min: '분', sec: '초', left: '%1 남음', mbs: 'MB/s',
+      c1: '본체에서 변환 중', c1x: '작은 MP4로 변환 중: 3DS의 Wi-Fi로도 빨리 전송됩니다', c1q: '차례를 기다리는 중',
+      c2: '휴대폰으로 다운로드', direct: '바로 다운로드', directLink: '또는 바로 다운로드',
+      big: '긴 동영상(%1)입니다. 휴대폰 브라우저가 직접 다운로드하니 다운로드 목록을 확인하세요. 본체는 열어 둔 채 “다운로드” 화면을 유지하세요.',
+      diag: '개발자용 로그 (.txt)',
+      pick: '.r3d를 여기에 끌어다 놓거나 눌러서 선택하세요', pickHint: 'SD 카드에서: /3ds/recorder/recordings',
+      privacy: '파일은 컴퓨터에만 남습니다. 브라우저가 동영상을 만들며 아무것도 업로드되지 않습니다.',
+      read: '파일 읽기', notR3d: '3DS Recorder 녹화(.r3d)가 아닙니다.',
+      rpl: '녹화가 아니라 리플레이 버퍼입니다. 본체에서 클립을 저장하고(리플레이 단축키) 만들어진 .r3d를 변환하세요.',
+      optScale: '배율', optAudio: '소리', eqOn: '본체처럼', eqOff: '녹음된 그대로',
+      scaleHint: '1×는 3DS 본래 크기(400×480)입니다. 2×와 3×는 편집 프로그램과 큰 화면에서 픽셀을 선명하게 유지하며 파일이 더 큽니다.',
+      optLayout: '화면', layAuto: '녹화된 그대로', layTop: '위', layBottom: '아래', laySide: '나란히', optQuality: '용도', qNormal: '공유', qHigh: 'YouTube', qEdit: '편집', qualityHint: 'YouTube: 더 높은 비트레이트(3×는 1440p가 되어 YouTube에서 더 좋은 화질로 재생됩니다). 편집: DaVinci Resolve 등 편집 프로그램용으로 모든 프레임이 키프레임이고 비트레이트가 높으며, 파일이 훨씬 큽니다.', pcTool: 'DaVinci Resolve용 DNxHR, 무손실 파일, 또는 화면별 파일이 필요하신가요?', pcToolLink: 'Windows용 r3d2video',
+      fastPc: '빠름: 컴퓨터의 동영상 인코더', readErr: '파일을 읽을 수 없습니다(%1).', failedLocal: '동영상을 만들 수 없습니다(%1).', again: '다른 파일 변환',
+      webm: '이 브라우저는 WebM 동영상만 만들 수 있습니다. MP4가 필요하면 Chrome, Edge, Safari에서 이 페이지를 여세요.',
+      optSmooth: "부드러운 60", smOff: "끔", smOn: "켬", smoothHint: "이 브라우저의 작은 신경망으로 녹화된 프레임 사이의 프레임을 만듭니다. 60 fps 게임이 본체에서처럼 부드럽게 보입니다. 컴퓨터에서는 빠르고 휴대폰에서는 훨씬 오래 걸립니다.", smoothSlow: "이 기기에서 부드러운 60: 약 %1 더 걸립니다(추가 프레임 %2개). 빨리 만들려면 끄세요.", smoothFail: "여기서는 부드러운 60을 사용할 수 없어(%1) 적용하지 않고 만듭니다.", smoothLabel: "부드러운 60", optInputs: "버튼", inOff: "숨기기", inOn: "표시", inputsHint: "누른 버튼을 아래 화면 옆이나 모서리에 표시합니다(1.6.0 이후의 녹화).", qDiscord: "Discord", discordHint: "Discord: 10 MB 미만, Nitro 없이 올릴 수 있는 크기입니다.", discordLong: "10 MB에 담기에는 너무 길어 화면이 흐려집니다. 동영상 아래에서 더 짧은 부분을 잘라낼 수 있습니다.", noInputs: "이 녹화에는 버튼 정보가 없습니다. 1.6.0 이전에 녹화했거나 버튼 기록이 꺼져 있었습니다.", trimTitle: "일부 잘라내기", trimStart: "여기서 시작", trimEnd: "여기서 끝", trimGo: "이 부분 만들기", trimHint: "동영상을 재생하다가 시작할 곳에서 멈추고 “여기서 시작”을, 끝낼 곳에서 “여기서 끝”을 누르세요.", trimLabel: "구간 %1–%2",
+      optMic: "목소리 음량", optGame: "게임 음량", optClean: "목소리 잡음 제거", voiceHint: "마이크를 켜고 녹화한 것에만 적용됩니다. 목소리와 게임 소리를 이 비율로 섞습니다. 잡음 제거는 목소리의 지속적인 잡음을 없앱니다. 목소리 음량을 끄면 동영상에 게임 소리만 녹음된 크기 그대로 들어갑니다.",
+      optFor: '용도', pNormal: '작고 어디서나 재생', pHigh: '높은 비트레이트, 선명한 픽셀', pEdit: '모든 프레임이 키프레임, 편집용', pDiscord: 'Nitro 없이도 가능',
+      pcOnly: '본체의 Wi-Fi로 연결된 이 브라우저는 실시간, 1×로만 동영상을 만듭니다. YouTube와 편집용은 컴퓨터에서 만드세요(bolgarmaxym97.github.io/3ds-recorder).',
+      madeTitle: '내 동영상', another: '다른 버전이 필요하신가요?', anotherHint: '이 휴대폰에서 만듭니다', makeVersion: '이 버전 만들기',
+      consoleMp4: '본체의 MP4', toPc: '녹화가 긴가요? 컴퓨터가 더 빠릅니다. SD 카드를 넣고 bolgarmaxym97.github.io/3ds-recorder를 여세요',
+      reconnect: '본체를 기다리는 중… 본체가 열려 있고 다운로드 화면이 켜져 있나요? 페이지는 자동으로 이어집니다.',
+      clipWait: '본체에서 리플레이 클립을 압축하는 중(약 1분)… 페이지는 자동으로 이어집니다.',
+      anotherNow: 'YouTube, 편집, Discord용인가요? 지금 고르세요. 본체의 MP4를 기다리지 않고 이 휴대폰이 녹화에서 바로 만듭니다.',
+      saveImg: '이미지 저장',
+      shotIos: '“이미지 저장”을 누르거나 사진을 길게 눌러 → 사진 앱에 추가를 선택하세요.',
+      shotAndroid: '“이미지 저장”을 누르면 다운로드에 저장되고 갤러리에 표시됩니다.',
+      shotOther: '“이미지 저장”을 누르면 다운로드 폴더에 저장됩니다.',
+      rawBmp: '또는 원본 BMP',
+    },
   };
   let L = TEXT.en;
   let locale = 'en-GB';
   // the dates' form for each language (Intl), the TEXT key for each
   const LOCALE = { en: 'en-GB', uk: 'uk-UA', de: 'de-DE', es: 'es-ES', fr: 'fr-FR', it: 'it-IT', pt: 'pt-BR',
-    ja: 'ja-JP', 'zh-Hans': 'zh-CN', 'zh-Hant': 'zh-TW' };
+    ja: 'ja-JP', 'zh-Hans': 'zh-CN', 'zh-Hant': 'zh-TW', ko: 'ko-KR' };
   function setLang(code) {
     if (!code || !TEXT[code]) return false;
     L = TEXT[code];

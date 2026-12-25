@@ -1,6 +1,7 @@
 /* app/source/hotkey_core.c: the rules a hotkey follows (the same as 1.7, plus ZL / ZR on New 3DS). */
 #include "hotkey_core.h"
 #include "../../sysmod/source/ir_watch.h"
+#include "../../sysmod/source/screen_keys.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -34,9 +35,32 @@ static void test_asked(void)
     CHECK(!ir_no_use(&a, sun) && ir_no_use(&a, 1) && ir_no_use(&a, IR_ASK_TITLES));
 }
 
+/* the module's three recording hotkeys (issue #60) */
+static void test_screens(void)
+{
+    const uint32_t main_ = HK_R | HK_SELECT, top = HK_L | HK_UP, bottom = HK_L | HK_DOWN | HK_R;
+    ScreenPick p;
+    CHECK(!rec_key_held(0, main_, 0, 0, &p) && p == PICK_NONE);          /* not set: never held */
+    CHECK(!rec_key_held(HK_R, main_, top, bottom, &p));
+    CHECK(rec_key_held(main_ | HK_A, main_, top, bottom, &p) && p == PICK_NONE);
+    CHECK(rec_key_held(top, main_, top, bottom, &p) && p == PICK_TOP);
+    CHECK(rec_key_held(bottom, main_, top, bottom, &p) && p == PICK_BOTTOM);
+    CHECK(rec_key_held(~0u, main_, top, bottom, &p) && p == PICK_NONE);  /* all at once: the first */
+    CHECK(!rec_key_held(top, main_, 0, bottom, &p));
+    CHECK(pick_needed(PICK_TOP, true, true) == PICK_TOP && pick_needed(PICK_TOP, false, true) == PICK_TOP);
+    CHECK(pick_needed(PICK_TOP, true, false) == PICK_NONE && pick_needed(PICK_BOTTOM, false, true) == PICK_NONE);
+    CHECK(pick_needed(PICK_BOTTOM, true, false) == PICK_BOTTOM && pick_needed(PICK_NONE, true, true) == PICK_NONE);
+    /* the module's rule and the app's are one */
+    const uint32_t k[5] = {main_, top, bottom, HK_SELECT | HK_R | HK_X, 0};
+    for (int i = 0; i < 5; i++)
+        for (int j = 0; j < 5; j++)
+            CHECK(keys_clash(k[i], k[j]) == hk_overlap(k[i], k[j]));
+}
+
 int main(void)
 {
     test_asked();
+    test_screens();
     char buf[64];
     IrWatch ir = {0};
     const uint64_t game = 0x0004000000198F00ull;

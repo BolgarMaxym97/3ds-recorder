@@ -24,6 +24,8 @@ static u32 g_cfgKeys;
 static bool IsNew3ds(void);
 static void LoadConfig(void)
 {
+    const ScreenPick pick = g_pick;   /* (a recording that waits to go on keeps its screens) */
+    ScreensPick(PICK_NONE);
     g_cfgKeys = 0;
     g_cfg.old30 = REC_OLD30 != 0;
     ledcfg_defaults(g_cfg.ledEv, (int)g_cfg.led);   /* (no file: 1.7's lights) */
@@ -37,6 +39,7 @@ static void LoadConfig(void)
             fclose(f);
             g_cfgKeys = 1;   /* the defaults: launch on startup off, as they say */
         }
+        ScreensPick(pick);
         return;
     }
     char line[128];
@@ -46,6 +49,7 @@ static void LoadConfig(void)
     g_cfg.audioPollUs = 0;
     g_cfg.axiQos = -1;
     g_cfg.o3dsDual = false;
+    g_cfg.topKey = g_cfg.bottomKey = 0;   /* not in the file, or empty: not set */
     while (fgets(line, sizeof(line), f))
     {
         char *p = line;
@@ -68,7 +72,8 @@ static void LoadConfig(void)
         v[strcspn(v, "\r\n;#")] = 0;
         for (size_t l = strlen(v); l && (v[l - 1] == ' ' || v[l - 1] == '\t'); l--)
             v[l - 1] = 0;
-        if (strcasecmp(p, "hotkey") == 0 || strcasecmp(p, "replay_hotkey") == 0 || strcasecmp(p, "screenshot_hotkey") == 0)
+        if (strcasecmp(p, "hotkey") == 0 || strcasecmp(p, "replay_hotkey") == 0 || strcasecmp(p, "screenshot_hotkey") == 0 ||
+            strcasecmp(p, "hotkey_top") == 0 || strcasecmp(p, "hotkey_bottom") == 0)
         {
             const bool save = strcasecmp(p, "replay_hotkey") == 0, shot = strcasecmp(p, "screenshot_hotkey") == 0;
             u32 mask = 0;
@@ -82,10 +87,14 @@ static void LoadConfig(void)
                pressed, the one before stays (the default) */
             if ((mask & (KEY_ZL | KEY_ZR)) && !IsNew3ds())
             {
-                Log("%s with ZL / ZR: none on this console, the one before kept", p);
+                Log("%s with ZL / ZR: none on this console, left out", p);
                 mask = 0;
             }
-            if (mask && shot)
+            if (strcasecmp(p, "hotkey_top") == 0)
+                g_cfg.topKey = mask;
+            else if (strcasecmp(p, "hotkey_bottom") == 0)
+                g_cfg.bottomKey = mask;
+            else if (mask && shot)
                 g_cfg.shotKey = mask;
             else if (mask && save)
                 g_cfg.saveKey = mask;
@@ -204,6 +213,18 @@ static void LoadConfig(void)
         if (ledSet[i])
             g_cfg.ledEv[i] = ledRead[i];
     ledcfg_shot_follows(g_cfg.ledEv, ledSet);
+    /* hotkey_top / hotkey_bottom give way to the recording and replay hotkeys (the app does not let
+       such a pair in; a config.ini written by hand can hold one) */
+    u32 *const one[2] = { &g_cfg.topKey, &g_cfg.bottomKey };
+    for (int i = 0; i < 2; i++)
+        if (keys_clash(*one[i], g_cfg.hotkey) || keys_clash(*one[i], g_cfg.saveKey) || (i && keys_clash(*one[i], *one[0])))
+        {
+            Log("%s shares its buttons with another hotkey: left out", i ? "hotkey_bottom" : "hotkey_top");
+            *one[i] = 0;
+        }
+    g_setTop = g_cfg.top;
+    g_setBottom = g_cfg.bottom;
+    ScreensPick(pick);
     /* An Old 3DS has neither the processor nor the card for more than 30 (a config.ini from a New 3DS) */
     if (g_cfg.fps > 30u && !IsNew3ds())
         g_cfg.fps = 30;

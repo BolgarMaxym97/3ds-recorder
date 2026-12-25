@@ -109,7 +109,7 @@ full SD card; after the clip hotkey: Replay does not run there), open the app to
   <img src="docs/screenshots/en/led.png" width="260" alt="LED Studio">
 </p>
 
-- **Recorder:** the hotkey, frame rate (15 / 20 / 30 fps; New 3DS also 45 / 60, every frame of a 60 fps game), screens
+- **Recorder:** the hotkey (and, if you like, one more for the top screen alone and one for the bottom screen alone), frame rate (15 / 20 / 30 fps; New 3DS also 45 / 60, every frame of a 60 fps game), screens
   (both, top, bottom), Main Screen (the one the game is played on keeps its frames first), Bottom Screen FPS (record a
   still bottom screen less often, so the top one gets more of the console), quality, sound, Microphone (your voice
   over the game: Record Voice, voice and game volume, noise filter), Record Buttons, Launch On Startup, Skip Short Recordings (one stopped
@@ -124,7 +124,7 @@ full SD card; after the clip hotkey: Replay does not run there), open the app to
   recorder tries to turn them on again about 15 s after the start, unless the game reads the C-stick its own way.
   Where such a hotkey does nothing, pick other buttons.
 - **Language:** English, Українська, Deutsch, Español, Français, Italiano, Português (Brazil), 日本語, 简体中文,
-  繁體中文. The first run offers the console's own language; the phone page follows the app's language.
+  繁體中文, 한국어. The first run offers the console's own language; the phone page follows the app's language.
 
 **Quality: Auto** stores a picture that changes all over (a 3D game in motion) the way video does, so both screens keep
 up to 30 fps on an Old 3DS; menus and 2D stay exact. **Lossless** keeps every frame exact, but in 3D games the SD card

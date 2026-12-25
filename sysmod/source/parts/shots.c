@@ -428,11 +428,11 @@ static void ShotTake(void)
    win: a 1.x hotkey that holds Y + SELECT keeps working as it did, the app moves this one aside) */
 static bool ShotKeyOk(void)
 {
-    const u32 k = g_cfg.shotKey, others[2] = { g_cfg.hotkey, g_cfg.saveKey };
+    const u32 k = g_cfg.shotKey, others[4] = { g_cfg.hotkey, g_cfg.saveKey, g_cfg.topKey, g_cfg.bottomKey };
     if (!g_cfg.shots || !k)
         return false;
-    for (int i = 0; i < 2; i++)
-        if (others[i] && ((k & others[i]) == k || (k & others[i]) == others[i]))
+    for (int i = 0; i < 4; i++)
+        if (keys_clash(k, others[i]))
             return false;
     return true;
 }

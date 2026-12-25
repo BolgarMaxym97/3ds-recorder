@@ -297,6 +297,14 @@ static void zlzr_hotkeys_fit(App *a)
         app_config_load(a);
         changed = true;
     }
+    static const char *const ONE[2] = {"hotkey_top", "hotkey_bottom"};   /* these: not set */
+    for (int i = 0; i < 2; i++)
+        if (hk_mask(i ? a->cfg.bottomHotkey : a->cfg.topHotkey) & HK_ZLZR) {
+            app_log("setting: %s= (ZL / ZR: none on an Old 3DS)", ONE[i]);
+            config_set(ONE[i], "");
+            app_config_load(a);
+            changed = true;
+        }
     if (changed)
         recorder_command(REC_CMD_RELOAD);
 }

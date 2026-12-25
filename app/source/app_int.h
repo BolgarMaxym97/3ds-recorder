@@ -59,7 +59,7 @@ static const int GROUP_N[GRP_PAGES] = {11, 4, 3, 0, 9, 0, 4, 1};   /* (LED: its 
 static const Rect SET_BACK = {10, 6, 21, 21};
 
 /* the hotkey screen's rows (App.hkStep) */
-enum { HK_STEP_REC, HK_STEP_REPLAY, HK_STEP_SHOT, HK_STEPS };
+enum { HK_STEP_REC, HK_STEP_REPLAY, HK_STEP_SHOT, HK_STEP_TOP, HK_STEP_BOTTOM, HK_STEPS };
 
 /* Help topics: 10 fill the list (y 34-238). With more (the support topic) the rows get a little
    tighter so 10 and a half show: the cut row says there is more below. The list scrolls by pixels. */

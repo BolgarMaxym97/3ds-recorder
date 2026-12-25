@@ -8,7 +8,7 @@ web/i18n.js (TEXT).
                                   exit 1 on a problem
   tools/i18n.py charset <font>    the code points a font needs, one per line: base (Inter: the
                                   Latin and Cyrillic languages, and the language list in every
-                                  language), ja, zhs, zht (that language, with Latin)
+                                  language), ja, zhs, zht, ko (that language, with Latin)
   tools/i18n.py widths <code>     each text's width in pixels next to English's, widest change first
   tools/i18n.py table <code>      English | translation, tab separated (for review)
   tools/i18n.py export <code>     the language's texts alone as JSON {key: text} (app keys, then
@@ -34,7 +34,7 @@ SRC = os.path.join(REPO, "app", "source")
 FONTS = os.path.join(REPO, "app", "romfs", "font")
 
 C_STR = r'"(?:[^"\\]|\\.)*"'
-SCRIPT_FONT = {"SCRIPT_LATIN": "base", "SCRIPT_JA": "ja", "SCRIPT_ZH_HANS": "zhs", "SCRIPT_ZH_HANT": "zht"}
+SCRIPT_FONT = {"SCRIPT_LATIN": "base", "SCRIPT_JA": "ja", "SCRIPT_ZH_HANS": "zhs", "SCRIPT_ZH_HANT": "zht", "SCRIPT_KO": "ko"}
 # drawn by the app itself in every language (literals in app/source/*.c, ui.c): every font has them
 ALWAYS = "".join(chr(c) for c in range(0x20, 0x7F)) + "…·≈—–×↑↓←→№’“”«»„"
 # shown on the language list in each language's own words (the base font, ui_base_font)

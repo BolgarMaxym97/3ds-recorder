@@ -32,7 +32,7 @@ int main(void)
     assert(i18n_lang_from_system(3) == LANG_DE && i18n_lang_from_system(4) == LANG_IT);
     assert(i18n_lang_from_system(5) == LANG_ES && i18n_lang_from_system(9) == LANG_PT);
     assert(i18n_lang_from_system(6) == LANG_ZH_HANS && i18n_lang_from_system(11) == LANG_ZH_HANT);
-    assert(i18n_lang_from_system(7) == LANG_EN && i18n_lang_from_system(8) == LANG_EN); /* Korean, Dutch */
+    assert(i18n_lang_from_system(7) == LANG_KO && i18n_lang_from_system(8) == LANG_EN); /* Korean, Dutch */
     assert(i18n_lang_from_code("zh-hant") == LANG_ZH_HANT);
     assert(i18n_lang_from_system(-1) == LANG_EN && i18n_lang_from_system(99) == LANG_EN);
     for (int s = 0; s < 12; s++) /* each maps to a language that exists */

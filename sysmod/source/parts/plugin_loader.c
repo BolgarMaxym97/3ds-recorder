@@ -175,6 +175,8 @@ static bool SdFileExists(const char *path)
     return true;
 }
 
+static ScreenPick g_orderPick;   /* the last order read: its recording's screens (hotkey_top / _bottom) */
+
 /* user_param.bin: 1 ours (*tidLow, *resume set), 0 none, -1 someone else's */
 static int ReadUserParam(u32 *tidLow, bool *resume)
 {
@@ -190,6 +192,7 @@ static int ReadUserParam(u32 *tidLow, bool *resume)
         *tidLow = buf.p.lowTitleId;
     if (ok && resume)
         *resume = buf.p.config[0] == ORDER_RESUME;
+    g_orderPick = ok && buf.p.config[3] <= PICK_BOTTOM ? (ScreenPick)buf.p.config[3] : PICK_NONE;
     return ok ? 1 : -1;
 }
 
@@ -304,6 +307,7 @@ static bool AfterReboot(void)
     u32 tidLow = 0;
     bool resume = false;
     const int order = ReadUserParam(&tidLow, &resume);
+    const ScreenPick pick = g_orderPick;
     /* started with the console: the game and its plugin come later, AfterPluginUp cleans up
        (EarlyLoader has already taken back an order for a game in the no-plugin list) */
     const bool keep = g_bootStart && mode != 0 && mode < 6 && order > 0;
@@ -329,7 +333,10 @@ static bool AfterReboot(void)
     /* only right after that game's reboot (an old order must not start a recording in another one) */
     resume = resume && order > 0 && mode != 0;
     if (resume)   /* the recording that game's start stopped goes on: nothing to explain in the app */
+    {
         FSUSER_DeleteFile(g_sd, fsMakePath(PATH_ASCII, STOPPED_FS));
+        ScreensPick(pick);
+    }
     return resume;
 }
 
@@ -413,6 +420,7 @@ static void WriteGameOrder(bool wasRecording)
     buf.p.config[0] = wasRecording ? ORDER_RESUME : 0;
     buf.p.config[1] = ORDER_OWNER;   /* MapPluginMemory maps only a plugin started by this order */
     buf.p.config[2] = (u32)g_order.tid;
+    buf.p.config[3] = wasRecording ? (u32)g_pick : PICK_NONE;   /* AfterReboot */
     snprintf(buf.p.path, sizeof(buf.p.path), "%s", LAUNCH_3GX_FS);
     FSUSER_CreateDirectory(g_sd, fsMakePath(PATH_ASCII, "/luma/plugins"), 0);
     /* written whole to a file of ours first, then renamed: a power-off while writing leaves no

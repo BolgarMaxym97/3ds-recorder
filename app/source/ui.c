@@ -91,7 +91,7 @@ static float char_width(void *ctx, uint32_t cp)
     return c->w[slot];
 }
 
-static const char *const SCRIPT_FONT[] = {[SCRIPT_JA] = "ja", [SCRIPT_ZH_HANS] = "zhs", [SCRIPT_ZH_HANT] = "zht"};
+static const char *const SCRIPT_FONT[] = {[SCRIPT_JA] = "ja", [SCRIPT_ZH_HANS] = "zhs", [SCRIPT_ZH_HANT] = "zht", [SCRIPT_KO] = "ko"};
 
 bool ui_set_script(Script s)
 {
@@ -739,6 +739,18 @@ static void stripes(float x, float y, float w, float h, bool vertical, const u32
     }
 }
 
+/* the upper half of a circle (the South Korean flag) */
+static void half_circle(float cx, float cy, float r, u32 color)
+{
+    float px = cx - r, py = cy;
+    for (int i = 1; i <= 12; i++) {
+        const float a = (float)M_PI * (1 + i / 12.0f), x = cx + cosf(a) * r, y = cy + sinf(a) * r;
+        C2D_DrawTriangle(cx, cy, color, px, py, color, x, y, color, UI_DEPTH);
+        px = x;
+        py = y;
+    }
+}
+
 /* A language's flag, 21:13. Chinese has none (whose flag would be a statement): its first letter
    (简 / 繁) on a plain tile instead, from the base font, which has every language's name. */
 void ui_flag_sized(float x, float y, float w, int lang)
@@ -772,6 +784,17 @@ void ui_flag_sized(float x, float y, float w, int lang)
     } else if (!strcmp(code, "ja")) {
         ui_rect(x, y, w, h, COL_WHITE);
         ui_circle(x + w / 2, y + h / 2, h * 0.3f, RGBA(0xBC, 0x00, 0x2D, 0xFF));
+    } else if (!strcmp(code, "ko")) { /* South Korea: the taegeuk; the four trigrams as three bars each */
+        const float cx = x + w / 2, cy = y + h / 2, r = h * 0.27f;
+        const u32 red = RGBA(0xCD, 0x2E, 0x3A, 0xFF), blue = RGBA(0x00, 0x47, 0xA0, 0xFF);
+        ui_rect(x, y, w, h, COL_WHITE);
+        ui_circle(cx, cy, r, blue);
+        half_circle(cx, cy, r, red);
+        ui_circle(cx - r / 2, cy, r / 2, red);
+        ui_circle(cx + r / 2, cy, r / 2, blue);
+        for (int i = 0; i < 4; i++)
+            for (int b = 0; b < 3; b++)
+                ui_rect(x + (i % 2 ? w * 0.78f : w * 0.08f), y + (i / 2 ? h * 0.66f : h * 0.12f) + b * 1.7f * k, w * 0.14f, 0.9f * k, RGBA(0x10, 0x10, 0x10, 0xFF));
     } else if (!strncmp(code, "zh", 2)) {
         char letter[5] = "";
         const char *p = LANGS[lang].name, *q = p;

@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <strings.h>
 
-extern const char *const TEXT_UK[S_COUNT], *const TEXT_DE[S_COUNT], *const TEXT_ES[S_COUNT], *const TEXT_FR[S_COUNT], *const TEXT_IT[S_COUNT], *const TEXT_PT[S_COUNT], *const TEXT_JA[S_COUNT], *const TEXT_ZH_HANS[S_COUNT], *const TEXT_ZH_HANT[S_COUNT];
+extern const char *const TEXT_UK[S_COUNT], *const TEXT_DE[S_COUNT], *const TEXT_ES[S_COUNT], *const TEXT_FR[S_COUNT], *const TEXT_IT[S_COUNT], *const TEXT_PT[S_COUNT], *const TEXT_JA[S_COUNT], *const TEXT_ZH_HANS[S_COUNT], *const TEXT_ZH_HANT[S_COUNT], *const TEXT_KO[S_COUNT];
 
 const LangInfo LANGS[LANG_COUNT] = {
     [LANG_EN] = {"en", "English", NULL, SCRIPT_LATIN},
@@ -16,6 +16,7 @@ const LangInfo LANGS[LANG_COUNT] = {
     [LANG_JA] = {"ja", "日本語", TEXT_JA, SCRIPT_JA},
     [LANG_ZH_HANS] = {"zh-Hans", "简体中文", TEXT_ZH_HANS, SCRIPT_ZH_HANS},
     [LANG_ZH_HANT] = {"zh-Hant", "繁體中文", TEXT_ZH_HANT, SCRIPT_ZH_HANT},
+    [LANG_KO] = {"ko", "한국어", TEXT_KO, SCRIPT_KO},
 };
 
 static const char *const TEXT_EN[S_COUNT] = {
@@ -39,7 +40,7 @@ Lang i18n_lang_from_code(const char *code)
 
 Lang i18n_lang_from_system(int cfgLanguage)
 {
-    static const char *const CODE[12] = {"ja", "en", "fr", "de", "it", "es", "zh-Hans", "", "", "pt", "", "zh-Hant"};
+    static const char *const CODE[12] = {"ja", "en", "fr", "de", "it", "es", "zh-Hans", "ko", "", "pt", "", "zh-Hant"};
     return cfgLanguage >= 0 && cfgLanguage < 12 && CODE[cfgLanguage][0] ? i18n_lang_from_code(CODE[cfgLanguage])
                                                                          : LANG_EN;
 }
@@ -79,7 +80,7 @@ const char *i18n_date(int y, int mo, int d, bool year, char *buf, unsigned cap)
         mo = 1;
     if (g_lang == LANG_EN)
         year ? snprintf(buf, cap, "%s %d, %04d", MON[mo - 1], d, y) : snprintf(buf, cap, "%s %d", MON[mo - 1], d);
-    else if (LANGS[g_lang].script != SCRIPT_LATIN) /* ja, zh: year first */
+    else if (LANGS[g_lang].script != SCRIPT_LATIN) /* ja, zh, ko: year first */
         year ? snprintf(buf, cap, "%04d/%02d/%02d", y, mo, d) : snprintf(buf, cap, "%02d/%02d", mo, d);
     else if (!strcasecmp(code, "uk") || !strcasecmp(code, "de")) /* de writes "03.11." without a year */
         year ? snprintf(buf, cap, "%02d.%02d.%04d", d, mo, y)

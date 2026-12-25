@@ -119,6 +119,8 @@ static bool PanelFresh(void)
    up to 7 s on some cards (Old 3DS: 23 frames a minute lost to a full ring, 5 in 2.1.0; field logs
    2026-12-23). */
 static bool g_prepGame;            /* this worker is that one (main loop; set before the thread starts) */
+static bool g_prepPanel;           /* ... begun with the app's panel on the screen: goes on only while it is */
+static bool g_prepCancel;          /* Cancel pressed there: not begun again in this visit */
 static bool g_prepMore;            /* it was stopped before the file had its size (read after the join) */
 static u32  g_irPid;               /* (inputs.c) the application that runs, 0: none */
 static bool g_appletUp;            /* (boost_watch.c) */
@@ -136,6 +138,15 @@ static Handle TakeLeftFile(u64 *size);
 static Handle TakeReserve(Handle prepared, u64 *bytes, const char **how, u32 title);
 static bool AppOnScreen(void);
 static u32 AptActiveApplet(void);
+
+/* What a step of PrepGameMain waits for. In a game: the card's quiet time. On the app's panel the
+   beat of the panel itself, as PrepMain: the app is a program too, and its own start would hold the
+   file for 45 s, longer than most visits (field logs 2026-12-24: 20% of Old 3DS recordings had a big
+   file ready, 84% in 2.1.0). */
+static bool PrepHold(void)
+{
+    return g_prepPanel ? !PanelFresh() : CardQuiet();
+}
 
 /* Goes on with the file already there (a spare, one left from before, one stopped earlier). Stops
    after the step under way when HOME is pressed, an applet comes, a program starts or ends, the lid
@@ -166,7 +177,7 @@ static void PrepGameMain(void *arg)
         const bool sized = !g_prepStop;
         if (sized)
             g_prepSize = (u64)prep_target_mb(SdFreeMb(), from, g_prepKeepMb, g_prepCapMb) * MB;
-        while (g_prepReached < g_prepSize && !g_prepStop && !CardQuiet())
+        while (g_prepReached < g_prepSize && !g_prepStop && !PrepHold())
         {
             /* (written by this thread alone until it is joined) */
             if (g_recording ? g_prepSpentMs >= PREP_BUDGET_REPLAY_MS && g_prepReached >= PREP_LEAST
@@ -193,6 +204,8 @@ static void PrepGameMain(void *arg)
                 break;
             }
             g_prepReached = next;
+            if (g_prepPanel)
+                g_shared.prepMb = (u32)(next / MB);
             g_prepSpentMs += st.ms - before;
             /* the game's own reads get the card for at least as long as the step took */
             for (u32 rest = st.ms - before + 50u, i = 0; i < rest && i < 2000u && !g_prepStop; i += 50u)
@@ -546,10 +559,18 @@ static void PrepareNextNow(void)
 static Handle TakePrepared(void);
 
 #if REC_OLD30 == 2
-/* From the main loop, a game in front: starts PrepGameMain. The card's free space and the file work
+/* The worker is gone (joined) or never came. */
+static void PrepGameEnd(void)
+{
+    if (g_prepPanel)
+        g_shared.prepState = !g_prepFile ? PREP_IDLE : g_prepReached < g_prepSize ? PREP_PARTIAL : PREP_READY;
+    g_prepGame = g_prepPanel = false;
+}
+
+/* From the main loop, a game in front or the app's panel: starts PrepGameMain. The card's free space and the file work
    are the worker's (the first free-space query can take long, and the replay buffer may be capturing);
    only a spare's rename is done here, never while anything records. */
-static void PrepareNextGame(void)
+static void PrepareNextGame(bool panel)
 {
     if (g_prepThread || !g_sd || g_shutdownSeen || g_powerOffQuiet || g_lidShut)
         return;
@@ -578,9 +599,15 @@ static void PrepareNextGame(void)
     g_prepDone = false;
     g_prepStop = false;
     g_prepGame = true;
+    g_prepPanel = panel;
+    if (panel)   /* the app shows it, and leaves the card to it (its MP4s wait) */
+    {
+        g_shared.prepMb = (u32)(g_prepReached / MB);
+        g_shared.prepState = PREP_WORKING;
+    }
     g_prepThread = threadCreate(PrepGameMain, NULL, 8 * KB, 0x3F, 1, false);
     if (!g_prepThread)
-        g_prepGame = false;
+        PrepGameEnd();
 }
 
 /* The replay buffer's own files come first: their maker waits for this worker (ReplayPrepare). */
@@ -603,7 +630,28 @@ static bool GameInFront(void)
 }
 #endif
 
-/* From the main loop: the file asked for, once no program has started for a while. */
+#if REC_OLD30 == 2
+/* The app's panel has been on the screen for a moment: long enough for PanelAuto to have begun its
+   spares (3 s), and not a visit that only passes by. */
+static bool PanelSettled(void)
+{
+    static u64 since;
+    if (!PanelFresh() || !AppOnScreen() || g_inPlg || g_powerOffQuiet || g_lidShut)
+    {
+        since = 0;
+        g_prepCancel = false;
+        return false;
+    }
+    if (g_prepCancel)
+        return false;
+    if (!since)
+        since = Ticks();
+    return Ticks() - since >= 4ull * SYSCLOCK_ARM11;
+}
+#endif
+
+/* From the main loop: the file asked for, once no program has started for a while (or on the app's
+   panel). Never in HOME Menu. */
 static void PrepareNextTick(void)
 {
 #if REC_OLD30 == 2
@@ -613,7 +661,8 @@ static void PrepareNextTick(void)
             return;   /* the panel's (PanelJob) */
         if (!g_prepDone)
         {
-            if (g_appletUp || AppOnScreen() || ReplayFilesFirst())
+            if (g_prepPanel ? !PanelFresh() || ReplayFilesFirst()
+                            : g_appletUp || AppOnScreen() || ReplayFilesFirst())
                 g_prepStop = true;
             return;
         }
@@ -622,8 +671,11 @@ static void PrepareNextTick(void)
         g_prepWanted = g_prepMore;
         return;
     }
+    const bool panel = PanelSettled();
+#else
+    const bool panel = false;
 #endif
-    if (g_recoveryPending || !g_prepWanted || Ticks() < g_nextAfter || CardQuiet())
+    if (g_recoveryPending || !g_prepWanted || Ticks() < g_nextAfter || (!panel && CardQuiet()))
         return;
     /* the light profile's ring (768 KB) cannot wait out the card: 1 GB grown under the replay
        buffer dropped 201 frames of 868 (Ultra Moon, O3DS, 2026-11-29). Its recordings do not use
@@ -636,10 +688,10 @@ static void PrepareNextTick(void)
     if (g_recording && !g_replay)
         return;
 #if REC_OLD30 == 2
-    if (g_rpThread || ReplayFilesFirst() || !GameInFront())
+    if (g_rpThread || ReplayFilesFirst() || (!panel && !GameInFront()))
         return;
     g_prepWanted = false;
-    PrepareNextGame();
+    PrepareNextGame(panel);
 #else
     g_prepWanted = false;
     PrepareNextNow();
@@ -675,7 +727,7 @@ static Handle TakePrepared(void)
         threadFree(g_prepThread);
         g_prepThread = NULL;
 #if REC_OLD30 == 2
-        g_prepGame = false;
+        PrepGameEnd();
 #endif
     }
     const Handle h = g_prepFile;

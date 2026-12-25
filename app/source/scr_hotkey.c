@@ -96,10 +96,13 @@ void open_hotkey(App *a, int step)
     go(a, SCR_HOTKEY, 0);
 }
 
-/* The hotkey screen's three hotkeys (HK_STEP_*): recording, replay, screenshot (2.1). They rank
-   in that order: one may not hold a higher one's buttons (hk_step_problem); a lower one in the way
-   of a new higher one moves aside to its next default (hotkey_next). */
-static const char *const HK_CFG_KEY[HK_STEPS] = {"hotkey", "replay_hotkey", "screenshot_hotkey"};
+/* The hotkey screen's hotkeys (HK_STEP_*): recording, replay, screenshot (2.1), and a recording of
+   the top or the bottom screen alone (2.3, not set at first). The first three rank in that order: one
+   may not hold a higher one's buttons (hk_step_problem); a lower one in the way of a new higher one
+   moves aside to its next default (hotkey_next). The last two may not clash with any other, and are
+   switched off when another takes their buttons. */
+static const char *const HK_CFG_KEY[HK_STEPS] = {"hotkey", "replay_hotkey", "screenshot_hotkey", "hotkey_top", "hotkey_bottom"};
+#define HK_ONE_SCREEN(step) ((step) >= HK_STEP_TOP)
 
 /* each hotkey's look: its colour, background, icon, chip style, title */
 static const struct {
@@ -111,22 +114,36 @@ static const struct {
     {COL_REC, COL_REC_BG, COL_ERR, ICON_REC, BTN_REC, S_HK_REC_TITLE},
     {COL_REPLAY, COL_REPLAY_BG, COL_REPLAY_SOFT, ICON_REPLAY, BTN_REPLAY, S_HK_CLIP_TITLE},
     {COL_SHOT, COL_SHOT_BG, COL_SHOT_SOFT, ICON_CAMERA, BTN_SHOT, S_HK_SHOT_TITLE},
+    {COL_REC, COL_REC_BG, COL_ERR, ICON_REC, BTN_REC, S_HK_TOP_TITLE},
+    {COL_REC, COL_REC_BG, COL_ERR, ICON_REC, BTN_REC, S_HK_BOTTOM_TITLE},
 };
 
 static u32 hk_of(const App *a, int step)
 {
-    return hk_mask(step == HK_STEP_REC ? a->cfg.hotkey : step == HK_STEP_REPLAY ? a->cfg.replayHotkey : a->cfg.shotHotkey);
+    switch (step) {
+    case HK_STEP_REC: return hk_mask(a->cfg.hotkey);
+    case HK_STEP_REPLAY: return hk_mask(a->cfg.replayHotkey);
+    case HK_STEP_SHOT: return hk_mask(a->cfg.shotHotkey);
+    case HK_STEP_TOP: return hk_mask(a->cfg.topHotkey);
+    default: return hk_mask(a->cfg.bottomHotkey);
+    }
 }
 
 static HkProblem hk_step_problem(const App *a, u32 m)
 {
-    const u32 higher[2] = {hk_of(a, HK_STEP_REC), hk_of(a, HK_STEP_REPLAY)};
-    return hk_check_all(m, higher, a->hkStep < 2 ? a->hkStep : 2);
+    u32 others[HK_STEPS];
+    int n = 0;
+    for (int k = 0; k < HK_STEPS; k++)
+        if (HK_ONE_SCREEN(a->hkStep) ? k != a->hkStep : k < a->hkStep)
+            others[n++] = hk_of(a, k);
+    return hk_check_all(m, others, n);
 }
 
 /* the default a hotkey goes back to (Reset), clear of the others */
 static u32 hk_step_default(const App *a, int step)
 {
+    if (HK_ONE_SCREEN(step))
+        return 0;   /* not set */
     if (step == HK_STEP_REC)
         return hk_mask(HK_DEFAULT);
     if (step == HK_STEP_REPLAY)
@@ -136,7 +153,7 @@ static u32 hk_step_default(const App *a, int step)
 
 static void hotkey_set(App *a, u32 m, bool tell)
 {
-    static const Str SAVED[HK_STEPS] = {S_HK_SAVED, S_HK_SAVED2, S_HK_SAVED3};
+    static const Str SAVED[HK_STEPS] = {S_HK_SAVED, S_HK_SAVED2, S_HK_SAVED3, S_HK_SAVED, S_HK_SAVED};
     char cfg[48], label[64], msg[160];
     hk_text(m, cfg, sizeof(cfg));
     hk_label(m, label, sizeof(label));
@@ -146,7 +163,9 @@ static void hotkey_set(App *a, u32 m, bool tell)
         say(a, msg);
         return;
     }
-    if (tell) {
+    if (tell && !m)
+        say(a, T(S_HK_CLEARED));
+    else if (tell) {
         snprintf(msg, sizeof(msg), T(SAVED[a->hkStep]), label);
         say(a, msg);
     }
@@ -166,6 +185,20 @@ static void hotkey_next(App *a)
         a->hkStep = HK_STEP_SHOT;
         hotkey_set(a, hk_step_default(a, HK_STEP_SHOT), true);
     }
+    for (int k = HK_STEP_TOP; k < HK_STEPS; k++) {
+        const u32 m = hk_of(a, k);
+        bool clash = false;
+        for (int o = 0; o < k; o++)
+            clash |= hk_overlap(m, hk_of(a, o));
+        if (clash) {
+            char label[64], msg[256];
+            hk_label(m, label, sizeof(label));
+            a->hkStep = k;
+            hotkey_set(a, 0, false);
+            snprintf(msg, sizeof(msg), T(S_HK_CLASH_OFF), label);
+            say(a, msg);
+        }
+    }
     a->hkStep = step;
     a->hkCapture = a->hkReview = false;
     a->hkHeld = a->hkCand = 0;
@@ -182,7 +215,9 @@ static void hotkey_leave(App *a)
         open_group_at(a, GRP_RECORDING, ROW_HOTKEY);
 }
 
-static Rect hk_row(int k) { return (Rect){12, 26 + k * 30.0f, 296, 27}; }
+/* choosing: all of them; setting one: that one alone, the rules under it */
+static Rect hk_row(int k) { return (Rect){12, 26 + k * 32.0f, 296, 29}; }
+static const Rect HK_ROW_SET = {12, 26, 296, 29};
 
 void hotkey_listen(App *a, int step)
 {
@@ -209,8 +244,8 @@ void update_hotkey(App *a, const Input *in)
         return;
 #endif
     const u32 held = in->held & hk_allowed(g_zlzr);
-    for (int k = 0; k < HK_STEPS; k++)
-        if (hit(hk_row(k), in) && (!a->hkCapture || k != a->hkStep)) {
+    for (int k = 0; k < HK_STEPS && !a->hkCapture; k++)
+        if (hit(hk_row(k), in)) {
             hotkey_listen(a, k);
             return;
         }
@@ -425,10 +460,12 @@ void draw_hotkey_bottom(App *a)
         ui_text_fit(zx, z.y + 4, z.x + z.w - zx - 4, 8, FONT_BOLD, COL_SOFT, T(S_HK_ZLZR_PRESET));
     } else
         ui_text_right(308, 10, 8, FONT_BOLD, COL_DIM, a->new3ds ? "New 3DS" : "Old 3DS");
-    /* the three hotkeys; the one being set in a frame, with what it is doing */
+    /* the hotkeys; the one being set alone, in a frame, with what it is doing */
     for (int k = 0; k < HK_STEPS; k++) {
         const bool active = k == a->hkStep;
-        const Rect r = hk_row(k);
+        if (cap && !active)
+            continue;
+        const Rect r = cap ? HK_ROW_SET : hk_row(k);
         const float my = r.y + r.h / 2;
         ui_card(r.x, r.y, r.w, r.h, 8, active && cap ? HK_LOOK[k].bg : COL_SURFACE);
         ui_rrect(r.x + 7, my - 9, 18, 18, 5, HK_LOOK[k].bg);
@@ -437,7 +474,10 @@ void draw_hotkey_bottom(App *a)
         const char *title = T(HK_LOOK[k].title);
         if (active && cap) {
             char sub[96], was[48];
-            hk_label(now, was, sizeof(was));
+            if (now)
+                hk_label(now, was, sizeof(was));
+            else
+                snprintf(was, sizeof(was), "%s", T(S_HK_NOT_SET));
             if (!review)
                 snprintf(sub, sizeof(sub), "%s", T(S_HK_LISTENING));
             else if (problem != HK_OK)
@@ -451,7 +491,10 @@ void draw_hotkey_bottom(App *a)
             focus_ring(r, 8);
         } else {
             ui_text_fit(r.x + 32, my - 6, 170, 9, FONT_BOLD, k == HK_STEP_SHOT && !a->cfg.shots ? COL_MUTED : COL_TEXT, title);
-            hk_chips(r.x + r.w - 8 - hk_chips_width(now), my - 7, now, COL_MUTED);
+            if (now)
+                hk_chips(r.x + r.w - 8 - hk_chips_width(now), my - 7, now, COL_MUTED);
+            else
+                ui_text_right(r.x + r.w - 10, my - 5.5f, 8.5f, FONT_REG, COL_DIM, T(S_HK_NOT_SET));
             if (active)
                 focus_ring(r, 8);
         }
@@ -459,11 +502,13 @@ void draw_hotkey_bottom(App *a)
     /* the rules, the one this combination breaks lit */
     const int hitLine = !review ? -1 : problem == HK_ERR_LR ? 0 : problem == HK_ERR_ROSALINA ? 1
                         : problem == HK_ERR_FACE || problem == HK_ERR_OTHER ? 2 : -1;
-    ui_rrect(12, 117, 296, 71, 8, COL_SURFACE);
-    ui_icon(ICON_BLOCK, 23, 125, 10, COL_SOFT);
-    ui_text(32, 119, 8, FONT_BOLD, COL_SOFT, T(S_HK_NOT_ALLOWED));
-    for (int i = 0; i < 3; i++) {
-        const float ly = 133 + i * 17.5f;
+    if (cap) {
+        ui_rrect(12, 64, 296, 78, 8, COL_SURFACE);
+        ui_icon(ICON_BLOCK, 23, 74, 10, COL_SOFT);
+        ui_text(32, 68, 8, FONT_BOLD, COL_SOFT, T(S_HK_NOT_ALLOWED));
+    }
+    for (int i = 0; cap && i < 3; i++) {
+        const float ly = 84 + i * 18.5f;
         if (i == hitLine)
             ui_rrect(16, ly - 1, 288, 16, 4, COL_WARN_BG);
         float x = 21;
@@ -476,9 +521,9 @@ void draw_hotkey_bottom(App *a)
             x += ui_btn(x, ly, "START", BTN_NORMAL);
         ui_text_fit(x + 5, ly + 1.5f, 300 - x - 5, 8.5f, FONT_REG, c, T(i == 0 ? S_HK_RULE_LR : i == 1 ? S_HK_RULE_ROSA : S_HK_RULE_MORE));
     }
-    ui_text_fit(12, 189, 296, 8, FONT_REG, COL_MUTED,
+    ui_text_fit(12, cap ? 146 : 187, 296, 8, FONT_REG, COL_MUTED,
                 T(!cap ? S_HK_KEYS_BROWSE : !review ? S_HK_KEYS_CAPTURE : problem == HK_OK ? S_HK_KEYS_REVIEW : S_HK_KEYS_RETRY));
-    button(HK_BTN[0], T(S_RESET), 0, false);
+    button(HK_BTN[0], T(HK_ONE_SCREEN(a->hkStep) ? S_HK_CLEAR : S_RESET), 0, false);
     if (!cap) {
         button(HK_BTN[1], T(S_BACK), 0, false);
         button(HK_BTN[2], T(S_HK_CHANGE), 1, false);

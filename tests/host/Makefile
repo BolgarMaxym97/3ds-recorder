@@ -89,7 +89,7 @@ test_update: test_update.c ../../app/source/update_core.c ../../app/source/updat
 test_support: test_support.c ../../app/source/support_core.c ../../app/source/support_core.h
 	$(CC) $(CFLAGS) -I../../app/source -o $@ test_support.c ../../app/source/support_core.c
 
-test_hotkey: test_hotkey.c ../../sysmod/source/ir_watch.h ../../app/source/hotkey_core.c ../../app/source/hotkey_core.h
+test_hotkey: test_hotkey.c ../../sysmod/source/ir_watch.h ../../sysmod/source/screen_keys.h ../../app/source/hotkey_core.c ../../app/source/hotkey_core.h
 	$(CC) $(CFLAGS) -I../../app/source -o $@ test_hotkey.c ../../app/source/hotkey_core.c
 
 test_ledcfg: test_ledcfg.c ../../codec/include/ledcfg.h

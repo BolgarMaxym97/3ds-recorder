@@ -632,7 +632,9 @@ void draw_settings_top(App *a)
         snprintf(note, sizeof(note), "%s", T(S_SDTEST_NOTE));
     else if (row == ROW_UPDATES)
         snprintf(note, sizeof(note), "%s", T(S_UPD_NOTE));
-    else if (row == ROW_HOTKEY || row == ROW_REPLAY_HOTKEY)
+    else if (row == ROW_HOTKEY)
+        snprintf(note, sizeof(note), "%s\n%s", T(S_HK_RULES), T(S_HK_SCREENS_NOTE));
+    else if (row == ROW_REPLAY_HOTKEY)
         snprintf(note, sizeof(note), "%s", T(S_HK_RULES));
     else if (row == ROW_REPLAY)
         snprintf(note, sizeof(note), "%s", T(S_REPLAY_NOTE));

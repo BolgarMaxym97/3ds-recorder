@@ -17,6 +17,7 @@ static struct { u32 panelMs, prepState, prepMb; } g_shared;
 static struct { bool replay; } g_cfg;
 static bool g_recording,g_prepThread,g_prepDone,g_prepStop,g_recoveryPending,g_sd=true;
 static bool g_preFile,g_prepFile,g_rpThread,g_lidShut,g_shutdownSeen,g_powerOffQuiet;
+static bool g_prepGame,g_prepPanel,g_prepCancel;
 static bool g_homeLogHold,g_logHold,g_writerBusy;
 static u64 g_prepReached,g_prepSize=512*MB,host,clockMs=100;
 static u32 g_growSteps,logs,flushes,starts,joins,checks,quiet;
@@ -54,6 +55,13 @@ int main(void)
     }
     PanelJob(false,false);PanelJob(true,true);
     assert(!checks && !starts);
+    /* the next recording's file made on the panel: PrepareNextTick's worker, only told to stop here */
+    g_prepGame=g_prepPanel=g_prepThread=true;g_shared.prepState=PREP_WORKING;
+    PanelJob(false,false);assert(!g_prepStop && !g_prepCancel && g_prepThread);
+    g_cfg.replay=true;PanelJob(false,false);assert(!g_prepStop);g_cfg.replay=false;
+    PanelJob(false,true);assert(g_prepStop && !g_prepCancel);g_prepStop=false;
+    PanelJob(true,false);assert(g_prepStop && g_prepCancel && !joins && !checks);
+    g_prepGame=g_prepPanel=g_prepThread=g_prepStop=g_prepCancel=false;g_shared.prepState=PREP_IDLE;
     host=512*MB;
     PanelJob(true,false);
     assert(logs==1);logs=0;

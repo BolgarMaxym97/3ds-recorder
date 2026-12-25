@@ -6,6 +6,13 @@ static u32 g_homeCause, g_homeSteps;
 
 static void PanelJob(bool request, bool blocked)
 {
+    if (g_prepGame && g_prepPanel) {   /* PrepareNextTick's: it takes the worker back itself */
+        if (request)
+            g_prepCancel = true;
+        if (request || blocked || !PanelFresh() || g_recording)
+            g_prepStop = true;
+        return;
+    }
     if (g_shared.prepState == PREP_WORKING) {
         if (g_prepThread && !g_prepDone) {
             if (request || blocked || !PanelFresh() || g_cfg.replay || g_recording)

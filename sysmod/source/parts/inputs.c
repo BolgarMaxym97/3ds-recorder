@@ -213,7 +213,7 @@ static void IrrstOpen(void)
         IrrstClose();
 }
 
-static bool IrrstWanted(void) { return ((g_cfg.hotkey | g_cfg.saveKey | (g_cfg.shots ? g_cfg.shotKey : 0)) & (KEY_ZL | KEY_ZR)) != 0; }
+static bool IrrstWanted(void) { return ((g_cfg.hotkey | g_cfg.topKey | g_cfg.bottomKey | g_cfg.saveKey | (g_cfg.shots ? g_cfg.shotKey : 0)) & (KEY_ZL | KEY_ZR)) != 0; }
 
 /* Each main-loop turn: open while a hotkey has ZL / ZR; closed again when none has any more (the
    settings changed), and may open again later. */

@@ -154,17 +154,23 @@ static void read_info(GalItem *it)
 }
 
 /* Finds the first keyframe of the screens in `want` (bit 0 top, bit 1 bottom), decodes each into
-   `frame` (column-major) and hands it to `got`. Returns the screens found. */
+   `frame` (400 x 240, column-major) and hands it to `got`. Returns the screens found. Looks only for
+   screens the file has: the other one of a one-screen recording sent it through all of SCAN_LIMIT, a
+   small read a record, and next to a join each waits for the card (the gallery did not close for 57 s,
+   O3DS 2026-12-25). The gallery's own thread stops when the gallery closes. */
 static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int screen, const u16 *frame, void *ctx),
                      void *ctx)
 {
     RecFile f;
     if (!recfile_open(&f, name))
         return 0;
+    const u32 mode = f.clip.fh.mode;
+    want &= mode == R3D_MODE_FULL_BOTH ? 3 : mode == R3D_MODE_FULL_BOTTOM ? 2 : 1;
+    const bool ours = frame == g_frame;
     int found = 0;
     u8 *payload = NULL;
     u64 off = sizeof(R3dFileHeader);
-    while (found != want && off < SCAN_LIMIT) {
+    while (found != want && off < SCAN_LIMIT && !(ours && g_quit)) {
         R3dRecHeader h;
         if (!rec_at(&f, off, &h, sizeof(h)))
             break;
@@ -206,6 +212,8 @@ static int scan_keys(const char *name, int want, u16 *frame, void (*got)(int scr
                     bad = codec_xrle_decode(payload, h.len, frame, words, 1);
             }
             if (!bad) {
+                if (sc == 1)   /* what the buffer held to the right of the narrower screen */
+                    memset(frame + words, 0, (400 * 240 - words) * 2);
                 got((int)sc, frame, ctx);
                 found |= 1 << sc;
             }
@@ -697,11 +705,11 @@ static bool do_next_item(void)
     u16 *thumb = malloc(GAL_THUMB_W * GAL_THUMB_H * 2);
     const int shotWant = copy.parts & 1 ? 1 : 2;   /* a screenshot: its top screen, else its bottom one */
     const int got = !thumb ? 0 : gal_is_shot(&copy) ? scan_shot(&copy, shotWant, g_frame, got_thumb, thumb) != 0
-                                                      : scan_keys(name, 1, g_frame, got_thumb, thumb);
+                                                      : scan_keys(name, copy.bottomOnly ? 2 : 1, g_frame, got_thumb, thumb);
     LightLock_Lock(&g_lock);
     GalItem *it = find(name);
     if (it) {
-        if (got & 1) {
+        if (got) {
             it->thumb = thumb;
             thumb = NULL;
         } else

@@ -194,14 +194,16 @@ void draw_help_top(App *a)
     }
     /* the hotkeys as they are set now: "how to record" the recording one (twice), Replay its clip
        one, Screenshots theirs, "Hotkeys and limits" all three (recording, clip, screenshot) */
-    char rec[48], clip[48], shot[48], body[2048];
+    char rec[48], clip[48], shot[48], body[2560];
     hk_label(hk_mask(a->cfg.hotkey), rec, sizeof(rec));
     hk_label(hk_mask(a->cfg.replayHotkey), clip, sizeof(clip));
     hk_label(hk_mask(a->cfg.shotHotkey), shot, sizeof(shot));
     const Str topic = HELP_BODY[a->helpTopic];
-    if (topic == S_H5_BODY)
-        snprintf(body, sizeof(body), T(topic), rec, clip, shot);
-    else {
+    if (topic == S_H5_BODY) {
+        const int n = snprintf(body, sizeof(body), T(topic), rec, clip, shot);
+        if (n > 0 && n < (int)sizeof(body))
+            snprintf(body + n, sizeof(body) - (size_t)n, "\n%s", T(S_HK_SCREENS_NOTE));
+    } else {
         const char *hk = topic == S_H8_BODY ? clip : topic == S_H12_BODY ? shot : rec;
         snprintf(body, sizeof(body), T(topic), hk, hk);
     }

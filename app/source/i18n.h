@@ -251,7 +251,7 @@
     X(S_SETTINGS_NOTE, "Frame rate, screens, sound and LED apply from the next recording, the hotkeys right away. One file holds up to 4 GB, about %u min.") \
     X(S_HK_SCREEN, "1 of 2 · Start and stop a recording") \
     X(S_HK_SCREEN2, "2 of 2 · Save a Replay clip") \
-    X(S_HK_ERR_OTHER, "It shares all its buttons with the recording hotkey: both would fire.") \
+    X(S_HK_ERR_OTHER, "It shares all its buttons with another hotkey: both would fire.") \
     X(S_HK_KEEP, "Keep") \
     X(S_HK_SAVED2, "Replay hotkey saved: %s. It works right away.") \
     X(S_HK_HOLD_TITLE, "Hold the new combination") \
@@ -436,6 +436,13 @@
     X(S_SHOTS, "Screenshots") \
     X(S_HK_SHOT_TITLE, "Take a screenshot") \
     X(S_HK_SHOT_ROW, "Take a screenshot") \
+    X(S_HK_TOP_TITLE, "Record the top screen only") \
+    X(S_HK_BOTTOM_TITLE, "Record the bottom screen only") \
+    X(S_HK_NOT_SET, "Not set") \
+    X(S_HK_CLEAR, "Clear") \
+    X(S_HK_CLEARED, "Hotkey cleared.") \
+    X(S_HK_CLASH_OFF, "The hotkey %s for one screen is off now: it shares its buttons with another hotkey.") \
+    X(S_HK_SCREENS_NOTE, "Two more hotkeys (Hotkeys page, not set at first) record only the top or only the bottom screen, whatever Screens says. Any of the three stops a recording.") \
     X(S_HK_SAVED3, "Screenshot hotkey saved: %s. It works right away.") \
     X(S_TILE_SHOTS_OFF, "Turn on for screenshots: %s") \
     X(S_MSG_SHOTS_ON, "Screenshots are on: press %s in a game or HOME. The LED glows violet; the picture is in the Gallery.") \
@@ -499,11 +506,11 @@ typedef enum {
    LANGS (i18n.c), its table in lang/<code>.c, a flag in ui_flag_sized, a TEXT table in web/app.js,
    then tools/i18n-check.mjs. */
 typedef enum {
-    LANG_EN, LANG_UK, LANG_DE, LANG_ES, LANG_FR, LANG_IT, LANG_PT, LANG_JA, LANG_ZH_HANS, LANG_ZH_HANT, LANG_COUNT
+    LANG_EN, LANG_UK, LANG_DE, LANG_ES, LANG_FR, LANG_IT, LANG_PT, LANG_JA, LANG_ZH_HANS, LANG_ZH_HANT, LANG_KO, LANG_COUNT
 } Lang;
 
 /* the font a language's text needs (ui.c loads it) */
-typedef enum { SCRIPT_LATIN, SCRIPT_JA, SCRIPT_ZH_HANS, SCRIPT_ZH_HANT } Script;
+typedef enum { SCRIPT_LATIN, SCRIPT_JA, SCRIPT_ZH_HANS, SCRIPT_ZH_HANT, SCRIPT_KO } Script;
 
 typedef struct {
     const char *code;          /* config.ini lang=, the phone page's lang */

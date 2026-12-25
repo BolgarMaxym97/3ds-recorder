@@ -88,6 +88,7 @@ void config_load(Config *c)
     snprintf(c->shotHotkey, sizeof(c->shotHotkey), "Y+SELECT");       /* the module's default too */
     c->shotScreens = SCREENS_BOTH;
     c->shotHotkeySet = false;
+    c->topHotkey[0] = c->bottomHotkey[0] = 0;
     c->galDays = true;
     static char buf[MAX_FILE];
     bool ledSet[LED_EV_COUNT] = {false};
@@ -151,6 +152,10 @@ void config_load(Config *c)
             snprintf(c->shotHotkey, sizeof(c->shotHotkey), "%s", v);
             c->shotHotkeySet = true;
         }
+        else if (strcasecmp(line, "hotkey_top") == 0)
+            snprintf(c->topHotkey, sizeof(c->topHotkey), "%s", v);
+        else if (strcasecmp(line, "hotkey_bottom") == 0)
+            snprintf(c->bottomHotkey, sizeof(c->bottomHotkey), "%s", v);
         else if (strcasecmp(line, "screenshot_screens") == 0)
             c->shotScreens = strcasecmp(v, "top") == 0      ? SCREENS_TOP
                              : strcasecmp(v, "bottom") == 0 ? SCREENS_BOTTOM

@@ -37,7 +37,7 @@ static const struct { const char *name; UpdPhase phase; UpdCheck check; UpdError
 enum {
     TS_LANG_FIRST, TS_GUIDE, TS_PANEL = TS_GUIDE + GUIDE_PAGES, TS_PANEL_REPLAY, TS_PANEL_READY, TS_PANEL_REC, TS_FIRSTRUN, TS_FIRSTRUN_LUMA, TS_SETTINGS, TS_GROUP,
     TS_LANG = TS_GROUP + TOUR_ROWS, TS_HELP, TS_HOTKEY = TS_HELP + HELP_TOPICS + 1, TS_HOTKEY2, TS_HK_HOLD, TS_HK_BAD, TS_HK_OK, TS_GALLERY, TS_GAL_SAVING, TS_GAL_JOINING, TS_GAL_DELETE, TS_GAL_MARKS, TS_GAL_DELETE_N,
-    TS_PLAYER, TS_PHONE, TS_GAL_SHOTS, TS_GAL_FLAT, TS_SHOT_VIEW, TS_SHOT_LUMA, TS_PHONE_SHOT, TS_HOTKEY3, TS_LED, TS_LED_EV,
+    TS_PLAYER, TS_PHONE, TS_GAL_SHOTS, TS_GAL_FLAT, TS_SHOT_VIEW, TS_SHOT_LUMA, TS_PHONE_SHOT, TS_HOTKEY3, TS_HOTKEY4, TS_HOTKEY5, TS_LED, TS_LED_EV,
     TS_LED_SHOT, TS_SDTEST, TS_UPDATE = TS_SDTEST + TS_SDT_N, TS_UNINSTALL = TS_UPDATE + TS_UPD_N, TS_UNINSTALLED, TS_UN_PARTIAL, TS_MSG,
     TS_PER_LANG = TS_MSG + TOUR_N_MSG
 };
@@ -229,6 +229,16 @@ int app_tour(App *a, int lang, int step, char *name, size_t cap)
         a->cfg.galDays = true;
         open_hotkey(a, HK_STEP_SHOT);
         snprintf(name, cap, "hotkey-3");
+    } else if (step == TS_HOTKEY4 || step == TS_HOTKEY5) {   /* one screen alone: set, being set (a clash) */
+        snprintf(a->cfg.topHotkey, sizeof(a->cfg.topHotkey), "L+SELECT+UP");
+        open_hotkey(a, HK_STEP_TOP);
+        if (step == TS_HOTKEY5) {
+            hotkey_listen(a, HK_STEP_BOTTOM);
+            g_tourFreeze = true;
+            a->hkReview = true;
+            a->hkCand = HK_L | HK_SELECT | HK_UP;
+        }
+        snprintf(name, cap, step == TS_HOTKEY4 ? "hotkey-4" : "hotkey-5");
     } else if (step == TS_LED || step == TS_LED_EV || step == TS_LED_SHOT) {   /* LED Studio: Recording, Saved, Screenshot */
         if (a->screen == SCR_PHONE)
             close_phone(a);
