@@ -8,7 +8,8 @@
 //   node scripts/update-manifest.mjs sign <version> <3ds-recorder.cia> <3ds-recorder.3dsx> <notes dir>
 //       [--key <file>] [--out <dir>]
 //       checks the notes (tools/i18n.py notes: <dir>/<lang>.txt, one point a line), then writes
-//       <out>/latest.txt and <out>/latest.sig.txt (default out: update/). Then deploy the Worker.
+//       <out>/latest.txt and <out>/latest.sig.txt (default out: update/), and copies the two files to
+//       <out>/files/<version>/ (the Worker's own copy, for when GitHub refuses). Then deploy the Worker.
 //
 // The manifest:
 //   version=1.7.0
@@ -17,7 +18,7 @@
 //   notes.<lang>=<line>|<line>...
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,6 +91,12 @@ function signRelease() {
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, "latest.txt"), manifest);
   writeFileSync(join(out, "latest.sig.txt"), sig.toString("hex") + "\n");
+  const files = join(out, "files");
+  mkdirSync(files, { recursive: true });
+  for (const f of readdirSync(files).filter((f) => /^\d+\.\d+\.\d+$/.test(f))) rmSync(join(files, f), { recursive: true });
+  mkdirSync(join(files, version));
+  copyFileSync(cia, join(files, version, "3ds-recorder.cia"));
+  copyFileSync(x3dsx, join(files, version, "3ds-recorder.3dsx"));
   console.log(manifest + `Signed with the key ${publicHex(jwk).slice(0, 16)}… → ${out}/latest.txt, latest.sig.txt`);
 }
 

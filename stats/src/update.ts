@@ -33,13 +33,14 @@ export interface UpstreamError {
   ext: string;
   range: boolean;
   status1: number; // the first answer; 0: no answer (a network error)
-  status2: number; // the retry's answer, as above
+  status2: number; // the answer after it: the Worker's own copy's or the retry's, as above
 }
 
 export interface FileOptions {
   releases?: string;
   retryDelayMs?: number; // before the one retry
   record?: (e: UpstreamError) => void;
+  own?: Fetcher; // the release's files deployed with the Worker (ownFile)
 }
 
 const RETRY_DELAY_MS = 500;
@@ -56,6 +57,39 @@ async function fetchStatus(fetcher: Fetcher, url: string, init: RequestInit): Pr
   } catch {
     return 0;
   }
+}
+
+/**
+ * The release's file from the Worker's own static assets (update/files/, put there by
+ * scripts/update-manifest.mjs sign), for when GitHub refuses: it answers this Worker 429 for a quarter
+ * of an hour at a time (12 of 23 logged cases failed after the retry, 6 more in one night, D1
+ * 2026-12-24). GitHub stays first, so that its download counts stay true. null: not deployed, or not
+ * the file the manifest names (the app checks the sha256 anyway).
+ */
+async function ownFile(own: Fetcher, version: string, ext: string, manifest: string, range: string | null) {
+  const bytes = Number(new RegExp(`^${ext}=(\\d+) [0-9a-f]{64}\\s*$`, "m").exec(manifest)?.[1] ?? 0);
+  const from = range === null ? 0 : Number(/^bytes=(\d+)-$/.exec(range)?.[1] ?? NaN); // all the app asks for
+  if (!bytes || Number.isNaN(from)) return null;
+  let r: Response;
+  try {
+    r = await own(`https://assets.local/${version}/3ds-recorder.${ext}`, {});
+  } catch {
+    return null;
+  }
+  if (r.status !== 200) {
+    await r.body?.cancel();
+    return null;
+  }
+  const data = await r.arrayBuffer();
+  if (data.byteLength !== bytes) return null;
+  if (from >= bytes) return new Response(null, { status: 416 });
+  const headers = new Headers({
+    "Content-Type": "application/octet-stream",
+    "Content-Length": String(bytes - from),
+    "Accept-Ranges": "bytes",
+  });
+  if (range !== null) headers.set("Content-Range", `bytes ${from}-${bytes - 1}/${bytes}`);
+  return new Response(from ? data.slice(from) : data, { status: range === null ? 200 : 206, headers });
 }
 
 /** null: not an update file path. */
@@ -77,6 +111,11 @@ export async function fileResponse(
   let upstream = await fetchStatus(fetcher, url, init);
   if (typeof upstream === "number") {
     const status1 = upstream;
+    const own = options.own && (await ownFile(options.own, version, ext, manifest, range));
+    if (own) {
+      options.record?.({ version, ext, range: range !== null, status1, status2: own.status });
+      return own;
+    }
     await new Promise((resolve) => setTimeout(resolve, options.retryDelayMs ?? RETRY_DELAY_MS));
     upstream = await fetchStatus(fetcher, url, init);
     const status2 = typeof upstream === "number" ? upstream : upstream.status;

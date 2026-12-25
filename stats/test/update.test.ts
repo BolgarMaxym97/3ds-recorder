@@ -124,6 +124,52 @@ describe("file", () => {
     }
   });
 
+  describe("the Worker's own copy", () => {
+    const M = "version=1.7.0\ncia=8 " + "a".repeat(64) + "\n";
+    const get = (range: string | null, own: Fetcher, rows: UpstreamError[] = [], upstream = fake(429), manifest = M) =>
+      fileResponse("/v1/update/1.7.0/cia", new Request("https://x/", range ? { headers: { Range: range } } : {}), manifest, upstream.fetcher, {
+        retryDelayMs: 0, own, record: (e) => rows.push(e),
+      });
+
+    it("is served at once when GitHub refuses, and recorded", async () => {
+      const own = fake(200, "12345678"), github = fake(429), rows: UpstreamError[] = [];
+      const r = (await get(null, own.fetcher, rows, github))!;
+      expect(r.status).toBe(200);
+      expect(r.headers.get("Content-Length")).toBe("8");
+      expect(await r.text()).toBe("12345678");
+      expect(own.calls[0].url).toBe("https://assets.local/1.7.0/3ds-recorder.cia");
+      expect(github.calls.length).toBe(1);
+      expect(rows).toEqual([{ version: "1.7.0", ext: "cia", range: false, status1: 429, status2: 200 }]);
+    });
+
+    it("goes on from where the console stopped", async () => {
+      const r = (await get("bytes=5-", fake(200, "12345678").fetcher))!;
+      expect(r.status).toBe(206);
+      expect(r.headers.get("Content-Range")).toBe("bytes 5-7/8");
+      expect(await r.text()).toBe("678");
+      expect((await get("bytes=8-", fake(200, "12345678").fetcher))!.status).toBe(416);
+    });
+
+    it("is not asked while GitHub answers", async () => {
+      const own = fake(200, "12345678");
+      expect(await (await get(null, own.fetcher, [], fake(200, "from git")))!.text()).toBe("from git");
+      expect(own.calls.length).toBe(0);
+    });
+
+    it("missing, of another size, or with no line in the manifest: the retry as before", async () => {
+      for (const [own, m] of [[fake(404), M], [fake(200, "1234"), M], [fake(200, "12345678"), "version=1.7.0\n"]] as const) {
+        const github = fake(429);
+        expect((await get(null, own.fetcher, [], github, m))!.status).toBe(502);
+        expect(github.calls.length).toBe(2);
+      }
+    });
+
+    it("never by its path", async () => {
+      expect((await SELF.fetch("https://stats.example/1.7.0/3ds-recorder.cia")).status).toBe(404);
+      expect((await SELF.fetch("https://stats.example/.assetsignore")).status).toBe(404);
+    });
+  });
+
   it("the record lands in upstream_errors", async () => {
     await recordUpstream(env.DB, { version: "1.7.0", ext: "cia", range: true, status1: 503, status2: 206 });
     const row = await env.DB.prepare("SELECT version, ext, range, status1, status2 FROM upstream_errors ORDER BY id DESC").first();

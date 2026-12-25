@@ -28,9 +28,10 @@ export default {
       // RELEASES_URL: a local test only (`wrangler dev --var RELEASES_URL:http://...`, README)
       const releases = (env as { RELEASES_URL?: string }).RELEASES_URL;
       const fetcher: Fetcher = (url, init) => fetch(url, init);
+      const own: Fetcher = (url, init) => env.ASSETS.fetch(url, init); // update/files/
       const record = (e: UpstreamError) => ctx.waitUntil(recordUpstream(env.DB, e));
       return (
-        (await fileResponse(pathname, request, manifest, fetcher, { releases: releases || undefined, record })) ??
+        (await fileResponse(pathname, request, manifest, fetcher, { releases: releases || undefined, record, own })) ??
         new Response(null, { status: 404 })
       );
     }

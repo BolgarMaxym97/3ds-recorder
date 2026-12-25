@@ -1,0 +1,3 @@
+# The newest release's .cia and .3dsx go into <version>/ here (scripts/update-manifest.mjs sign);
+# they are not in git. This file keeps the folder there: wrangler wants it.
+.assetsignore

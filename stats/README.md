@@ -42,7 +42,9 @@ again 2026-11-19: workers.dev has an ECDSA certificate and refuses the RSA / CBC
   in `X-Sig`), `404` until one is signed. Nothing about the console is sent with it.
 - `GET /v1/update/<version>/<cia|3dsx>` — that release's file from GitHub, passed through
   (`Range` too); only the manifest's version (no open proxy). When GitHub answers anything but
-  200 / 206 / 416 (or nothing), the Worker asks once more after 500 ms, then `502`; both answers go
+  200 / 206 / 416 (or nothing; it answers `429` for a quarter of an hour at a time), the Worker gives
+  its own copy: `update/files/<version>/`, static assets deployed with it (`sign` below puts them
+  there; not in git, never served by their path). Without one it asks once more after 500 ms, then `502`; both answers go
   into the D1 table `upstream_errors` (version, cia/3dsx, Range or not, the two statuses: nothing about
   the console), deleted after 30 days by the cron. Same `LIMITER` as the POSTs.
 
@@ -62,6 +64,9 @@ npx wrangler deploy
 curl -si http://3ds-recorder-stats.bolgar-maxym.workers.dev/v1/update | head -5
 ```
 
+`sign` also copies the two files to `update/files/<version>/`: deploy from the same Mac, else the Worker
+has no copy of its own (it still works, from GitHub alone).
+
 The files must be the ones attached to the release, byte for byte (the sha256 is checked).
 
 ### Test an update locally
@@ -78,7 +83,7 @@ node scripts/update-manifest.mjs sign 1.6.1 <cia> <3dsx> <notes dir> --key /tmp/
 npx wrangler dev --ip 0.0.0.0 --port 8787 --var RELEASES_URL:http://127.0.0.1:8000
 ```
 
-Empty `update/latest*.txt` again before committing.
+Empty `update/latest*.txt` and remove `update/files/<version>/` again before committing.
 
 ## Develop
 
