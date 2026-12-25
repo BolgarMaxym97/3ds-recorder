@@ -1,0 +1,6 @@
+Neue Kombinationen: nur den oberen oder nur den unteren Bildschirm (Einstellungen → Rekorder → Start / Stopp)
+Jetzt auch auf Koreanisch: Einstellungen → Sprache
+Von Anfang an gleichmäßiger: eine halbe Minute im Hauptmenü der App schafft Platz für die nächste Aufnahme
+Galerie: Aufnahmen zeigen die gespielten Spiele; mehrere Dateien auswählen und zusammen löschen
+LED: dreimal orange, wenn weniger als 10 Minuten auf die SD-Karte passen. Neu: Kurze Aufnahmen verwerfen
+Behoben: seltener Absturz beim Stoppen, Hänger beim Verlassen der Galerie, während Aufnahmen verbunden werden

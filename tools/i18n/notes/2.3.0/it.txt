@@ -1,0 +1,6 @@
+Nuove combinazioni: solo lo schermo superiore o solo l’inferiore (Impostazioni → Registratore → Avvia / ferma)
+Ora anche in coreano: Impostazioni → Lingua
+Più regolare dall’inizio: mezzo minuto nella schermata principale prepara lo spazio per la prossima registrazione
+Galleria: ogni registrazione mostra i suoi giochi; scegli più file ed eliminali insieme
+LED: arancione tre volte se sulla SD restano meno di 10 minuti. Nuovo: Scarta registrazioni brevi
+Corretti: un raro errore quando si ferma una registrazione, il blocco uscendo dalla Galleria durante l’unione

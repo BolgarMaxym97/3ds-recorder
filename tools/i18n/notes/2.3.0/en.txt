@@ -1,0 +1,6 @@
+Two new hotkeys: record only the top or only the bottom screen (Settings → Recorder → Start / stop)
+Korean is here: Settings → Language
+Steadier from the first seconds: half a minute on the app's main screen makes room for the next recording
+Gallery: each recording shows the games played in it; select several files and delete them together
+LED: orange three times when under 10 minutes fit on the SD card. New setting: Skip Short Recordings
+Fixed: a rare crash when a recording stops, the app freezing on leaving the Gallery while recordings are joined

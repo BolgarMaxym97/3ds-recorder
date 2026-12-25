@@ -1,0 +1,6 @@
+Dos combinaciones nuevas: grabar solo la pantalla superior o la inferior (Ajustes → Grabadora → Iniciar / detener)
+Ya disponible en coreano: Ajustes → Idioma
+Más estable desde el inicio: medio minuto en la pantalla principal reserva espacio para la próxima grabación
+Galería: cada grabación muestra sus juegos; elige varios archivos y bórralos a la vez
+LED: naranja tres veces si en la SD caben menos de 10 minutos. Nuevo: Omitir grabaciones cortas
+Corregido: un fallo raro al detener la grabación y el bloqueo al salir de la Galería mientras se unen archivos

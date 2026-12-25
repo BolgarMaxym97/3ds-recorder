@@ -1,0 +1,6 @@
+Nouvelles combinaisons : écran supérieur seul ou inférieur seul (Paramètres → Enregistreur → Début / fin)
+Le coréen est disponible : Paramètres → Langue
+Plus régulier dès le début : une demi-minute sur l’écran principal prépare la place du prochain enregistrement
+Galerie : chaque enregistrement indique ses jeux ; choisissez plusieurs fichiers et supprimez-les ensemble
+LED : trois fois orange s’il reste moins de 10 minutes sur la carte SD. Nouveau : Ignorer les plus courts
+Corrigé : un plantage rare à l’arrêt d’un enregistrement, le blocage en quittant la Galerie pendant l’assemblage

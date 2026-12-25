@@ -1,0 +1,6 @@
+Duas novas combinações: gravar só a tela superior ou só a inferior (Configurações → Gravador → Iniciar / parar)
+Agora também em coreano: Configurações → Idioma
+Mais estável desde o começo: fique meio minuto na tela principal do app e o espaço para a próxima gravação fica pronto
+Galeria: cada gravação mostra os jogos jogados; escolha vários arquivos e apague todos juntos
+LED: laranja três vezes quando cabem menos de 10 minutos no cartão SD. Novo: Ignorar gravações curtas
+Corrigido: uma falha rara ao parar uma gravação e o travamento ao sair da Galeria enquanto gravações são unidas
