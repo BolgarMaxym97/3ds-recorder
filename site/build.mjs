@@ -1,8 +1,10 @@
 // Writes dist/: the front page (text.mjs), the article (article.mjs) and the guide (guide.mjs, from docs/) in each
 // language, the pictures and videos, robots.txt and sitemap.xml.
+import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { article, PUBLISHED } from "./article.mjs";
 import { guide } from "./guide.mjs";
+import { INDEXNOW_KEY } from "./indexnow.mjs";
 import { en, uk } from "./text.mjs";
 
 process.chdir(import.meta.dirname);
@@ -444,9 +446,15 @@ writeFileSync("dist/favicon.svg", LOGO.replace("<svg ", '<svg xmlns="http://www.
 for (const icon of ["favicon.ico", "favicon.png", "apple-touch-icon.png"]) renameSync(`dist/media/${icon}`, `dist/${icon}`);
 writeFileSync("dist/_headers", "/media/*\n  Cache-Control: public, max-age=86400\n/shots/*\n  Cache-Control: public, max-age=86400\n");
 writeFileSync("dist/robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
+// IndexNow's key, for anyone to read: it proves the site is ours (indexnow.mjs).
+writeFileSync(`dist/${INDEXNOW_KEY}.txt`, INDEXNOW_KEY);
+// The day a page's words last changed: the last commit, or today while they are not committed.
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const changed = (...files) => (git("status", "--porcelain", "--", ...files) ? "" : git("log", "-1", "--format=%cs", "--", ...files)) || new Date().toISOString().slice(0, 10);
+const WORDS = { "": ["text.mjs"], [ARTICLE]: ["article.mjs"], [GUIDE]: ["../docs/guide.md", "../docs/guide.uk.md"] };
 const links = (path) => PAGES.map((p) => `<xhtml:link rel="alternate" hreflang="${p.lang}" href="${SITE}${p.path}${path}"/>`).join("") + `<xhtml:link rel="alternate" hreflang="x-default" href="${SITE}/${path}"/>`;
 writeFileSync("dist/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-${["", ARTICLE, GUIDE].flatMap((path) => PAGES.map((p) => `  <url><loc>${SITE}${p.path}${path}</loc>${links(path)}</url>`)).join("\n")}
+${["", ARTICLE, GUIDE].flatMap((path) => PAGES.map((p) => `  <url><loc>${SITE}${p.path}${path}</loc><lastmod>${changed(...WORDS[path])}</lastmod>${links(path)}</url>`)).join("\n")}
 </urlset>
 `);

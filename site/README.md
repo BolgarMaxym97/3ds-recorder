@@ -16,4 +16,5 @@ Look at it and publish it (wrangler comes from `stats/`; it runs `build.mjs` its
 cd site
 ../stats/node_modules/.bin/wrangler dev --host localhost
 ../stats/node_modules/.bin/wrangler deploy
+node indexnow.mjs # when the words changed: tells Bing
 ```
