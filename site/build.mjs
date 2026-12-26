@@ -1,5 +1,5 @@
 // Writes dist/: the page in each language (text.mjs), the pictures and videos, robots.txt and sitemap.xml.
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { en, uk } from "./text.mjs";
 
 process.chdir(import.meta.dirname);
@@ -179,7 +179,10 @@ function page(t) {
 <link rel="canonical" href="${SITE}${t.path}">
 ${PAGES.map((p) => `<link rel="alternate" hreflang="${p.lang}" href="${SITE}${p.path}">`).join("\n")}
 <link rel="alternate" hreflang="x-default" href="${SITE}/">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png" sizes="96x96">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/media/hero.jpg" as="image" fetchpriority="high">
 <link rel="preload" href="/media/inter.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="theme-color" content="#ff4d4f">
@@ -304,6 +307,7 @@ cpSync("../docs/qr-latest-cia.png", "dist/shots/qr.png");
 writeFileSync("dist/404.html", `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${en.lost}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>${CSS}body{background:var(--red)}</style></head><body><main class="band"><div class="in"><h1>${en.lost}</h1><div class="go"><a class="btn" href="/">${en.home}</a><a class="btn line" href="/uk/" lang="uk">Українською</a></div></div></main></body></html>
 `);
 writeFileSync("dist/favicon.svg", LOGO.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '));
+for (const icon of ["favicon.ico", "favicon.png", "apple-touch-icon.png"]) renameSync(`dist/media/${icon}`, `dist/${icon}`);
 writeFileSync("dist/_headers", "/media/*\n  Cache-Control: public, max-age=86400\n/shots/*\n  Cache-Control: public, max-age=86400\n");
 writeFileSync("dist/robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
 const links = PAGES.map((p) => `<xhtml:link rel="alternate" hreflang="${p.lang}" href="${SITE}${p.path}"/>`).join("") + `<xhtml:link rel="alternate" hreflang="x-default" href="${SITE}/"/>`;
