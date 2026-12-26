@@ -67,8 +67,10 @@ as it is (400 × 480), only cut shorter.* More, as they came out:
 4. Open **3DS Recorder**, choose your language and read the short guide. The recorder starts by itself: the LED
    glows blue for a moment.
 
-**Without a PC:** in FBI choose **Remote Install → Scan QR Code** and scan this code. It always installs the latest
-release.
+**Without a PC**, instead of steps 1 and 2 (both ways install the latest release):
+
+- find **3DS Recorder** in [Universal Updater](https://db.universal-team.net/3ds/3ds-recorder) and install it, or
+- in FBI choose **Remote Install → Scan QR Code** and scan this code:
 
 <img src="docs/qr-latest-cia.png" width="160" alt="QR code: the latest 3ds-recorder.cia">
 

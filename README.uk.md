@@ -64,8 +64,10 @@ https://github.com/user-attachments/assets/122e7c76-d4c6-4f60-9426-aeed7d322776
 4. Відкрийте **3DS Recorder**, виберіть мову і прочитайте короткий гайд. Рекордер запуститься сам: LED на мить
    засвітиться синім.
 
-**Без ПК:** у FBI виберіть **Remote Install → Scan QR Code** і зіскануйте цей код. Він завжди встановлює останній
-реліз.
+**Без ПК**, замість кроків 1 і 2 (обидва способи встановлюють останній реліз):
+
+- знайдіть **3DS Recorder** в [Universal Updater](https://db.universal-team.net/3ds/3ds-recorder) і встановіть, або
+- у FBI виберіть **Remote Install → Scan QR Code** і зіскануйте цей код:
 
 <img src="docs/qr-latest-cia.png" width="160" alt="QR-код: останній 3ds-recorder.cia">
 
