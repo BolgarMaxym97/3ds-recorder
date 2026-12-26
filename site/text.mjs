@@ -5,11 +5,11 @@ const UPDATER = `<a href="https://db.universal-team.net/3ds/3ds-recorder">Univer
 const LUMA = "https://github.com/LumaTeam/Luma3DS/releases/latest";
 
 export const en = {
-  lang: "en", locale: "en_US", path: "/", shots: "en", readme: `${REPO}#readme`, guide: `${REPO}/blob/main/docs/guide.md`, privacy: `${REPO}/blob/main/docs/privacy.md`,
+  lang: "en", locale: "en_US", path: "/", shots: "en", readme: `${REPO}#readme`, guideFile: "../docs/guide.md", privacy: `${REPO}/blob/main/docs/privacy.md`,
   title: "3DS Recorder: record 3DS gameplay without a capture card",
   description: "Free screen recorder for Nintendo 3DS and 2DS with Luma3DS. Record gameplay from both screens with sound and get the MP4 on your phone by QR code.",
-  other: "Українська",
-  nav: { features: "Features", install: "Install", faq: "Questions" },
+  other: "Українська", theme: "Switch between light and dark theme",
+  nav: { features: "Features", install: "Install", faq: "Questions", guide: "Guide" },
   h1: "Record your Nintendo 3DS screen",
   lead: "Capture gameplay, the HOME Menu and apps: both screens, with sound. The console does it all by itself, without a capture card or a PC.",
   download: "Download .cia", how: "How to install", free: `Free and open source. Needs a console with Luma3DS. Also in ${UPDATER}.`,
@@ -39,6 +39,7 @@ export const en = {
   fpsTitle: "What to expect from your console",
   fps: [["New 3DS, New 3DS XL, New 2DS XL", 60], ["3DS, 3DS XL, 2DS", 30]], upTo: "up to", fpsUnit: "fps",
   facts: [["320 MB", "a minute on the SD card at most, in 3D games. Menus and 2D games take much less."], ["25 MB", "a minute for the finished MP4, roughly."], ["700 MB", "free space for a 30-second Replay."]],
+  compare: "Capture card, streaming to a PC or a phone camera? See how they compare.", compareLink: "Compare 4 ways to record",
   installTitle: "Install it in four steps",
   steps: [
     `Check that the console runs <a href="${LUMA}">Luma3DS</a> 13.2 or newer.`,
@@ -52,7 +53,7 @@ export const en = {
   faq: [
     ["Do I need a capture card or a PC?", "No. The console records, makes the MP4 and sends it to your phone over Wi-Fi. A computer is only useful if you want a higher-quality video."],
     ["Does it work on a console without custom firmware?", `No. The recorder needs Luma3DS 13.2 or newer. If your console doesn’t have it yet, <a href="https://3ds.hacks.guide/">3ds.hacks.guide</a> explains how to set it up.`],
-    ["How is it different from a capture card or NTR streaming?", "A capture card has to be built into the console and needs a PC next to it. NTR streaming sends the picture to a PC over Wi-Fi while you play. 3DS Recorder saves the video on the console’s own SD card, so you can record anywhere, even on the bus."],
+    ["How is it different from a capture card or NTR streaming?", "A capture card has to be built into the console and needs a PC next to it. NTR streaming sends the picture to a PC over Wi-Fi while you play. 3DS Recorder saves the video on the console’s own SD card, so you can record anywhere, even on the bus. <a href=\"/record-3ds-gameplay/\">All four ways compared</a>."],
     ["Which games can it record?", "Nintendo 3DS games, the HOME Menu and apps. DS and GBA games can’t be recorded: they run in a separate mode of the console."],
     ["Does it slow the game down?", "The recorder gives way to the game: when a game needs nearly all of the console, frames are left out of the video instead. If a game doesn’t start or freezes, switch the recorder off for it and tell us on GitHub."],
     ["How do I update it?", `In the app: Settings → App → Updates. Or in ${UPDATER}. Your settings and recordings stay.`],
@@ -61,17 +62,20 @@ export const en = {
   ],
   privacyLink: "What exactly is sent",
   lost: "This page doesn’t exist", home: "To the 3DS Recorder page",
-  endTitle: "Your next great moment, on video", releases: "All versions", source: "Source code", report: "Report a problem", guideLink: "Full guide", support: "Support the project", jar: "Monobank jar",
+  endTitle: "Your next great moment, on video", releases: "All versions", source: "Source code", report: "Report a problem", guideLink: "Full guide", contents: "On this page",
+  guideTitle: "3DS Recorder guide", guideTab: "3DS Recorder guide: Replay, settings and limits",
+  guideDescription: "How each 3DS Recorder feature works on Old and New 3DS: Replay clips, screenshots, frame rate, SD card space, MP4 on a phone or PC, and known limits.",
+  guideLead: "How each feature works, what it costs in space and frames, and where the limits are.", support: "Support the project", jar: "Monobank jar",
   made: "Made in Ukraine by Max Bolhar", hub: "Ukrainian game translations",
   legal: "Not affiliated with Nintendo. Nintendo 3DS and the games shown belong to their owners.",
 };
 
 export const uk = {
-  lang: "uk", locale: "uk_UA", path: "/uk/", shots: "uk", readme: `${REPO}/blob/main/README.uk.md`, guide: `${REPO}/blob/main/docs/guide.uk.md`, privacy: `${REPO}/blob/main/docs/privacy.uk.md`,
+  lang: "uk", locale: "uk_UA", path: "/uk/", shots: "uk", readme: `${REPO}/blob/main/README.uk.md`, guideFile: "../docs/guide.uk.md", privacy: `${REPO}/blob/main/docs/privacy.uk.md`,
   title: "3DS Recorder: запис геймплею 3DS без карти захоплення",
   description: "Безкоштовний запис екрана для Nintendo 3DS і 2DS з Luma3DS. Записуйте геймплей з обох екранів зі звуком і забирайте MP4 на телефон через QR-код.",
-  other: "English",
-  nav: { features: "Можливості", install: "Встановлення", faq: "Питання" },
+  other: "English", theme: "Перемкнути світлу й темну тему",
+  nav: { features: "Можливості", install: "Встановлення", faq: "Питання", guide: "Посібник" },
   h1: "Записуйте екран Nintendo 3DS",
   lead: "Знімайте геймплей, меню HOME і програми: обидва екрани, зі звуком. Консоль робить усе сама, без карти захоплення й комп’ютера.",
   download: "Завантажити .cia", how: "Як встановити", free: `Безкоштовно, з відкритим кодом. Потрібна консоль із Luma3DS. Є також в ${UPDATER}.`,
@@ -101,6 +105,7 @@ export const uk = {
   fpsTitle: "Чого чекати від вашої консолі",
   fps: [["New 3DS, New 3DS XL, New 2DS XL", 60], ["3DS, 3DS XL, 2DS", 30]], upTo: "до", fpsUnit: "fps",
   facts: [["320 MB", "на хвилину щонайбільше займає запис 3D-гри на SD-картці. Меню і 2D-ігри займають набагато менше."], ["25 MB", "на хвилину: приблизно стільки займає готове MP4."], ["700 MB", "вільного місця потрібно для Повтору на 30 секунд."]],
+  compare: "Карта захоплення, трансляція на комп’ютер чи камера телефона? Подивіться, чим вони відрізняються.", compareLink: "Порівняти 4 способи запису",
   installTitle: "Встановлення за чотири кроки",
   steps: [
     `Перевірте, що на консолі <a href="${LUMA}">Luma3DS</a> 13.2 або новіша.`,
@@ -114,7 +119,7 @@ export const uk = {
   faq: [
     ["Чи потрібна карта захоплення або комп’ютер?", "Ні. Консоль сама записує, робить MP4 і передає його на телефон через Wi-Fi. Комп’ютер знадобиться, лише якщо хочете відео вищої якості."],
     ["Чи працює на консолі без кастомної прошивки?", `Ні. Рекордеру потрібна Luma3DS 13.2 або новіша. Якщо її ще немає, на <a href="https://3ds.hacks.guide/">3ds.hacks.guide</a> описано, як її встановити.`],
-    ["Чим це відрізняється від карти захоплення чи трансляції через NTR?", "Карту захоплення треба вбудовувати в консоль, і поруч потрібен комп’ютер. NTR передає картинку на комп’ютер через Wi-Fi, поки ви граєте. 3DS Recorder зберігає відео на SD-картку самої консолі, тож записувати можна будь-де, навіть в автобусі."],
+    ["Чим це відрізняється від карти захоплення чи трансляції через NTR?", "Карту захоплення треба вбудовувати в консоль, і поруч потрібен комп’ютер. NTR передає картинку на комп’ютер через Wi-Fi, поки ви граєте. 3DS Recorder зберігає відео на SD-картку самої консолі, тож записувати можна будь-де, навіть в автобусі. <a href=\"/uk/record-3ds-gameplay/\">Порівняння всіх чотирьох способів</a>."],
     ["Які ігри можна записувати?", "Ігри для Nintendo 3DS, меню HOME і програми. Ігри для DS і GBA записати не можна: вони працюють в окремому режимі консолі."],
     ["Чи гальмує гра під час запису?", "Рекордер поступається грі: якщо їй потрібні майже всі ресурси консолі, пропускаються кадри у відео. Якщо гра не запускається або зависає, вимкніть для неї рекордер і напишіть нам на GitHub."],
     ["Як оновити?", `У самому додатку: Налаштування → Додаток → Оновлення. Або в ${UPDATER}. Налаштування й записи лишаються.`],
@@ -122,7 +127,10 @@ export const uk = {
     ["Чи надсилає додаток якісь дані?", "Анонімна статистика спершу ввімкнена: журнали додатка, модель консолі й те, які ігри запускалися. IP-адреса, ім’я і Friend Code не зберігаються, а ваш голос ніколи не надсилається. Вимкнути можна в Налаштування → Додаток."],
   ],
   privacyLink: "Що саме надсилається",
-  endTitle: "Ваш наступний крутий момент буде на відео", releases: "Усі версії", source: "Код на GitHub", report: "Повідомити про проблему", guideLink: "Повний посібник", support: "Підтримати проєкт", jar: "Банка Monobank",
+  endTitle: "Ваш наступний крутий момент буде на відео", releases: "Усі версії", source: "Код на GitHub", report: "Повідомити про проблему", guideLink: "Повний посібник", contents: "На цій сторінці",
+  guideTitle: "Посібник 3DS Recorder", guideTab: "Посібник 3DS Recorder: Повтор, налаштування, обмеження",
+  guideDescription: "Як працює кожна функція 3DS Recorder на Old і New 3DS: Повтор, скріншоти, частота кадрів, місце на SD-картці, MP4 на телефон чи комп’ютер, обмеження.",
+  guideLead: "Як працює кожна функція, скільки місця й кадрів вона коштує і які є обмеження.", support: "Підтримати проєкт", jar: "Банка Monobank",
   made: "Зроблено в Україні, автор Max Bolhar", hub: "Українські переклади ігор",
   legal: "Проєкт не пов’язаний з Nintendo. Nintendo 3DS і показані ігри належать їхнім власникам.",
 };

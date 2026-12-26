@@ -1,5 +1,8 @@
-// Writes dist/: the page in each language (text.mjs), the pictures and videos, robots.txt and sitemap.xml.
+// Writes dist/: the front page (text.mjs), the article (article.mjs) and the guide (guide.mjs, from docs/) in each
+// language, the pictures and videos, robots.txt and sitemap.xml.
 import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { article, PUBLISHED } from "./article.mjs";
+import { guide } from "./guide.mjs";
 import { en, uk } from "./text.mjs";
 
 process.chdir(import.meta.dirname);
@@ -10,6 +13,8 @@ const CIA = `${REPO}/releases/latest/download/3ds-recorder.cia`;
 const HOMEBREW = `${REPO}/releases/latest/download/3ds-recorder.3dsx`;
 const DEMOS = `${REPO}/releases/download/v1.0.0`;
 const PAGES = [en, uk];
+const ARTICLE = "record-3ds-gameplay/";
+const GUIDE = "guide/";
 
 const attr = (s) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
 const plain = (s) => s.replace(/<[^>]+>/g, "");
@@ -41,12 +46,18 @@ const CONSOLE = `<svg viewBox="0 0 700 790" aria-hidden="true">
 <rect x="648" y="420" width="26" height="11" rx="5.500" fill="#3a1214"/><rect class="led" x="648" y="420" width="26" height="11" rx="5.500" fill="#ff3b3e"/>
 </svg>`;
 
+// The dark theme: what the system asks for, unless the button in the header says otherwise (data-theme).
+const DARK = "color-scheme:dark;--page:#14161a;--text:#e8eaed;--soft:#b9bec6;--band:#2b1013;--onband:#f7eced;--deep:#0c0d10;--line:#343a44;--code:#262a32;--btn:#ff4d4f;--onbtn:#14161a;--btnh:#ff7375;--kbd:#e8eaed;--onkbd:#14161a;--kbdh:#7d838d;--shot:#b5383b";
+const THEME_COLORS = { light: "#ff4d4f", dark: "#2b1013" };
+
 const CSS = `
 @font-face{font-family:Inter;src:url(/media/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
-:root{color-scheme:light;--red:#ff4d4f;--ink:#14161a;--coal:#1f232a;--soft:#4b515b}
+:root{color-scheme:light;--red:#ff4d4f;--ink:#14161a;--page:#fff;--text:#14161a;--soft:#4b515b;--band:#ff4d4f;--onband:#14161a;--deep:#14161a;--line:#d9dce1;--code:#f0f1f3;--btn:#14161a;--onbtn:#fff;--btnh:#2c313a;--kbd:#14161a;--onkbd:#fff;--kbdh:#6b0f11;--shot:#ff4d4f}
+:root[data-theme=dark]{${DARK}}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){${DARK}}}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:72px}
-body{margin:0;background:#fff;color:var(--ink);font:17px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--page);color:var(--text);font:17px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
 img,video,svg{max-width:100%;height:auto;display:block}
 a{color:inherit;text-underline-offset:3px}
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}
@@ -57,14 +68,14 @@ h3{font-size:clamp(22px,2.4vw,30px);line-height:1.15;letter-spacing:-.02em;font-
 :focus-visible{outline:3px solid currentColor;outline-offset:3px;border-radius:6px}
 .band{padding:clamp(48px,7vw,104px) max(5vw,16px)}
 .in{max-width:1200px;margin:0 auto}
-.red{background:var(--red)}
-.dark{background:var(--ink);color:#e8eaed}
+.red{background:var(--band);color:var(--onband)}
+.dark{background:var(--deep);color:#e8eaed}
 header .in{display:flex;align-items:center;gap:0 24px;min-height:72px}
 header.red{padding:0 max(5vw,16px);position:sticky;top:0;z-index:5}
 header .btn{display:none;min-height:44px;padding:0 18px;border-radius:12px;font-size:16px}
 header.past .btn{display:inline-flex}
 header .btn:hover{text-decoration:none}
-header a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-weight:600}
+header a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-weight:600;white-space:nowrap}
 header a:hover{text-decoration:underline}
 .brand{gap:10px;font-weight:800;font-size:19px;margin-right:auto}
 .hero{padding-top:clamp(12px,2vw,28px);padding-bottom:clamp(40px,5vw,72px)}
@@ -72,10 +83,16 @@ header a:hover{text-decoration:underline}
 .hero p{font-size:clamp(18px,1.7vw,22px);line-height:1.45;margin-top:22px;max-width:30em;text-wrap:pretty}
 .hero .small{font-size:15px;margin-top:18px}
 .go{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:0 26px;border-radius:14px;font-weight:700;text-decoration:none;background:var(--ink);color:#fff;border:2px solid var(--ink)}
-.btn:hover{background:#2c313a;border-color:#2c313a}
-.btn.line{background:none;color:var(--ink)}
-.btn.line:hover{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:0 26px;border-radius:14px;font-weight:700;text-decoration:none;background:var(--btn);color:var(--onbtn);border:2px solid var(--btn)}
+.btn:hover{background:var(--btnh);border-color:var(--btnh)}
+.btn.line{background:none;color:inherit;border-color:currentColor}
+.btn.line:hover{background:var(--btn);color:var(--onbtn);border-color:var(--btn)}
+#theme{display:none;place-items:center;width:44px;height:44px;margin:0 -10px 0 -12px;padding:0;border:0;background:none;color:inherit;cursor:pointer}
+.js #theme{display:grid}
+#theme .sun{display:none}
+:root[data-theme=dark] #theme .sun{display:block}
+:root[data-theme=dark] #theme .moon{display:none}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) #theme .sun{display:block}:root:not([data-theme=light]) #theme .moon{display:none}}
 .console div{position:relative}
 .console{max-width:600px;margin:0 auto;width:100%}
 .console video{position:absolute;left:21.4286%;width:57.1429%;top:9.6203%;height:75.9494%;clip-path:polygon(0 0,100% 0,100% 40%,50% 40%,50% 60%,90% 60%,90% 100%,10% 100%,10% 60%,50% 60%,50% 40%,0 40%)}
@@ -95,7 +112,7 @@ header a:hover{text-decoration:underline}
 .keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px clamp(24px,4vw,56px);margin-top:clamp(28px,4vw,48px)}
 .keys p{font-size:19px;font-weight:600;margin-top:16px;line-height:1.35}
 .combo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px}
-kbd{display:inline-grid;place-items:center;font:800 24px/1 Inter,sans-serif;height:64px;min-width:64px;padding:0 16px;border-radius:32px;background:var(--ink);color:#fff;box-shadow:0 5px 0 #6b0f11}
+kbd{display:inline-grid;place-items:center;font:800 24px/1 Inter,sans-serif;height:64px;min-width:64px;padding:0 16px;border-radius:32px;background:var(--kbd);color:var(--onkbd);box-shadow:0 5px 0 var(--kbdh)}
 kbd.r{min-width:92px;border-radius:14px 34px 14px 14px}
 kbd.wide{font-size:17px;border-radius:14px}
 .note{margin-top:28px;font-size:16px}
@@ -103,8 +120,9 @@ kbd.wide{font-size:17px;border-radius:14px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,6vw,96px);align-items:center}
 .row:nth-child(even) .shot{order:2}
 .row p{margin-top:16px;color:var(--soft);font-size:18px;max-width:32em;text-wrap:pretty}
-.shot{background:var(--red);border-radius:28px;padding:clamp(20px,4vw,48px)}
-.shot img{width:100%;max-width:400px;margin:0 auto;clip-path:polygon(0 0,100% 0,100% 50%,90% 50%,90% 100%,10% 100%,10% 50%,0 50%)}
+.shot{background:var(--shot);border-radius:28px;padding:clamp(20px,4vw,48px)}
+.shot img{width:100%;max-width:400px;margin:0 auto}
+.shot img,.pics img{clip-path:polygon(0 0,100% 0,100% 50%,90% 50%,90% 100%,10% 100%,10% 50%,0 50%)}
 .tape{background:var(--ink);color:#fff;border-radius:18px;padding:clamp(18px,2.6vw,32px);font-weight:700}
 .tape .press{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
 .tape .combo{font-size:18px}
@@ -121,10 +139,12 @@ kbd.wide{font-size:17px;border-radius:14px}
 .more a{color:#fff}
 .fps{display:grid;gap:22px;margin-top:clamp(28px,4vw,44px)}
 .fps dt{font-weight:600;font-size:18px;margin-bottom:8px}
-.fps dd{display:flex;align-items:center;background:var(--red);height:72px;padding:0 20px;border-radius:14px;font-weight:800;font-size:clamp(22px,3vw,32px);letter-spacing:-.02em;white-space:nowrap}
+.fps dd{display:flex;align-items:center;background:var(--red);color:var(--ink);height:72px;padding:0 20px;border-radius:14px;font-weight:800;font-size:clamp(22px,3vw,32px);letter-spacing:-.02em;white-space:nowrap}
 .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px clamp(24px,4vw,56px);margin-top:clamp(32px,5vw,56px)}
 .facts b{display:block;font-size:clamp(30px,3.4vw,44px);line-height:1.1;letter-spacing:-.03em;font-weight:800}
 .facts p{color:var(--soft);margin-top:6px}
+.compare{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px 32px;margin-top:clamp(36px,5vw,64px);padding-top:clamp(24px,3vw,36px);border-top:2px solid var(--text)}
+.compare p{font-size:clamp(20px,2vw,24px);font-weight:700;line-height:1.3;max-width:26em}
 .setup{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:start;margin-top:clamp(28px,4vw,48px)}
 .setup ol{list-style:none;counter-reset:s;display:grid;gap:24px}
 .setup li{counter-increment:s;position:relative;padding-left:60px;font-size:18px;min-height:42px;padding-top:6px}
@@ -137,19 +157,43 @@ kbd.wide{font-size:17px;border-radius:14px}
 .files{margin-top:20px;color:#b9bec6;text-align:center}
 .files a{display:inline-flex;align-items:center;min-height:44px;margin:0 8px;font-weight:700}
 .faq{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:24px clamp(32px,6vw,88px)}
-details{border-top:2px solid var(--ink)}
-details:last-of-type{border-bottom:2px solid var(--ink)}
+details{border-top:2px solid var(--text)}
+details:last-of-type{border-bottom:2px solid var(--text)}
 summary{display:flex;justify-content:space-between;gap:16px;padding:18px 0;font-weight:700;font-size:19px;line-height:1.35;cursor:pointer;list-style:none}
 summary::-webkit-details-marker{display:none}
 summary::after{content:"+";font-size:28px;line-height:1;font-weight:500}
 details[open] summary::after{content:"–"}
 details p{padding:0 40px 20px 0;color:var(--soft);overflow-wrap:anywhere}
+.doc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);gap:32px clamp(32px,6vw,88px);align-items:start}
+.top h1{font-size:clamp(34px,5vw,60px);max-width:16em}
+.top p{font-size:clamp(18px,1.7vw,22px);line-height:1.45;margin-top:18px;max-width:36em;text-wrap:pretty}
+.top .band{padding-top:0}
+.toc{position:sticky;top:96px;font-size:15px}
+.toc a{display:block;padding:7px 0;line-height:1.35;text-decoration:none;font-weight:600}
+.toc a:hover{text-decoration:underline}
+.text{max-width:46em;overflow-wrap:break-word}
+.text h2{font-size:clamp(26px,3vw,36px);margin:56px 0 16px;scroll-margin-top:96px}
+.text>h2:first-child,.text>.by+h2{margin-top:0}
+.text h3{margin:32px 0 10px}
+.text p{margin:14px 0}
+.text ul,.text ol{padding-left:22px;margin:14px 0}
+.text li{margin:9px 0}
+.text code{font:.88em ui-monospace,Menlo,Consolas,monospace;background:var(--code);border-radius:5px;padding:2px 5px}
+.text .by{color:var(--soft);font-size:15px;margin:0 0 40px}
+.text .go .btn{margin:0}
+.wide{overflow-x:auto;margin:28px 0}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:15px;line-height:1.35}
+th,td{text-align:left;vertical-align:top;padding:11px 14px 11px 0;border-bottom:1px solid var(--line)}
+thead th{border-bottom:2px solid var(--text)}
+.text .pics{display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(20px,3vw,32px);width:fit-content;max-width:100%;margin:28px 0;padding:clamp(20px,3vw,32px);border-radius:24px;background:var(--shot)}
+.pics img{width:min(280px,100%)}
 footer ul{list-style:none;display:flex;flex-wrap:wrap;gap:4px 28px;margin-top:36px}
 footer li a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
 footer .small{font-size:14px;margin-top:20px}
-@media(max-width:820px){.hero .in,.row,.setup,.faq{grid-template-columns:minmax(0,1fr)}.row .shot{order:2}.more{grid-template-columns:repeat(2,minmax(0,1fr))}.console{max-width:480px}}
-@media(max-width:760px){header .nav{display:none}}
-@media(max-width:600px){header .in{min-height:60px;gap:0 14px}header.past .brand{font-size:0;gap:0}.keys,.more,.facts{grid-template-columns:minmax(0,1fr)}.go .btn{flex:1 1 100%}.after{padding-left:0}}
+@media(max-width:820px){.hero .in,.row,.setup,.faq,.doc{grid-template-columns:minmax(0,1fr)}.toc{position:static;columns:2;column-gap:28px}.toc a{break-inside:avoid}.row .shot{order:2}.more{grid-template-columns:repeat(2,minmax(0,1fr))}.console{max-width:480px}}
+@media(max-width:1020px){header .nav{display:none}}
+@media(max-width:600px){header .in{min-height:60px;gap:0 14px}header.past .brand{font-size:0;gap:0}header.past a[lang]{display:none}.keys,.more,.facts{grid-template-columns:minmax(0,1fr)}.go .btn{flex:1 1 100%}.toc{columns:1}.after{padding-left:0}}
+@media(max-width:360px){header .in{gap:0 10px}.brand{font-size:17px;gap:8px}}
 @media(prefers-reduced-motion:reduce){.led{animation:none}html{scroll-behavior:auto}}
 `;
 
@@ -160,6 +204,8 @@ function schema(t) {
   return JSON.stringify({
     "@context": "https://schema.org",
     "@graph": [
+      // The site's name in search results: read from the root page only
+      ...(t.path === "/" ? [{ "@type": "WebSite", "@id": `${SITE}/#site`, name: "3DS Recorder", url: `${SITE}/`, inLanguage: ["en", "uk"] }] : []),
       { "@type": "SoftwareApplication", "@id": `${SITE}/#app`, name: "3DS Recorder", url, description: t.description, applicationCategory: "MultimediaApplication", operatingSystem: "Nintendo 3DS, Luma3DS 13.2+", inLanguage: t.lang, isAccessibleForFree: true, offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }, downloadUrl: CIA, license: `${REPO}/blob/main/LICENSE`, sameAs: [REPO], image: `${SITE}/media/og-${t.lang}.jpg`, screenshot: t.rows.map(([shot]) => `${SITE}/shots/${t.shots}/${shot}.png`), author: { "@type": "Person", name: "Max Bolhar" } },
       { "@type": "VideoObject", name: "3DS Recorder 2.0", description: t.promoText, thumbnailUrl: `${SITE}/media/promo.jpg`, contentUrl: `${SITE}/media/promo.mp4`, inLanguage: "en", uploadDate: "2026-12-07T00:00:00+02:00", duration: "PT49S" },
       { "@type": "FAQPage", inLanguage: t.lang, mainEntity: t.faq.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: plain(a) } })) },
@@ -167,44 +213,130 @@ function schema(t) {
   }).replaceAll("<", "\\u003c");
 }
 
-function page(t) {
+// Before the first paint: the theme chosen here earlier. Without one the CSS follows the system.
+const THEME_HEAD = `<script>{const d=document.documentElement;d.classList.add("js");try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")d.dataset.theme=t}catch{}}</script>`;
+const themeButton = (t) => `<button id="theme" type="button" aria-label="${t.theme}" title="${t.theme}"><svg class="moon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><svg class="sun" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.500M12 19.500V22M2 12h2.500M19.500 12H22M4.900 4.900l1.800 1.800M17.300 17.300l1.800 1.800M4.900 19.100l1.800-1.800M17.300 6.700l1.800-1.800" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>`;
+// Choosing the system's own theme forgets the choice, so the page follows the system again.
+const THEME_SCRIPT = `<script>
+{
+  const root = document.documentElement;
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  const dark = () => (root.dataset.theme ? root.dataset.theme === "dark" : system.matches);
+  const paint = () => document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.content = dark() ? "${THEME_COLORS.dark}" : "${THEME_COLORS.light}"; });
+  document.getElementById("theme").addEventListener("click", () => {
+    const next = !dark();
+    if (next === system.matches) delete root.dataset.theme;
+    else root.dataset.theme = next ? "dark" : "light";
+    try {
+      if (root.dataset.theme) localStorage.setItem("theme", root.dataset.theme);
+      else localStorage.removeItem("theme");
+    } catch {}
+    paint();
+  });
+  system.addEventListener("change", paint);
+  paint();
+}
+</script>
+`;
+
+// path: under the language's own address, "" for the front page
+function head(t, path, title, description, type, graph) {
   const other = PAGES.find((p) => p !== t);
   return `<!doctype html>
 <html lang="${t.lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${t.title}</title>
-<meta name="description" content="${attr(t.description)}">
-<link rel="canonical" href="${SITE}${t.path}">
-${PAGES.map((p) => `<link rel="alternate" hreflang="${p.lang}" href="${SITE}${p.path}">`).join("\n")}
-<link rel="alternate" hreflang="x-default" href="${SITE}/">
+<title>${title}</title>
+<meta name="description" content="${attr(description)}">
+<meta name="robots" content="max-image-preview:large">
+<link rel="canonical" href="${SITE}${t.path}${path}">
+${PAGES.map((p) => `<link rel="alternate" hreflang="${p.lang}" href="${SITE}${p.path}${path}">`).join("\n")}
+<link rel="alternate" hreflang="x-default" href="${SITE}/${path}">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="96x96">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preload" href="/media/hero.jpg" as="image" fetchpriority="high">
-<link rel="preload" href="/media/inter.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="theme-color" content="#ff4d4f">
+${path ? "" : `<link rel="preload" href="/media/hero.jpg" as="image" fetchpriority="high">\n`}<link rel="preload" href="/media/inter.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="${THEME_COLORS.light}" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="${THEME_COLORS.dark}" media="(prefers-color-scheme: dark)">
 <meta property="og:site_name" content="3DS Recorder">
-<meta property="og:type" content="website">
+<meta property="og:type" content="${type}">
 <meta property="og:locale" content="${t.locale}">
 <meta property="og:locale:alternate" content="${other.locale}">
-<meta property="og:title" content="${attr(t.title)}">
-<meta property="og:description" content="${attr(t.description)}">
-<meta property="og:url" content="${SITE}${t.path}">
+<meta property="og:title" content="${attr(title)}">
+<meta property="og:description" content="${attr(description)}">
+<meta property="og:url" content="${SITE}${t.path}${path}">
 <meta property="og:image" content="${SITE}/media/og-${t.lang}.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${attr(t.clipLabel)}">
 <meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">${schema(t)}</script>
+<script type="application/ld+json">${graph}</script>
 <style>${CSS}</style>
+${THEME_HEAD}
 </head>
 <body>
-<header class="red"><div class="in">
+`;
+}
+
+const footer = (t, title) => `<footer class="band red"><div class="in">
+<h2>${title}</h2>
+<div class="go"><a class="btn" href="${CIA}">${t.download}</a><a class="btn line" href="${t.readme}">${t.source}</a></div>
+<ul><li><a href="${t.path}${ARTICLE}">${article[t.lang].link}</a></li><li><a href="${t.path}${GUIDE}">${t.guideLink}</a></li><li><a href="${REPO}/releases">${t.releases}</a></li><li><a href="${REPO}/issues">${t.report}</a></li><li><a href="https://ko-fi.com/maksymbolhar">${t.support} (Ko-fi)</a></li><li><a href="https://send.monobank.ua/jar/9jJDGho7H8">${t.jar}</a></li><li><a href="https://uagamehub.com/">${t.hub}</a></li></ul>
+<p class="small">${t.made}. ${t.legal}</p>
+</div></footer>
+`;
+
+// The article and the guide: a title, the contents at the side, the text.
+function textPage(t, path, d) {
+  const other = PAGES.find((p) => p !== t);
+  const url = `${SITE}${t.path}${path}`;
+  const graph = JSON.stringify({
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": d.type, headline: d.title, description: d.description, url, mainEntityOfPage: url, inLanguage: t.lang, image: `${SITE}/media/og-${t.lang}.jpg`, author: { "@type": "Person", name: "Max Bolhar", url: "https://github.com/BolgarMaxym97" }, about: { "@id": `${SITE}/#app` }, ...(d.published ? { datePublished: d.published } : {}) },
+      { "@type": "BreadcrumbList", itemListElement: [
+        { "@type": "ListItem", position: 1, name: "3DS Recorder", item: SITE + t.path },
+        { "@type": "ListItem", position: 2, name: d.crumb, item: url },
+      ] },
+    ],
+  }).replaceAll("<", "\\u003c");
+  return `${head(t, path, d.tab, d.description, "article", graph)}<header class="red"><div class="in">
 <a class="brand" href="${t.path}">${LOGO}3DS Recorder</a>
-<a class="nav" href="#features">${t.nav.features}</a><a class="nav" href="#install">${t.nav.install}</a><a class="nav" href="#faq">${t.nav.faq}</a>
+<a class="nav" href="${t.path}#install">${t.nav.install}</a>${path === GUIDE ? `<a class="nav" href="${t.path}${ARTICLE}">${article[t.lang].link}</a>` : `<a class="nav" href="${t.path}${GUIDE}">${t.guideLink}</a>`}
+<a href="${other.path}${path}" lang="${other.lang}" hreflang="${other.lang}">${t.other}</a>
+${themeButton(t)}
+</div></header>
+<main>
+<section class="band red top"><div class="in"><h1>${d.title}</h1><p>${d.lead}</p></div></section>
+<section class="band"><div class="in doc">
+<nav class="toc" aria-label="${t.contents}">${d.sections.map(([id, name]) => `<a href="#${id}">${name}</a>`).join("")}</nav>
+<div class="text">${d.body}</div>
+</div></section>
+</main>
+${footer(t, t.endTitle)}${THEME_SCRIPT}</body>
+</html>
+`;
+}
+
+function articlePage(t) {
+  const a = article[t.lang];
+  const sections = [...a.body.matchAll(/<h2 id="(\w+)">(.*?)<\/h2>/g)].map((m) => [m[1], m[2]]);
+  return textPage(t, ARTICLE, { type: "Article", title: a.title, tab: a.title, crumb: a.link, description: a.description, lead: a.lead, sections, published: PUBLISHED, body: `${a.body}<div class="go"><a class="btn" href="${t.path}#install">${a.cta}</a></div>` });
+}
+
+function guidePage(t, g) {
+  return textPage(t, GUIDE, { type: "TechArticle", title: t.guideTitle, tab: t.guideTab, crumb: t.guideLink, description: t.guideDescription, lead: t.guideLead, sections: g.sections, body: g.body });
+}
+
+function page(t) {
+  const other = PAGES.find((p) => p !== t);
+  return `${head(t, "", t.title, t.description, "website", schema(t))}<header class="red"><div class="in">
+<a class="brand" href="${t.path}">${LOGO}3DS Recorder</a>
+<a class="nav" href="#features">${t.nav.features}</a><a class="nav" href="#install">${t.nav.install}</a><a class="nav" href="#faq">${t.nav.faq}</a><a class="nav" href="${t.path}${GUIDE}">${t.nav.guide}</a>
 <a href="${other.path}" lang="${other.lang}" hreflang="${other.lang}">${t.other}</a>
+${themeButton(t)}
 <a class="btn" href="${CIA}">${t.download}</a>
 </div></header>
 <main>
@@ -245,6 +377,7 @@ ${t.rows.map(([shot, title, text, alt]) => `<div class="row"><div class="shot">$
 <h2>${t.fpsTitle}</h2>
 <dl class="fps">${t.fps.map(([name, fps]) => `<div><dt>${name}</dt><dd style="width:${(fps / 60) * 100}%">${t.upTo} ${fps} ${t.fpsUnit}</dd></div>`).join("")}</dl>
 <div class="facts">${t.facts.map(([n, text]) => `<div><b>${n}</b><p>${text}</p></div>`).join("")}</div>
+<div class="compare"><p>${t.compare}</p><a class="btn" href="${t.path}${ARTICLE}">${t.compareLink}</a></div>
 </div></section>
 
 <section class="band dark" id="install"><div class="in">
@@ -261,13 +394,7 @@ ${t.rows.map(([shot, title, text, alt]) => `<div class="row"><div class="shot">$
 <div>${t.faq.map(([q, a], i) => `<details${i ? "" : " open"}><summary>${q}</summary><p>${a}${i === t.faq.length - 1 ? ` <a href="${t.privacy}">${t.privacyLink}</a>` : ""}</p></details>`).join("")}</div>
 </div></section>
 </main>
-<footer class="band red"><div class="in">
-<h2>${t.endTitle}</h2>
-<div class="go"><a class="btn" href="${CIA}">${t.download}</a><a class="btn line" href="${t.readme}">${t.source}</a></div>
-<ul><li><a href="${t.guide}">${t.guideLink}</a></li><li><a href="${REPO}/releases">${t.releases}</a></li><li><a href="${REPO}/issues">${t.report}</a></li><li><a href="https://ko-fi.com/maksymbolhar">${t.support} (Ko-fi)</a></li><li><a href="https://send.monobank.ua/jar/9jJDGho7H8">${t.jar}</a></li><li><a href="https://uagamehub.com/">${t.hub}</a></li></ul>
-<p class="small">${t.made}. ${t.legal}</p>
-</div></footer>
-<script>
+${footer(t, t.endTitle)}${THEME_SCRIPT}<script>
 {
   const clip = document.getElementById("clip");
   const pause = document.getElementById("pause");
@@ -302,17 +429,24 @@ for (const t of PAGES) {
   mkdirSync(`dist/shots/${t.shots}`, { recursive: true });
   for (const [shot] of t.rows) cpSync(`../docs/screenshots/${t.shots}/${shot}.png`, `dist/shots/${t.shots}/${shot}.png`);
   writeFileSync(`dist${t.path}index.html`, page(t));
+
+  const g = guide(t.guideFile);
+  for (const shot of g.shots) cpSync(`../docs/screenshots/${shot}`, `dist/shots/${shot}`);
+  mkdirSync(`dist${t.path}${GUIDE}`);
+  writeFileSync(`dist${t.path}${GUIDE}index.html`, guidePage(t, g));
+  mkdirSync(`dist${t.path}${ARTICLE}`);
+  writeFileSync(`dist${t.path}${ARTICLE}index.html`, articlePage(t));
 }
 cpSync("../docs/qr-latest-cia.png", "dist/shots/qr.png");
-writeFileSync("dist/404.html", `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${en.lost}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>${CSS}body{background:var(--red)}</style></head><body><main class="band"><div class="in"><h1>${en.lost}</h1><div class="go"><a class="btn" href="/">${en.home}</a><a class="btn line" href="/uk/" lang="uk">Українською</a></div></div></main></body></html>
+writeFileSync("dist/404.html", `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${en.lost}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><style>${CSS}body{background:var(--band);color:var(--onband)}</style>${THEME_HEAD}</head><body><main class="band"><div class="in"><h1>${en.lost}</h1><div class="go"><a class="btn" href="/">${en.home}</a><a class="btn line" href="/uk/" lang="uk">Українською</a></div></div></main></body></html>
 `);
 writeFileSync("dist/favicon.svg", LOGO.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" '));
 for (const icon of ["favicon.ico", "favicon.png", "apple-touch-icon.png"]) renameSync(`dist/media/${icon}`, `dist/${icon}`);
 writeFileSync("dist/_headers", "/media/*\n  Cache-Control: public, max-age=86400\n/shots/*\n  Cache-Control: public, max-age=86400\n");
 writeFileSync("dist/robots.txt", `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
-const links = PAGES.map((p) => `<xhtml:link rel="alternate" hreflang="${p.lang}" href="${SITE}${p.path}"/>`).join("") + `<xhtml:link rel="alternate" hreflang="x-default" href="${SITE}/"/>`;
+const links = (path) => PAGES.map((p) => `<xhtml:link rel="alternate" hreflang="${p.lang}" href="${SITE}${p.path}${path}"/>`).join("") + `<xhtml:link rel="alternate" hreflang="x-default" href="${SITE}/${path}"/>`;
 writeFileSync("dist/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-${PAGES.map((p) => `  <url><loc>${SITE}${p.path}</loc>${links}</url>`).join("\n")}
+${["", ARTICLE, GUIDE].flatMap((path) => PAGES.map((p) => `  <url><loc>${SITE}${p.path}${path}</loc>${links(path)}</url>`)).join("\n")}
 </urlset>
 `);
