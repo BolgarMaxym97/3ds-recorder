@@ -1,6 +1,7 @@
 // The words of the page. The same keys in both languages.
 const REPO = "https://github.com/BolgarMaxym97/3ds-recorder";
 const CONVERTER = "https://bolgarmaxym97.github.io/3ds-recorder/";
+const UPDATER = `<a href="https://db.universal-team.net/3ds/3ds-recorder">Universal Updater</a>`;
 const LUMA = "https://github.com/LumaTeam/Luma3DS/releases/latest";
 
 export const en = {
@@ -11,7 +12,7 @@ export const en = {
   nav: { features: "Features", install: "Install", faq: "Questions" },
   h1: "Record your Nintendo 3DS screen",
   lead: "Capture gameplay, the HOME Menu and apps: both screens, with sound. The console does it all by itself, without a capture card or a PC.",
-  download: "Download .cia", how: "How to install", free: "Free and open source. Needs a console with Luma3DS.",
+  download: "Download .cia", how: "How to install", free: `Free and open source. Needs a console with Luma3DS. Also in ${UPDATER}.`,
   clipLabel: "Mario Kart 7 on both screens of a Nintendo 3DS, recorded by 3DS Recorder", clipNote: "Mario Kart 7, recorded on an Old 3DS", pause: "Pause", play: "Play", playPromo: "Play the video, 49 seconds with sound",
   promoTitle: "Watch it in action", promoText: "Every clip in the video was recorded on a real Old 3DS with 3DS Recorder, then smoothed with Smooth 60.",
   demos: "Prefer files straight from the console?", demo1: "Mario Kart 7 on an Old 3DS (32 MB)", demo2: "Resident Evil Revelations on a New 3DS XL (11 MB)",
@@ -41,7 +42,7 @@ export const en = {
   installTitle: "Install it in four steps",
   steps: [
     `Check that the console runs <a href="${LUMA}">Luma3DS</a> 13.2 or newer.`,
-    "In FBI choose <b>Remote Install</b>, then <b>Scan QR Code</b>, and scan the code on this page. It always installs the latest version.",
+    `Find <b>3DS Recorder</b> in ${UPDATER} and install it. Or in FBI choose <b>Remote Install</b>, then <b>Scan QR Code</b>, and scan the code on this page. Either way you get the latest version.`,
     "Turn the console on holding <b>SELECT</b>. In the Luma menu turn on <b>Enable loading external FIRMs and modules</b> and save with <b>START</b>.",
     "Open <b>3DS Recorder</b> and choose your language. A short blue light means it is ready.",
   ],
@@ -54,7 +55,7 @@ export const en = {
     ["How is it different from a capture card or NTR streaming?", "A capture card has to be built into the console and needs a PC next to it. NTR streaming sends the picture to a PC over Wi-Fi while you play. 3DS Recorder saves the video on the console’s own SD card, so you can record anywhere, even on the bus."],
     ["Which games can it record?", "Nintendo 3DS games, the HOME Menu and apps. DS and GBA games can’t be recorded: they run in a separate mode of the console."],
     ["Does it slow the game down?", "The recorder gives way to the game: when a game needs nearly all of the console, frames are left out of the video instead. If a game doesn’t start or freezes, switch the recorder off for it and tell us on GitHub."],
-    ["How do I update it?", "In the app: Settings → App → Updates. Your settings and recordings stay."],
+    ["How do I update it?", `In the app: Settings → App → Updates. Or in ${UPDATER}. Your settings and recordings stay.`],
     ["Where are the recordings kept?", "On the SD card, in /3ds/recorder/recordings. They stay there if you remove the app, unless you choose to delete them."],
     ["Does it send any data?", "Anonymous statistics are on by default: the app’s logs, the console model and which games ran. Your IP address, name and Friend Code are not stored, and your voice is never sent. You can switch it off in Settings → App."],
   ],
@@ -73,7 +74,7 @@ export const uk = {
   nav: { features: "Можливості", install: "Встановлення", faq: "Питання" },
   h1: "Записуйте екран Nintendo 3DS",
   lead: "Знімайте геймплей, меню HOME і програми: обидва екрани, зі звуком. Консоль робить усе сама, без карти захоплення й комп’ютера.",
-  download: "Завантажити .cia", how: "Як встановити", free: "Безкоштовно, з відкритим кодом. Потрібна консоль із Luma3DS.",
+  download: "Завантажити .cia", how: "Як встановити", free: `Безкоштовно, з відкритим кодом. Потрібна консоль із Luma3DS. Є також в ${UPDATER}.`,
   clipLabel: "Mario Kart 7 на обох екранах Nintendo 3DS, записано в 3DS Recorder", clipNote: "Mario Kart 7, записано на Old 3DS", pause: "Пауза", play: "Відтворити", playPromo: "Відтворити відео, 49 секунд зі звуком",
   promoTitle: "Подивіться, як це працює", promoText: "Усі кліпи у відео записано на справжній Old 3DS самим 3DS Recorder і згладжено «Плавно 60». Написи у відео англійською.",
   demos: "Хочете побачити файли просто з консолі?", demo1: "Mario Kart 7 на Old 3DS (32 MB)", demo2: "Resident Evil Revelations на New 3DS XL (11 MB)",
@@ -103,7 +104,7 @@ export const uk = {
   installTitle: "Встановлення за чотири кроки",
   steps: [
     `Перевірте, що на консолі <a href="${LUMA}">Luma3DS</a> 13.2 або новіша.`,
-    "У FBI виберіть <b>Remote Install</b>, потім <b>Scan QR Code</b> і зіскануйте код на цій сторінці. Він завжди встановлює останню версію.",
+    `Знайдіть <b>3DS Recorder</b> в ${UPDATER} і встановіть. Або у FBI виберіть <b>Remote Install</b>, потім <b>Scan QR Code</b> і зіскануйте код на цій сторінці. Обидва способи встановлюють останню версію.`,
     "Увімкніть консоль із затиснутою <b>SELECT</b>. У меню Luma увімкніть <b>Enable loading external FIRMs and modules</b> і збережіть кнопкою <b>START</b>.",
     "Відкрийте <b>3DS Recorder</b> і виберіть мову. Короткий синій спалах означає, що все готово.",
   ],
@@ -116,7 +117,7 @@ export const uk = {
     ["Чим це відрізняється від карти захоплення чи трансляції через NTR?", "Карту захоплення треба вбудовувати в консоль, і поруч потрібен комп’ютер. NTR передає картинку на комп’ютер через Wi-Fi, поки ви граєте. 3DS Recorder зберігає відео на SD-картку самої консолі, тож записувати можна будь-де, навіть в автобусі."],
     ["Які ігри можна записувати?", "Ігри для Nintendo 3DS, меню HOME і програми. Ігри для DS і GBA записати не можна: вони працюють в окремому режимі консолі."],
     ["Чи гальмує гра під час запису?", "Рекордер поступається грі: якщо їй потрібні майже всі ресурси консолі, пропускаються кадри у відео. Якщо гра не запускається або зависає, вимкніть для неї рекордер і напишіть нам на GitHub."],
-    ["Як оновити?", "У самому додатку: Налаштування → Додаток → Оновлення. Налаштування й записи лишаються."],
+    ["Як оновити?", `У самому додатку: Налаштування → Додаток → Оновлення. Або в ${UPDATER}. Налаштування й записи лишаються.`],
     ["Де зберігаються записи?", "На SD-картці, у /3ds/recorder/recordings. Якщо видалити додаток, вони лишаться, хіба що ви самі виберете їх видалити."],
     ["Чи надсилає додаток якісь дані?", "Анонімна статистика спершу ввімкнена: журнали додатка, модель консолі й те, які ігри запускалися. IP-адреса, ім’я і Friend Code не зберігаються, а ваш голос ніколи не надсилається. Вимкнути можна в Налаштування → Додаток."],
   ],
