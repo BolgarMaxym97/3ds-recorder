@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md"><b>English</b></a> · <b>Українська</b>
+  <a href="README.md"><b>English</b></a> · <b>Українська</b> · <a href="https://recorder.uagamehub.com/uk/"><b>Сайт</b></a>
 </p>
 
 https://github.com/user-attachments/assets/69220bbb-92ee-4c12-b530-d71d68ec25d0

@@ -1,0 +1,17 @@
+{
+	"$schema": "../stats/node_modules/wrangler/config-schema.json",
+	// recorder.uagamehub.com: the app's page in English (/) and Ukrainian (/uk/). See README.md.
+	"name": "3ds-recorder-site",
+	"main": "worker.js",
+	"compatibility_date": "2026-10-01",
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [{ "pattern": "recorder.uagamehub.com", "custom_domain": true }],
+	"build": { "command": "node build.mjs" },
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		"not_found_handling": "404-page",
+		"run_worker_first": true
+	}
+}
